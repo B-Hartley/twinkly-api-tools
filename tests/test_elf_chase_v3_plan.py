@@ -17,9 +17,18 @@ class ElfChaseV3PlanTests(unittest.TestCase):
     def test_every_bush_and_pane_still_has_its_own_introduction(self):
         for zone, start, end in [("bushes", 9, 19), ("windows", 19, 36)]:
             singles = {cue["targets"][0] for at, cue in self.events
-                       if start <= at < end and not cue.get("off") and len(cue["targets"]) == 1}
+                       if start <= at < end and not cue.get("off") and len(cue["targets"]) == 1
+                       and cue["targets"][0] not in self.plan["zones"]["tree"] + self.plan["zones"]["icicles"]}
             self.assertEqual(singles, set(self.plan["zones"][zone]))
         self.assertEqual(len(self.plan["zones"]["windows"]), 17)
+
+    def test_tree_and_icicles_have_animated_magic_with_fallback(self):
+        for zone, start, end in (("tree", 35.6, 39.6), ("icicles", 39.6, 45)):
+            cues = [cue for at, cue in self.events if start <= at < end
+                    and cue["targets"] == self.plan["zones"][zone] and cue.get("effect")]
+            self.assertGreaterEqual(len(cues), 3)
+            self.assertGreaterEqual(len({cue["effect"] for cue in cues}), 2)
+            self.assertTrue(all(cue["fallback_rgb"] == cue["rgb"] for cue in cues))
 
     def test_car_is_before_front_door_and_only_one_drive_flash_trigger(self):
         approach = [(at, cue["targets"][0]) for at, cue in self.events
@@ -60,11 +69,20 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         ice = self.plan["chase"]["fairy_colour"]
         visits = self.plan["chase"]["visits"]
         self.assertNotEqual(gold, ice)
-        self.assertEqual([v["room"] for v in visits], [
-            "house:drive", "house:front_door", "house:hall", "house:downstairs_loo",
-            "house:hall", "house:lounge", "house:hall", "house:bar", "house:hall",
-            "house:office", "house:landing", "house:master_bedroom", "house:landing",
-            "house:office", "house:landing", "house:master_bedroom"])
+        # The route is a real house graph: no jumping between rooms or floors.
+        edges = {
+            "drive": {"front_door"}, "front_door": {"drive", "hall"},
+            "hall": {"front_door", "downstairs_loo", "lounge", "bar", "landing"},
+            "downstairs_loo": {"hall"}, "lounge": {"hall"}, "bar": {"hall"},
+            "landing": {"hall", "office", "master_bedroom"},
+            "office": {"landing"}, "master_bedroom": {"landing"},
+        }
+        rooms = [v["room"].split(":")[1] for v in visits]
+        self.assertGreaterEqual(len(rooms), 35)
+        for a, b in zip(rooms, rooms[1:]):
+            self.assertIn(b, edges[a], (a, b))
+        for a, b in zip(visits[2:], visits[3:]):
+            self.assertLessEqual(b["elf_at"] - a["elf_at"], 3)
         self.assertEqual(self.plan["routes"]["house_chase"], [v["room"] for v in visits])
         for v in visits:
             self.assertTrue(any(at == v["elf_at"] and cue["targets"] == [v["room"] + "_1" if v["room"] in ("house:drive", "house:front_door") else v["room"]]
@@ -91,17 +109,18 @@ class ElfChaseV3PlanTests(unittest.TestCase):
     def test_chase_actions_lead_spoken_reactions(self):
         visits = self.plan["chase"]["visits"]
         spoken = {line["id"]: line["at"] for line in self.plan["narration"]}
-        self.assertLess(visits[3]["elf_at"], spoken["09_escape"])
-        self.assertLess(visits[5]["elf_at"], spoken["10_fairy_lights"])
-        self.assertLess(visits[6]["elf_at"], spoken["11_search"])
-        self.assertLess(visits[7]["elf_at"], spoken["12_elf_again"])
-        self.assertLess(visits[9]["elf_at"], 94)
-        self.assertLess(visits[10]["elf_at"], 96)
-        self.assertLess(visits[9]["fairy_at"], spoken["13_follow_again"])
-        self.assertLess(visits[11]["elf_at"], spoken["14_sneak"])
-        self.assertLess(visits[12]["elf_at"], 115)
-        self.assertLess(visits[13]["elf_at"], 118)
-        self.assertLess(visits[13]["elf_at"], spoken["15_chase"])
+        def seen(room, start, end, key="elf_at"):
+            return any(v["room"] == "house:" + room and start <= v[key] < end for v in visits)
+        self.assertTrue(seen("downstairs_loo", 61, spoken["09_escape"]))
+        self.assertTrue(seen("lounge", 64, spoken["10_fairy_lights"]))
+        self.assertTrue(seen("hall", 79, spoken["11_search"]))
+        self.assertTrue(seen("bar", 84, spoken["12_elf_again"]))
+        self.assertTrue(seen("office", 90, 94))
+        self.assertTrue(seen("landing", 93, 96))
+        self.assertTrue(seen("master_bedroom", 98, spoken["13_follow_again"], "fairy_at"))
+        self.assertTrue(seen("master_bedroom", 110, spoken["14_sneak"]))
+        self.assertTrue(seen("landing", 114, 116))
+        self.assertTrue(seen("office", 116, 118))
         self.assertLess(self.plan["chase"]["hide_at"], spoken["16_hide"])
         self.assertLess(self.plan["chase"]["find_at"], spoken["18_caught"])
 
@@ -144,7 +163,9 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         spoken = {line["at"]: line["text"].strip(".!") for line in self.plan["narration"]}
         self.assertEqual([spoken[at] for at, _ in counts], ["Five", "Four", "Three", "Two", "One"])
         movies = [(at, cue["effect"]) for at, cue in self.events if cue.get("effect", "").startswith("Movie: ")]
-        self.assertEqual(movies, [(161 + i * 6, "Movie: " + name) for i, name in enumerate(self.plan["required_movies"])])
+        self.assertEqual(movies, [(at, "Movie: " + name) for at, name in zip((160.8, 166, 172, 178, 184, 190), self.plan["required_movies"])])
+        self.assertGreater(movies[0][0], counts[-1][0])
+        self.assertTrue(all(at < line for (at, _), line in zip(movies, (161, 167, 173, 179, 185, 191))))
         self.assertTrue(self.plan["finale"]["keep_last_movie"])
         self.assertFalse(any(at >= 161 and not cue.get("effect", "").startswith("Movie: ")
                              for at, cue in self.events
