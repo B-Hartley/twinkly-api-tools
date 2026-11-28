@@ -27,11 +27,16 @@ the audio, show duration and movie schedule are unchanged.
 
 ## What changes for the audience
 
-The elf's golden light travels through the house. Ice-white fairy lights follow
-the corresponding frontage windows. Each room holds for four seconds; the
-elf sometimes gets two rooms ahead, and the middle run lets him complete three
-rooms before the fairy lights start following. A hiding glimpse and a clear
-find finish the chase. This is a schematic route using the existing room and
+The elf's bright white room light travels through the house. V3 requests 4000 K
+on colour-temperature-capable bulbs (clamped to their supported range), or
+full RGB white on colour-only bulbs. This favours visibility through the
+windows rather than saturated amber; it is not a measured lumen optimum.
+Normal house brightness remains 100%, with the rehearsal control and original
+settings restoration unchanged. Ice-blue fairy lights follow
+the corresponding frontage windows, including repeat visits via the hall.
+The fairies continuously follow the same route one or two stops behind, never
+three. Room holds vary to fit the existing spoken lines. A hiding glimpse and
+a clear find finish the chase. This is a schematic route using the existing room and
 pane mappings, not a new physical map of the house.
 
 The narration calls them **fairy lights**. The car moment comes before the elf
@@ -46,9 +51,9 @@ timestamp-based cuts that truncated the end of “magic”.
 | --- | --- |
 | 0:00–0:52 | Santa welcomes the audience; bushes, panes, tree, icicles and colours |
 | 0:52–1:04 | The elf tries the car; driveway/headlights cue at 0:58 |
-| 1:04–1:30 | Front door → lounge → hall → downstairs loo; fairy lights start eight seconds later |
-| 1:30–1:54 | Bar → office → landing; fairy lights start twelve seconds later |
-| 1:54–2:14 | Bedroom → landing → office; fairy lights start eight seconds later |
+| 1:04–1:30 | Front door → hall → loo → hall → lounge → hall; fairies follow from driveway |
+| 1:30–1:54 | Bar → hall → office → landing; continuous pursuit |
+| 1:54–2:14 | Bedroom → landing → office → landing; continuous pursuit |
 | 2:14–2:30 | Hide, search and find; both lights meet in the bedroom at 2:22 |
 | 2:30–2:41 | Big-finale announcement and five-to-one Landing countdown |
 | 2:41–3:17 | Six existing stored movies, changing every six seconds; refresh car wake at 2:54.4 |
@@ -59,9 +64,10 @@ preparation-time volume are restored at cleanup as before.
 
 ## Jyggy
 
-Preparation sends `button.jyggy_wake` in the background. The first driveway
-turn-on at **58.0 seconds** sends one `button.jyggy_flash_lights` command after
-that preparation wake succeeds, preserving the existing driveway behavior.
+Preparation sends `button.jyggy_wake` in the background. From **0.3.43**, V3
+sends a fresh wake at **28.0 seconds**. The first driveway turn-on at **58.0
+seconds** sends one `button.jyggy_flash_lights` command only after that fresh
+wake succeeds. The second wake/flash pair is unchanged.
 
 V3 also sends a fresh wake command at **174.4 seconds**, then flashes again at
 **204.4 seconds**, on “car” in Santa's final “leave that car alone” reminder.

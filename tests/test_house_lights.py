@@ -212,6 +212,36 @@ class HouseLightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dim, {"entity_id": ["light.dim"], "brightness": 255})
         self.assertEqual(switch, {"entity_id": ["light.switch"]})
 
+    async def test_v3_uses_full_white_instead_of_saturated_gold(self):
+        self.states["light.white"].attributes["max_color_temp_kelvin"] = 3500
+        self.states["light.rgb_only"] = state(modes=("xy",))
+        self.states["light.room"].attributes["entity_id"].add("light.rgb_only")
+        await self.prepare({**plan(), "variant": "elf_chase_v3"})
+        await self.lights.apply([{"targets": ["house:lounge"], "rgb": [255, 165, 35], "brightness": 255}])
+        colour = self.calls_for("light.colour")[-1][1]
+        white = self.calls_for("light.white")[-1][1]
+        rgb_only = self.calls_for("light.rgb_only")[-1][1]
+        self.assertEqual(colour["color_temp_kelvin"], 4000)
+        self.assertEqual(colour["brightness"], 255)
+        self.assertEqual(colour["transition"], 0)
+        self.assertNotIn("rgb_color", colour)
+        self.assertEqual(white["color_temp_kelvin"], 3500)
+        self.assertEqual(white["brightness"], 255)
+        self.assertEqual(rgb_only["rgb_color"], (255, 255, 255))
+        self.assertEqual(rgb_only["brightness"], 255)
+        self.assertEqual(self.calls_for("light.dim")[-1][1]["brightness"], 255)
+        self.assertNotIn("brightness", self.calls_for("light.switch")[-1][1])
+        await self.lights.stop()
+        self.assertEqual(self.calls_for("light.colour")[-1][1]["xy_color"], (0.35, 0.4))
+        self.assertEqual(self.calls_for("light.colour")[-1][1]["brightness"], 87)
+
+    async def test_v3_white_respects_rehearsal_level(self):
+        await self.prepare({**plan(), "variant": "elf_chase_v3"}, level=5)
+        await self.lights.apply([{"targets": ["house:lounge"], "rgb": [255, 165, 35], "brightness": 255}], 5)
+        self.assertEqual(self.calls_for("light.colour")[-1][1]["color_temp_kelvin"], 4000)
+        self.assertEqual(self.calls_for("light.colour")[-1][1]["brightness"], 13)
+        self.assertFalse(self.calls_for("light.switch"))
+
     async def test_unchanged_default_house_brightness_is_full_output(self):
         await self.prepare()
         await self.lights.apply([{"targets": ["house:lounge"], "brightness": 255}])

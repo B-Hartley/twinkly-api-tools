@@ -2,8 +2,8 @@
 """Build the separate V3 score without altering either existing programme.
 
 The gold house lights are the elf. Ice-white frontage fairy lights follow the
-same route four seconds per room. Two chases let the elf get two rooms ahead;
-the middle chase gives him a whole three-room run before the pursuit resumes.
+same route with one or two stops of separation, including repeat hall visits.
+The final hide and reveal keep the existing soundtrack timings.
 This is an offline authoring tool and cannot contact lights, Sonos or the car.
 """
 import argparse
@@ -21,13 +21,23 @@ LANDING = PREFIX + "landing"
 DURATION = 212
 HOUSE_ROUTE = list(HOUSE_ROOMS)
 FAIRY_WINDOWS = dict(zip(HOUSE_ROUTE, PURSUIT_WINDOWS))
-RUNS = [
-    {"id": "two_rooms_ahead", "elf_start": 64, "fairy_start": 72,
-     "rooms": ["house:front_door", "house:lounge", "house:hall", "house:downstairs_loo"]},
-    {"id": "run_then_follow", "elf_start": 90, "fairy_start": 102,
-     "rooms": ["house:bar", "house:office", "house:landing"]},
-    {"id": "double_back", "elf_start": 114, "fairy_start": 122,
-     "rooms": ["house:master_bedroom", "house:landing", "house:office"]},
+VISITS = [
+    {"room": "house:drive", "elf_at": 58, "fairy_at": 64},
+    {"room": "house:front_door", "elf_at": 64, "fairy_at": 72},
+    {"room": "house:hall", "elf_at": 68, "fairy_at": 74},
+    {"room": "house:downstairs_loo", "elf_at": 72, "fairy_at": 76},
+    {"room": "house:hall", "elf_at": 76, "fairy_at": 80},
+    {"room": "house:lounge", "elf_at": 80, "fairy_at": 84},
+    {"room": "house:hall", "elf_at": 84, "fairy_at": 92},
+    {"room": "house:bar", "elf_at": 90, "fairy_at": 94},
+    {"room": "house:hall", "elf_at": 94, "fairy_at": 98},
+    {"room": "house:office", "elf_at": 98, "fairy_at": 106},
+    {"room": "house:landing", "elf_at": 106, "fairy_at": 114},
+    {"room": "house:master_bedroom", "elf_at": 114, "fairy_at": 118},
+    {"room": "house:landing", "elf_at": 118, "fairy_at": 124},
+    {"room": "house:office", "elf_at": 122, "fairy_at": 128},
+    {"room": "house:landing", "elf_at": 128, "fairy_at": 138},
+    {"room": "house:master_bedroom", "elf_at": 134, "fairy_at": 142},
 ]
 
 
@@ -76,26 +86,18 @@ def build():
         cue(45 + wave * 1.5, WINDOWS[wave::4], effect="Static rainbow", brightness=210)
 
     # Drive first turns on during the headlights line, after the car setup.
-    # Existing HouseLights wakes Jyggy at Prepare and flashes once here when
-    # the wake command succeeded and house brightness is 100 percent.
+    # Wake at Prepare, then refresh 30 seconds before the first flash.
+    # The driveway flash requires the fresh wake to succeed.
+    cue(28, ["house:drive"], off=True, car_wake="v3_first")
     off(52)
     solid(52, [TREE], GOLD, 80)
-    elf(58, "house:drive")
-    for run in RUNS:
-        for i, room in enumerate(run["rooms"]):
-            elf(run["elf_start"] + i * 4, room)
-            fairies(run["fairy_start"] + i * 4, room)
-        # The elf slips out of sight before the pursuer reaches his last room.
-        cue(run["elf_start"] + len(run["rooms"]) * 4, HOUSE_ROUTE, off=True)
-        off(run["fairy_start"] + len(run["rooms"]) * 4)
-
-    # A brief hiding glimpse, then an unhurried search and an unmistakable find.
-    elf(134, "house:master_bedroom")
+    # Each indexed visit is followed in order; no skipped rooms or three-stop gap.
+    for visit in VISITS:
+        elf(visit["elf_at"], visit["room"])
+        fairies(visit["fairy_at"], visit["room"])
+    # A brief hiding glimpse, then the fairies catch him in the bedroom.
     cue(136, HOUSE_ROUTE, off=True)
-    fairies(134, "house:office")
-    fairies(138, "house:landing")
     elf(142, "house:master_bedroom")
-    fairies(142, "house:master_bedroom")
     solid(146, ALL, GOLD, 220)
     cue(150, HOUSE_ROUTE, off=True)
     solid(150, ALL, GOLD, 240)
@@ -120,7 +122,7 @@ def build():
         ("car", "The elf tries the car", 52),
         ("headlights", "The headlights spot him", 58),
         ("first_escape", "Two rooms ahead", 64),
-        ("second_escape", "Run, then follow", 90),
+        ("second_escape", "Through the hall, then upstairs", 90),
         ("double_back", "The elf doubles back", 114),
         ("hide_and_seek", "Where is he hiding?", 134),
         ("found", "The fairy lights find the elf", 142),
@@ -154,10 +156,10 @@ def build():
         "house_rooms": HOUSE_ROOMS,
         "zones": {"bushes": BUSH_ROUTE, "windows": WINDOW_ROUTE,
                   "tree": [TREE], "icicles": [ICICLES], "house": HOUSE_ROUTE},
-        "routes": {"house_chase": HOUSE_ROUTE, "fairy_pursuit": FAIRY_WINDOWS},
-        "chase": {"seconds_per_room": 4, "elf_colour": GOLD, "fairy_colour": ICE,
-                  "runs": RUNS, "hide_at": 134, "find_at": 142},
-        "car": {"wake": "during Prepare", "headlights_at": 58,
+        "routes": {"house_chase": [visit["room"] for visit in VISITS], "fairy_pursuit": FAIRY_WINDOWS},
+        "chase": {"elf_colour": GOLD, "fairy_colour": ICE,
+                  "visits": VISITS, "max_lag_stops": 2, "hide_at": 134, "find_at": 142},
+        "car": {"wake": "during Prepare", "first_refresh_at": 28, "headlights_at": 58,
                 "trigger": "first house:drive turn_on", "maximum_flashes": 2,
                 "farewell": {"id": "v3_farewell", "wake_at": 174.4,
                              "headlights_at": 204.4, "requires_refresh_wake": True}},
