@@ -19,25 +19,40 @@ from build_house_chase_plan import HOUSE_ROOMS, MOVIES, PURSUIT_WINDOWS
 ROOT = Path(__file__).resolve().parents[1]
 LANDING = PREFIX + "landing"
 DURATION = 212
+# V3-only individual approach lights; retain group aliases for blackout/car.
+SPLIT_ROOMS = {
+    "house:drive": ("house:drive_1", "house:drive_2"),
+    "house:front_door": ("house:front_door_1", "house:front_door_2"),
+}
+V3_HOUSE_ROOMS = {
+    **HOUSE_ROOMS,
+    "house:drive_1": "light.drive_1",
+    "house:drive_2": "light.drive_2",
+    "house:front_door_1": "light.front_door_1",
+    "house:front_door_2": "light.front_door_2",
+}
 HOUSE_ROUTE = list(HOUSE_ROOMS)
+HOUSE_RESET = list(V3_HOUSE_ROOMS)
 FAIRY_WINDOWS = dict(zip(HOUSE_ROUTE, PURSUIT_WINDOWS))
+# Action cues lead the spoken reactions, not the reverse.
+# Door, hall and loo are all visible before the 64s room-to-room line.
 VISITS = [
-    {"room": "house:drive", "elf_at": 58, "fairy_at": 64},
-    {"room": "house:front_door", "elf_at": 64, "fairy_at": 72},
-    {"room": "house:hall", "elf_at": 68, "fairy_at": 74},
-    {"room": "house:downstairs_loo", "elf_at": 72, "fairy_at": 76},
-    {"room": "house:hall", "elf_at": 76, "fairy_at": 80},
-    {"room": "house:lounge", "elf_at": 80, "fairy_at": 84},
-    {"room": "house:hall", "elf_at": 84, "fairy_at": 92},
-    {"room": "house:bar", "elf_at": 90, "fairy_at": 94},
-    {"room": "house:hall", "elf_at": 94, "fairy_at": 98},
-    {"room": "house:office", "elf_at": 98, "fairy_at": 106},
-    {"room": "house:landing", "elf_at": 106, "fairy_at": 114},
-    {"room": "house:master_bedroom", "elf_at": 114, "fairy_at": 118},
-    {"room": "house:landing", "elf_at": 118, "fairy_at": 124},
-    {"room": "house:office", "elf_at": 122, "fairy_at": 128},
-    {"room": "house:landing", "elf_at": 128, "fairy_at": 138},
-    {"room": "house:master_bedroom", "elf_at": 134, "fairy_at": 142},
+    {"room": "house:drive", "elf_at": 55.5, "fairy_at": 59.5},
+    {"room": "house:front_door", "elf_at": 59.5, "fairy_at": 63},
+    {"room": "house:hall", "elf_at": 61.5, "fairy_at": 67},
+    {"room": "house:downstairs_loo", "elf_at": 63, "fairy_at": 69},
+    {"room": "house:hall", "elf_at": 69, "fairy_at": 76},
+    {"room": "house:lounge", "elf_at": 71.5, "fairy_at": 80},
+    {"room": "house:hall", "elf_at": 80, "fairy_at": 86},
+    {"room": "house:bar", "elf_at": 86, "fairy_at": 88},
+    {"room": "house:hall", "elf_at": 88, "fairy_at": 91},
+    {"room": "house:office", "elf_at": 91, "fairy_at": 100},
+    {"room": "house:landing", "elf_at": 93, "fairy_at": 110.5},
+    {"room": "house:master_bedroom", "elf_at": 110.5, "fairy_at": 113},
+    {"room": "house:landing", "elf_at": 113, "fairy_at": 124},
+    {"room": "house:office", "elf_at": 116, "fairy_at": 126},
+    {"room": "house:landing", "elf_at": 126, "fairy_at": 131.5},
+    {"room": "house:master_bedroom", "elf_at": 130, "fairy_at": 141},
 ]
 
 
@@ -59,8 +74,14 @@ def build():
         solid(at, [target], rgb, brightness)
 
     def elf(at, room):
-        cue(at, HOUSE_ROUTE, off=True)
-        solid(at, [room], GOLD, 255)
+        cue(at, HOUSE_RESET, off=True)
+        if room in SPLIT_ROOMS:
+            first, second = SPLIT_ROOMS[room]
+            solid(at, [first], GOLD, 255)
+            cue(at + 1, [first], off=True)
+            solid(at + 1, [second], GOLD, 255)
+        else:
+            solid(at, [room], GOLD, 255)
 
     def fairies(at, room, visit_index):
         off(at)
@@ -75,7 +96,7 @@ def build():
             solid(at, targets, ICE, 255)
 
     off(0)
-    cue(0, HOUSE_ROUTE, off=True)
+    cue(0, HOUSE_RESET, off=True)
     palette = [RED, GREEN, GOLD, ICE, GREEN, GOLD]
     for i, target in enumerate(BUSH_ROUTE):
         solo(9 + i * 1.25, target, palette[i], 150)
@@ -94,7 +115,7 @@ def build():
         cue(45 + wave * 1.5, WINDOWS[wave::4], effect="Static rainbow", brightness=210)
 
     # Compensate for five seconds of physical headlight latency. Refresh 30s
-    # and 5s before each flash command; leave the driveway at 58s.
+    # and 5s before each flash command; leave the driveway before the commentary.
     cue(23, ["house:drive"], off=True, car_wake="v3_first")
     off(52)
     solid(52, [TREE], GOLD, 80)
@@ -105,10 +126,10 @@ def build():
         elf(visit["elf_at"], visit["room"])
         fairies(visit["fairy_at"], visit["room"], index)
     # A brief hiding glimpse, then the fairies catch him in the bedroom.
-    cue(136, HOUSE_ROUTE, off=True)
-    elf(142, "house:master_bedroom")
+    cue(133.5, HOUSE_RESET, off=True)
+    elf(141, "house:master_bedroom")
     solid(146, ALL, GOLD, 220)
-    cue(150, HOUSE_ROUTE, off=True)
+    cue(150, HOUSE_RESET, off=True)
     solid(150, ALL, GOLD, 240)
 
     off(156)
@@ -162,13 +183,13 @@ def build():
         "requires_stored_movies": True,
         "required_movies": MOVIES,
         "voice": narration["voice"],
-        "targets": ALL + [FRONT, LANDING] + HOUSE_ROUTE,
-        "house_rooms": HOUSE_ROOMS,
+        "targets": ALL + [FRONT, LANDING] + HOUSE_RESET,
+        "house_rooms": V3_HOUSE_ROOMS,
         "zones": {"bushes": BUSH_ROUTE, "windows": WINDOW_ROUTE,
-                  "tree": [TREE], "icicles": [ICICLES], "house": HOUSE_ROUTE},
+                  "tree": [TREE], "icicles": [ICICLES], "house": HOUSE_RESET},
         "routes": {"house_chase": [visit["room"] for visit in VISITS], "fairy_pursuit": FAIRY_WINDOWS},
         "chase": {"elf_colour": GOLD, "fairy_colour": ICE,
-                  "visits": VISITS, "max_lag_stops": 2, "hide_at": 134, "find_at": 142},
+                  "visits": VISITS, "max_lag_stops": 2, "hide_at": 133.5, "find_at": 141},
         "car": {"wake": "during Prepare", "first_refresh_at": 23, "first_extra_wake_at": 48,
                 "headlights_at": 53, "trigger": "explicit v3_first flash", "maximum_flashes": 2,
                 "farewell": {"id": "v3_farewell", "wake_at": 169.4, "extra_wake_at": 194.4,
