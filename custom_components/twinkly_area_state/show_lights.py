@@ -11,6 +11,8 @@ import time
 
 from homeassistant.exceptions import HomeAssistantError
 
+from .parallel import communication_error
+
 _LOGGER = logging.getLogger(__name__)
 _MODE = "/xled/v1/led/mode"
 _CHASES = ("Window Chase", "House and Garden Chase", "Bush and Window Chase V2")
@@ -357,7 +359,20 @@ class ShowLights:
                 # Every same-time off/on and pane operation is now committed.
                 # A group sends one complete frame, never intermediate scenes.
                 await _complete([group.send() for group in drafts if group not in movies])
-                await _complete([self._play_movie(group, *selection) for group, selection in movies.items()])
+                # Native movie transitions are best effort during the finale.
+                # Do not shut down the entire show on a transient wire failure.
+                # The next scheduled movie is a fresh selection, not a replay
+                # of an uncertain write. Keep ownership for final cleanup.
+                results = await asyncio.gather(
+                    *(self._play_movie(group, *selection) for group, selection in movies.items()),
+                    return_exceptions=True)
+                for group, result in zip(movies, results):
+                    if isinstance(result, BaseException):
+                        if not isinstance(result, HomeAssistantError) or not communication_error(result):
+                            raise result
+                        group.native_effect = None
+                        group.error = True
+                        _LOGGER.warning("Finale movie communication failed; continuing soundtrack: %s", result)
                 for group in set(drafts) | set(movies):
                     group.notify()
             except BaseException:
