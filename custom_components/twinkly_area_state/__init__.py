@@ -926,6 +926,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ctx=hass.data[DOMAIN][entry.entry_id]
     show=Show(hass,ctx)
     ctx["show"]=show
+    from .soak import NetworkSoak
+    ctx["soak_session"] = session
+    soak = ctx["soak"] = NetworkSoak(hass, ctx, query)
+    hass.services.async_register(DOMAIN, "start_network_soak", soak.start, schema=vol.Schema({
+        vol.Optional("duration_minutes", default=60): vol.All(vol.Coerce(int), vol.In([15, 30, 60, 120])),
+        vol.Optional("interval_seconds", default=5): vol.All(vol.Coerce(int), vol.Range(min=2, max=60)),
+    }))
+    hass.services.async_register(DOMAIN, "stop_network_soak", soak.stop, schema=vol.Schema({}))
     from .maintenance import Maintenance
     maintenance = Maintenance(hass, entry, ctx)
     ctx["maintenance"] = maintenance
@@ -964,6 +972,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await hass.data[DOMAIN][entry.entry_id]["soak"].stop()
     await hass.data[DOMAIN][entry.entry_id]["visitor"].close()
     await hass.data[DOMAIN][entry.entry_id]["show"].stop()
     for group in hass.data[DOMAIN][entry.entry_id].get("virtual_groups", []):
@@ -972,7 +981,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     platforms = ["button", "sensor", "switch", "select"] + (["light"] if maintenance.light_loaded else [])
     if not await hass.config_entries.async_unload_platforms(entry, platforms):
         return False
-    for service in ("save_state", "restore_state", "office_window_plan",
+    for service in ("start_network_soak", "stop_network_soak", "save_state", "restore_state", "office_window_plan",
                     "capture_groups", "replace_group_reference", "capture_3d_maps", "verify_archives",
                     "capture_layout_diagnostics", "resume_movie", "import_3d_maps", "verify_cloud_session",
                     "prepare_christmas_show", "prepare_countdown", "start_prepared_show", "start_countdown",
