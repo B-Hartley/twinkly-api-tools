@@ -50,36 +50,31 @@ timestamp-based cuts that truncated the end of “magic”.
 | Time | Scene |
 | --- | --- |
 | 0:00–0:52 | Santa welcomes the audience; bushes, panes, tree, icicles and colours |
-| 0:52–1:04 | The elf tries the car; driveway/headlights cue at 0:58 |
+| 0:52–1:04 | The elf tries the car; headlight command at 0:57; driveway at 0:58 |
 | 1:04–1:30 | Front door → hall → loo → hall → lounge → hall; fairies follow from driveway |
 | 1:30–1:54 | Bar → hall → office → landing; continuous pursuit |
 | 1:54–2:14 | Bedroom → landing → office → landing; continuous pursuit |
 | 2:14–2:30 | Hide, search and find; both lights meet in the bedroom at 2:22 |
 | 2:30–2:41 | Big-finale announcement and five-to-one Landing countdown |
-| 2:41–3:17 | Six existing stored movies, changing every six seconds; refresh car wake at 2:54.4 |
-| 3:17–3:32 | Farewell while the final movie continues; second headlight flash at 3:24.4 |
+| 2:41–3:17 | Six existing stored movies, changing every six seconds; car wakes at 2:53.4 and 3:18.4 |
+| 3:17–3:32 | Farewell while the final movie continues; second headlight command at 3:23.4 |
 
 The final movie remains on until Stop / cancel. House lights and the speaker's
 preparation-time volume are restored at cleanup as before.
 
 ## Jyggy
 
-Preparation sends `button.jyggy_wake` in the background. From **0.3.43**, V3
-sends a fresh wake at **28.0 seconds**. The first driveway turn-on at **58.0
-seconds** sends one `button.jyggy_flash_lights` command only after that fresh
-wake succeeds. The second wake/flash pair is unchanged.
+Preparation sends `button.jyggy_wake` in the background. V3 sends refresh wakes
+at **27 and 52 seconds**, then the first flash command at **57 seconds**.
+The driveway remains at 58 seconds. Farewell wakes are at **173.4 and 198.4
+seconds**, then the flash command at **203.4 seconds**. Both commands lead
+the spoken cue by one second to compensate for physical response latency.
 
-V3 also sends a fresh wake command at **174.4 seconds**, then flashes again at
-**204.4 seconds**, on “car” in Santa's final “leave that car alone” reminder.
-The second flash requires this refresh wake to have completed successfully;
-the earlier preparation wake or first flash cannot authorize it. Both cues
-are explicit, separately identified V3 events attached to drive-off scenes.
-They do not change the final stored movie or relight the driveway.
-
-Each of the two explicit events is consumed once per prepared session,
-including when it is skipped. A failed or still-pending refresh wake skips
-the farewell flash without delaying the show or retrying after the line.
-Car calls retain a 30-second timeout and do not block lighting cues. Stop
+At least one of the two refresh wakes for each flash must succeed; an extra
+wake failure does not invalidate a successful earlier refresh. Each cue is
+consumed once, without late retries or a duplicate driveway flash. Extra
+wakes have a four-second timeout; other car calls retain a 30-second timeout.
+A still-busy car command is skipped rather than delaying lighting cues. Stop
 disables queued commands and cancels the pending car task. Commands already
 delivered to the car cannot be undone.
 
@@ -154,8 +149,8 @@ audio before preparing a full lighting performance.
 
 The offline simulation uses the real scheduler and scene code with fake
 Home Assistant, Sonos, car and light I/O. It checks the selected track, silent
-preparation, the full 212-second timeline, flashes at 58 and 204.4 seconds,
-the refresh wake at 174.4 seconds, six movie changes, programme guards and
+preparation, the full 212-second timeline, flash commands at 57 and 203.4 seconds,
+refresh wakes 30 and 5 seconds before each, six movie changes, programme guards and
 restoration. Existing V1/V2 tests remain
 part of the suite. Car tests also cover duplicate event replay, failed or
 pending wakes, missing entities, reduced brightness, cancellation and a new
