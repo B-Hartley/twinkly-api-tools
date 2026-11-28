@@ -627,6 +627,35 @@ class HouseLightTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cancelled.is_set())
         self.assertEqual(buttons, ["button.jyggy_wake", "button.jyggy_flash_lights", "button.jyggy_wake"])
 
+    async def test_v3_extra_wake_failure_preserves_successful_first_refresh(self):
+        async def fail_extra(entity, buttons):
+            if entity == "button.jyggy_wake" and buttons.count(entity) == 3:
+                raise RuntimeError("extra wake failed")
+
+        buttons = self.car_buttons(fail_extra)
+        await self.arm_car()
+        for name in ("v3_first", "v3_first_extra"):
+            await self.lights.apply([{**CAR_OFF, "car_wake": name}])
+            await self.lights._car_task
+        await self.lights.apply([{**CAR_OFF, "car_flash": "v3_first"}])
+        await self.lights._car_task
+        await self.lights.apply([CAR_DRIVE])
+        self.assertEqual(buttons, ["button.jyggy_wake"] * 3 + ["button.jyggy_flash_lights"])
+
+    async def test_v3_extra_wake_recovers_failed_first_refresh(self):
+        async def fail_first(entity, buttons):
+            if entity == "button.jyggy_wake" and buttons.count(entity) == 2:
+                raise RuntimeError("first refresh failed")
+
+        buttons = self.car_buttons(fail_first)
+        await self.arm_car()
+        for name in ("v3_first", "v3_first_extra"):
+            await self.lights.apply([{**CAR_OFF, "car_wake": name}])
+            await self.lights._car_task
+        await self.lights.apply([{**CAR_OFF, "car_flash": "v3_first"}])
+        await self.lights._car_task
+        self.assertEqual(buttons, ["button.jyggy_wake"] * 3 + ["button.jyggy_flash_lights"])
+
     async def test_explicit_car_cues_reject_other_variants_names_or_light_changes(self):
         for variant, cue in [("house_chase", CAR_REFRESH),
                              ("elf_chase_v3", {**CAR_REFRESH, "car_wake": "other"}),
