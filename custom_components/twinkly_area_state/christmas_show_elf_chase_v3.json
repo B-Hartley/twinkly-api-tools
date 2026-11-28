@@ -302,16 +302,16 @@
   },
   "car": {
     "wake": "during Prepare",
-    "first_refresh_at": 27,
-    "first_extra_wake_at": 52,
-    "headlights_at": 57,
+    "first_refresh_at": 23,
+    "first_extra_wake_at": 48,
+    "headlights_at": 53,
     "trigger": "explicit v3_first flash",
     "maximum_flashes": 2,
     "farewell": {
       "id": "v3_farewell",
-      "wake_at": 173.4,
-      "extra_wake_at": 198.4,
-      "headlights_at": 203.4,
+      "wake_at": 169.4,
+      "extra_wake_at": 194.4,
+      "headlights_at": 199.4,
       "requires_refresh_wake": true
     }
   },
@@ -905,6 +905,14 @@
           "brightness": 170
         },
         {
+          "at": 4,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_first"
+        },
+        {
           "at": 4.6,
           "targets": [
             "light.twinkly_front"
@@ -979,14 +987,6 @@
             35
           ],
           "brightness": 170
-        },
-        {
-          "at": 8,
-          "targets": [
-            "house:drive"
-          ],
-          "off": true,
-          "car_wake": "v3_first"
         },
         {
           "at": 8.28,
@@ -1296,6 +1296,14 @@
           "brightness": 210
         },
         {
+          "at": 3,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_first_extra"
+        },
+        {
           "at": 4.5,
           "targets": [
             "light.twinkly_office_right_pane_1",
@@ -1334,15 +1342,7 @@
           "brightness": 80
         },
         {
-          "at": 0,
-          "targets": [
-            "house:drive"
-          ],
-          "off": true,
-          "car_wake": "v3_first_extra"
-        },
-        {
-          "at": 5,
+          "at": 1,
           "targets": [
             "house:drive"
           ],
@@ -1530,7 +1530,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Falling spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 12,
@@ -1596,7 +1602,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Rising spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 16,
@@ -1644,7 +1656,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Falling spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 20,
@@ -1726,7 +1744,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Double helix",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 4,
@@ -1748,7 +1772,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Rising spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 4,
@@ -1795,7 +1825,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Falling spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 8,
@@ -1846,7 +1882,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Double helix",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 16,
@@ -1901,7 +1943,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Rising spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 0,
@@ -1948,7 +1996,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Falling spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 4,
@@ -2022,7 +2076,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Double helix",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 14,
@@ -2046,7 +2106,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Rising spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 14,
@@ -2143,7 +2209,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Falling spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         }
       ]
     },
@@ -2171,7 +2243,13 @@
             210,
             255
           ],
-          "brightness": 255
+          "brightness": 255,
+          "effect": "Double helix",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
         },
         {
           "at": 0,
@@ -2381,6 +2459,14 @@
           ],
           "effect": "Movie: UpDown",
           "brightness": 255
+        },
+        {
+          "at": 2.4,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_farewell"
         }
       ]
     },
@@ -2397,14 +2483,6 @@
           ],
           "effect": "Movie: Bright Twinkle",
           "brightness": 255
-        },
-        {
-          "at": 0.4,
-          "targets": [
-            "house:drive"
-          ],
-          "off": true,
-          "car_wake": "v3_farewell"
         }
       ]
     },
@@ -2453,6 +2531,14 @@
           ],
           "effect": "Movie: Christmas Spirit",
           "brightness": 255
+        },
+        {
+          "at": 3.4,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_farewell_extra"
         }
       ]
     },
@@ -2463,15 +2549,7 @@
       "duration": 15,
       "cues": [
         {
-          "at": 1.4,
-          "targets": [
-            "house:drive"
-          ],
-          "off": true,
-          "car_wake": "v3_farewell_extra"
-        },
-        {
-          "at": 6.4,
+          "at": 2.4,
           "targets": [
             "house:drive"
           ],

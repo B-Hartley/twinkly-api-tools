@@ -35,7 +35,10 @@ Normal house brightness remains 100%, with the rehearsal control and original
 settings restoration unchanged. Ice-blue fairy lights follow
 the corresponding frontage windows, including repeat visits via the hall.
 The fairies continuously follow the same route one or two stops behind, never
-three. Room holds vary to fit the existing spoken lines. A hiding glimpse and
+three. Room holds vary to fit the existing spoken lines. During the chase,
+mapped window panes alternate rising spirals, falling spirals and double
+helices in ice blue; missing 3D maps fall back to solid ice blue. The driveway
+and icicles keep their solid cues. A hiding glimpse and
 a clear find finish the chase. This is a schematic route using the existing room and
 pane mappings, not a new physical map of the house.
 
@@ -50,14 +53,14 @@ timestamp-based cuts that truncated the end of “magic”.
 | Time | Scene |
 | --- | --- |
 | 0:00–0:52 | Santa welcomes the audience; bushes, panes, tree, icicles and colours |
-| 0:52–1:04 | The elf tries the car; headlight command at 0:57; driveway at 0:58 |
+| 0:52–1:04 | The elf tries the car; headlight command at 0:53; driveway at 0:58 |
 | 1:04–1:30 | Front door → hall → loo → hall → lounge → hall; fairies follow from driveway |
 | 1:30–1:54 | Bar → hall → office → landing; continuous pursuit |
 | 1:54–2:14 | Bedroom → landing → office → landing; continuous pursuit |
 | 2:14–2:30 | Hide, search and find; both lights meet in the bedroom at 2:22 |
 | 2:30–2:41 | Big-finale announcement and five-to-one Landing countdown |
-| 2:41–3:17 | Six existing stored movies, changing every six seconds; car wakes at 2:53.4 and 3:18.4 |
-| 3:17–3:32 | Farewell while the final movie continues; second headlight command at 3:23.4 |
+| 2:41–3:17 | Six existing stored movies, changing every six seconds; car wakes at 2:49.4 and 3:14.4 |
+| 3:17–3:32 | Farewell while the final movie continues; second headlight command at 3:19.4 |
 
 The final movie remains on until Stop / cancel. House lights and the speaker's
 preparation-time volume are restored at cleanup as before.
@@ -65,10 +68,10 @@ preparation-time volume are restored at cleanup as before.
 ## Jyggy
 
 Preparation sends `button.jyggy_wake` in the background. V3 sends refresh wakes
-at **27 and 52 seconds**, then the first flash command at **57 seconds**.
-The driveway remains at 58 seconds. Farewell wakes are at **173.4 and 198.4
-seconds**, then the flash command at **203.4 seconds**. Both commands lead
-the spoken cue by one second to compensate for physical response latency.
+at **23 and 48 seconds**, then the first flash command at **53 seconds**.
+The driveway remains at 58 seconds. Farewell wakes are at **169.4 and 194.4
+seconds**, then the flash command at **199.4 seconds**. Both commands lead
+the spoken cue by five seconds to compensate for physical response latency.
 
 At least one of the two refresh wakes for each flash must succeed; an extra
 wake failure does not invalidate a successful earlier refresh. Each cue is
@@ -149,7 +152,7 @@ audio before preparing a full lighting performance.
 
 The offline simulation uses the real scheduler and scene code with fake
 Home Assistant, Sonos, car and light I/O. It checks the selected track, silent
-preparation, the full 212-second timeline, flash commands at 57 and 203.4 seconds,
+preparation, the full 212-second timeline, flash commands at 53 and 199.4 seconds,
 refresh wakes 30 and 5 seconds before each, six movie changes, programme guards and
 restoration. Existing V1/V2 tests remain
 part of the suite. Car tests also cover duplicate event replay, failed or

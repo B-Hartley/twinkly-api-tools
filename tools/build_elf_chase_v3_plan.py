@@ -62,9 +62,17 @@ def build():
         cue(at, HOUSE_ROUTE, off=True)
         solid(at, [room], GOLD, 255)
 
-    def fairies(at, room):
+    def fairies(at, room, visit_index):
         off(at)
-        solid(at, FAIRY_WINDOWS[room], ICE, 255)
+        targets = FAIRY_WINDOWS[room]
+        # Alternate moving blue spirals on mapped window panes. The driveway
+        # and icicles stay solid; missing 3D maps safely fall back to ice blue.
+        if all(target in WINDOWS for target in targets):
+            effects = ("Double helix", "Rising spiral", "Falling spiral")
+            effect = effects[visit_index % len(effects)]
+            cue(at, targets, rgb=ICE, brightness=255, effect=effect, fallback_rgb=ICE)
+        else:
+            solid(at, targets, ICE, 255)
 
     off(0)
     cue(0, HOUSE_ROUTE, off=True)
@@ -85,17 +93,17 @@ def build():
     for wave in range(4):
         cue(45 + wave * 1.5, WINDOWS[wave::4], effect="Static rainbow", brightness=210)
 
-    # Compensate for one second of physical headlight latency. Refresh 30s
+    # Compensate for five seconds of physical headlight latency. Refresh 30s
     # and 5s before each flash command; leave the driveway at 58s.
-    cue(27, ["house:drive"], off=True, car_wake="v3_first")
+    cue(23, ["house:drive"], off=True, car_wake="v3_first")
     off(52)
     solid(52, [TREE], GOLD, 80)
-    cue(52, ["house:drive"], off=True, car_wake="v3_first_extra")
-    cue(57, ["house:drive"], off=True, car_flash="v3_first")
+    cue(48, ["house:drive"], off=True, car_wake="v3_first_extra")
+    cue(53, ["house:drive"], off=True, car_flash="v3_first")
     # Each indexed visit is followed in order; no skipped rooms or three-stop gap.
-    for visit in VISITS:
+    for index, visit in enumerate(VISITS):
         elf(visit["elf_at"], visit["room"])
-        fairies(visit["fairy_at"], visit["room"])
+        fairies(visit["fairy_at"], visit["room"], index)
     # A brief hiding glimpse, then the fairies catch him in the bedroom.
     cue(136, HOUSE_ROUTE, off=True)
     elf(142, "house:master_bedroom")
@@ -110,9 +118,9 @@ def build():
         cue(161 + i * 6, [FRONT], effect="Movie: " + name, brightness=255)
     # Refresh the car 30 seconds before Santa's farewell reminder. These
     # named drive-off cues leave the stored movie and other lights untouched.
-    cue(173.4, ["house:drive"], off=True, car_wake="v3_farewell")
-    cue(198.4, ["house:drive"], off=True, car_wake="v3_farewell_extra")
-    cue(203.4, ["house:drive"], off=True, car_flash="v3_farewell")
+    cue(169.4, ["house:drive"], off=True, car_wake="v3_farewell")
+    cue(194.4, ["house:drive"], off=True, car_wake="v3_farewell_extra")
+    cue(199.4, ["house:drive"], off=True, car_flash="v3_farewell")
 
     chapters = [
         ("welcome", "A little Christmas magic", 0),
@@ -161,10 +169,10 @@ def build():
         "routes": {"house_chase": [visit["room"] for visit in VISITS], "fairy_pursuit": FAIRY_WINDOWS},
         "chase": {"elf_colour": GOLD, "fairy_colour": ICE,
                   "visits": VISITS, "max_lag_stops": 2, "hide_at": 134, "find_at": 142},
-        "car": {"wake": "during Prepare", "first_refresh_at": 27, "first_extra_wake_at": 52,
-                "headlights_at": 57, "trigger": "explicit v3_first flash", "maximum_flashes": 2,
-                "farewell": {"id": "v3_farewell", "wake_at": 173.4, "extra_wake_at": 198.4,
-                             "headlights_at": 203.4, "requires_refresh_wake": True}},
+        "car": {"wake": "during Prepare", "first_refresh_at": 23, "first_extra_wake_at": 48,
+                "headlights_at": 53, "trigger": "explicit v3_first flash", "maximum_flashes": 2,
+                "farewell": {"id": "v3_farewell", "wake_at": 169.4, "extra_wake_at": 194.4,
+                             "headlights_at": 199.4, "requires_refresh_wake": True}},
         "countdown": {"start": 156, "digits": [5, 4, 3, 2, 1], "interval": 1,
                       "target": LANDING},
         "finale": {"start": 161, "movies": MOVIES, "seconds_per_movie": 6,

@@ -32,23 +32,23 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         explicit = [(round(at, 6), cue) for at, cue in self.events
                     if "car_wake" in cue or "car_flash" in cue]
         self.assertEqual(explicit, [
-            (27, {"at": 8, "targets": ["house:drive"], "off": True,
+            (23, {"at": 4, "targets": ["house:drive"], "off": True,
                      "car_wake": "v3_first"}),
-            (52, {"at": 0, "targets": ["house:drive"], "off": True,
+            (48, {"at": 3, "targets": ["house:drive"], "off": True,
                      "car_wake": "v3_first_extra"}),
-            (57, {"at": 5, "targets": ["house:drive"], "off": True,
+            (53, {"at": 1, "targets": ["house:drive"], "off": True,
                      "car_flash": "v3_first"}),
-            (173.4, {"at": 0.4, "targets": ["house:drive"], "off": True,
+            (169.4, {"at": 2.4, "targets": ["house:drive"], "off": True,
                      "car_wake": "v3_farewell"}),
-            (198.4, {"at": 1.4, "targets": ["house:drive"], "off": True,
+            (194.4, {"at": 3.4, "targets": ["house:drive"], "off": True,
                      "car_wake": "v3_farewell_extra"}),
-            (203.4, {"at": 6.4, "targets": ["house:drive"], "off": True,
+            (199.4, {"at": 2.4, "targets": ["house:drive"], "off": True,
                      "car_flash": "v3_farewell"}),
         ])
         for first, second, flash, spoken in ((0, 1, 2, 58), (3, 4, 5, 204.4)):
             self.assertAlmostEqual(explicit[flash][0] - explicit[first][0], 30)
             self.assertAlmostEqual(explicit[flash][0] - explicit[second][0], 5)
-            self.assertAlmostEqual(spoken - explicit[flash][0], 1)
+            self.assertAlmostEqual(spoken - explicit[flash][0], 5)
         self.assertEqual(self.plan["car"]["maximum_flashes"], 2)
         self.assertTrue(self.plan["car"]["farewell"]["requires_refresh_wake"])
 
@@ -84,6 +84,22 @@ class ElfChaseV3PlanTests(unittest.TestCase):
             self.assertNotEqual(visits[elf]["room"], visits[fairy]["room"], at)
         self.assertEqual(gaps, {1, 2})
         self.assertEqual(visits[-1]["fairy_at"], 142)
+
+    def test_pursuit_windows_use_moving_effects_with_ice_blue_fallback(self):
+        ice = self.plan["chase"]["fairy_colour"]
+        effects = ("Double helix", "Rising spiral", "Falling spiral")
+        used = set()
+        for index, visit in enumerate(self.plan["chase"]["visits"]):
+            targets = self.plan["routes"]["fairy_pursuit"][visit["room"]]
+            cue = next(cue for at, cue in self.events if at == visit["fairy_at"]
+                       and cue["targets"] == targets and cue.get("rgb") == ice)
+            if all(target in self.plan["zones"]["windows"] for target in targets):
+                self.assertEqual(cue["effect"], effects[index % len(effects)])
+                self.assertEqual(cue["fallback_rgb"], ice)
+                used.add(cue["effect"])
+            else:
+                self.assertNotIn("effect", cue)
+        self.assertEqual(used, set(effects))
 
     def test_all_house_rooms_are_used_and_the_find_has_both_characters(self):
         lit_rooms = {target for _, cue in self.events if not cue.get("off")
