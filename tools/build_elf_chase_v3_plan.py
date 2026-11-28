@@ -19,6 +19,9 @@ from build_house_chase_plan import HOUSE_ROOMS, MOVIES, PURSUIT_WINDOWS
 ROOT = Path(__file__).resolve().parents[1]
 LANDING = PREFIX + "landing"
 DURATION = 212
+# The final spoken 'One' still gets its own visible beat; subsequent
+# movies lead their reaction lines by a full second.
+MOVIE_STARTS = (160.8, 166, 172, 178, 184, 190)
 # V3-only individual approach lights; retain group aliases for blackout/car.
 SPLIT_ROOMS = {
     "house:drive": ("house:drive_1", "house:drive_2"),
@@ -34,25 +37,52 @@ V3_HOUSE_ROOMS = {
 HOUSE_ROUTE = list(HOUSE_ROOMS)
 HOUSE_RESET = list(V3_HOUSE_ROOMS)
 FAIRY_WINDOWS = dict(zip(HOUSE_ROUTE, PURSUIT_WINDOWS))
+# The hall has no separate mapped exterior window: distinguish its proxy
+# from the upstairs landing by using opposite panes of the existing pair.
+FAIRY_WINDOWS["house:hall"] = FAIRY_WINDOWS["house:hall"][:1]
+FAIRY_WINDOWS["house:landing"] = FAIRY_WINDOWS["house:landing"][1:]
 # Action cues lead the spoken reactions, not the reverse.
 # Door, hall and loo are all visible before the 64s room-to-room line.
 VISITS = [
     {"room": "house:drive", "elf_at": 55.5, "fairy_at": 59.5},
-    {"room": "house:front_door", "elf_at": 59.5, "fairy_at": 63},
-    {"room": "house:hall", "elf_at": 61.5, "fairy_at": 67},
-    {"room": "house:downstairs_loo", "elf_at": 63, "fairy_at": 69},
-    {"room": "house:hall", "elf_at": 69, "fairy_at": 76},
-    {"room": "house:lounge", "elf_at": 71.5, "fairy_at": 80},
-    {"room": "house:hall", "elf_at": 80, "fairy_at": 86},
-    {"room": "house:bar", "elf_at": 86, "fairy_at": 88},
-    {"room": "house:hall", "elf_at": 88, "fairy_at": 91},
-    {"room": "house:office", "elf_at": 91, "fairy_at": 100},
-    {"room": "house:landing", "elf_at": 93, "fairy_at": 110.5},
-    {"room": "house:master_bedroom", "elf_at": 110.5, "fairy_at": 113},
-    {"room": "house:landing", "elf_at": 113, "fairy_at": 124},
-    {"room": "house:office", "elf_at": 116, "fairy_at": 126},
-    {"room": "house:landing", "elf_at": 126, "fairy_at": 131.5},
-    {"room": "house:master_bedroom", "elf_at": 130, "fairy_at": 141},
+    {"room": "house:front_door", "elf_at": 59.5, "fairy_at": 61.5},
+    {"room": "house:hall", "elf_at": 61.5, "fairy_at": 63},
+    {"room": "house:downstairs_loo", "elf_at": 63, "fairy_at": 65},
+    {"room": "house:hall", "elf_at": 65, "fairy_at": 67},
+    {"room": "house:lounge", "elf_at": 67, "fairy_at": 69},
+    {"room": "house:hall", "elf_at": 69, "fairy_at": 71},
+    {"room": "house:bar", "elf_at": 71, "fairy_at": 73},
+    {"room": "house:hall", "elf_at": 73, "fairy_at": 75.5},
+    {"room": "house:downstairs_loo", "elf_at": 75, "fairy_at": 77},
+    {"room": "house:hall", "elf_at": 77, "fairy_at": 79},
+    {"room": "house:lounge", "elf_at": 79, "fairy_at": 81},
+    {"room": "house:hall", "elf_at": 81, "fairy_at": 83},
+    {"room": "house:downstairs_loo", "elf_at": 83, "fairy_at": 85},
+    {"room": "house:hall", "elf_at": 85, "fairy_at": 87},
+    {"room": "house:bar", "elf_at": 87, "fairy_at": 89},
+    {"room": "house:hall", "elf_at": 89, "fairy_at": 91},
+    {"room": "house:landing", "elf_at": 91, "fairy_at": 93},
+    {"room": "house:office", "elf_at": 92.5, "fairy_at": 94.5},
+    {"room": "house:landing", "elf_at": 94.5, "fairy_at": 96.5},
+    {"room": "house:master_bedroom", "elf_at": 96.5, "fairy_at": 99},
+    {"room": "house:landing", "elf_at": 99, "fairy_at": 101},
+    {"room": "house:office", "elf_at": 101, "fairy_at": 103},
+    {"room": "house:landing", "elf_at": 103, "fairy_at": 105},
+    {"room": "house:master_bedroom", "elf_at": 105, "fairy_at": 107},
+    {"room": "house:landing", "elf_at": 107, "fairy_at": 109.5},
+    {"room": "house:office", "elf_at": 109, "fairy_at": 111},
+    {"room": "house:landing", "elf_at": 111, "fairy_at": 112.5},
+    {"room": "house:master_bedroom", "elf_at": 112.5, "fairy_at": 115},
+    {"room": "house:landing", "elf_at": 115, "fairy_at": 117.5},
+    {"room": "house:office", "elf_at": 117, "fairy_at": 119},
+    {"room": "house:landing", "elf_at": 119, "fairy_at": 121},
+    {"room": "house:master_bedroom", "elf_at": 121, "fairy_at": 123},
+    {"room": "house:landing", "elf_at": 123, "fairy_at": 125.5},
+    {"room": "house:office", "elf_at": 125, "fairy_at": 127},
+    {"room": "house:landing", "elf_at": 127, "fairy_at": 129},
+    {"room": "house:master_bedroom", "elf_at": 129, "fairy_at": 131},
+    {"room": "house:landing", "elf_at": 131, "fairy_at": 132.5},
+    {"room": "house:master_bedroom", "elf_at": 132.5, "fairy_at": 141},
 ]
 
 
@@ -135,8 +165,8 @@ def build():
     off(156)
     for i, digit in enumerate((5, 4, 3, 2, 1)):
         cue(156 + i, [LANDING], effect=f"Countdown {digit}", brightness=255)
-    for i, name in enumerate(MOVIES):
-        cue(161 + i * 6, [FRONT], effect="Movie: " + name, brightness=255)
+    for at, name in zip(MOVIE_STARTS, MOVIES):
+        cue(at, [FRONT], effect="Movie: " + name, brightness=255)
     # Refresh the car 30 seconds before Santa's farewell reminder. These
     # named drive-off cues leave the stored movie and other lights untouched.
     cue(169.4, ["house:drive"], off=True, car_wake="v3_farewell")
@@ -196,7 +226,7 @@ def build():
                              "headlights_at": 199.4, "requires_refresh_wake": True}},
         "countdown": {"start": 156, "digits": [5, 4, 3, 2, 1], "interval": 1,
                       "target": LANDING},
-        "finale": {"start": 161, "movies": MOVIES, "seconds_per_movie": 6,
+        "finale": {"start": MOVIE_STARTS[0], "movies": MOVIES, "seconds_per_movie": 6,
                    "keep_last_movie": True},
         "music": {"title": "We Wish you a Merry Christmas", "artist": "Kevin MacLeod",
                   "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100369",
