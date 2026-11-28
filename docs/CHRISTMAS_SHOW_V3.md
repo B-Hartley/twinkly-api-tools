@@ -27,6 +27,14 @@ the audio, show duration and movie schedule are unchanged.
 
 ## What changes for the audience
 
+Version 0.3.48 increases the chase to 39 logical visits. After the staggered
+approach, room holds are mostly 1.5–2.5 seconds. Downstairs rooms connect via
+Hall; upstairs rooms via Landing. The fairies follow each visit in order,
+occasionally two stops behind, with distinct landing-pane proxies for the hall
+and landing. The first movie starts at 160.8s, preserving most of the final
+countdown beat, and the others start at 166, 172, 178, 184 and 190 seconds,
+one second before their spoken reactions. No MP3 changes.
+
 Version 0.3.46 retimes the V3 chase to make Santa react to the movement. The
 existing MP3 is unchanged. The named room cues lead their estimated spoken
 word positions; hiding and finding lead the relevant lines. Individual approach
@@ -65,7 +73,7 @@ timestamp-based cuts that truncated the end of “magic”.
 | 1:54–2:14 | Bedroom → landing → office → landing; continuous pursuit |
 | 2:14–2:30 | Hide, search and find; both lights meet in the bedroom at 2:21 |
 | 2:30–2:41 | Big-finale announcement and five-to-one Landing countdown |
-| 2:41–3:17 | Six existing stored movies, changing every six seconds; car wakes at 2:49.4 and 3:14.4 |
+| 2:41–3:17 | Six existing stored movies, starting just ahead of the spoken reactions; car wakes at 2:49.4 and 3:14.4 |
 | 3:17–3:32 | Farewell while the final movie continues; second headlight command at 3:19.4 |
 
 The final movie remains on until Stop / cancel. House lights and the speaker's
