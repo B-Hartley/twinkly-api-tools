@@ -17,9 +17,18 @@ class ElfChaseV3PlanTests(unittest.TestCase):
     def test_every_bush_and_pane_still_has_its_own_introduction(self):
         for zone, start, end in [("bushes", 9, 19), ("windows", 19, 36)]:
             singles = {cue["targets"][0] for at, cue in self.events
-                       if start <= at < end and not cue.get("off") and len(cue["targets"]) == 1}
+                       if start <= at < end and not cue.get("off") and len(cue["targets"]) == 1
+                       and cue["targets"][0] not in self.plan["zones"]["tree"] + self.plan["zones"]["icicles"]}
             self.assertEqual(singles, set(self.plan["zones"][zone]))
         self.assertEqual(len(self.plan["zones"]["windows"]), 17)
+
+    def test_tree_and_icicles_have_animated_magic_with_fallback(self):
+        for zone, start, end in (("tree", 35.6, 39.6), ("icicles", 39.6, 45)):
+            cues = [cue for at, cue in self.events if start <= at < end
+                    and cue["targets"] == self.plan["zones"][zone] and cue.get("effect")]
+            self.assertGreaterEqual(len(cues), 3)
+            self.assertGreaterEqual(len({cue["effect"] for cue in cues}), 2)
+            self.assertTrue(all(cue["fallback_rgb"] == cue["rgb"] for cue in cues))
 
     def test_car_is_before_front_door_and_only_one_drive_flash_trigger(self):
         approach = [(at, cue["targets"][0]) for at, cue in self.events
@@ -108,7 +117,7 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         self.assertTrue(seen("bar", 84, spoken["12_elf_again"]))
         self.assertTrue(seen("office", 90, 94))
         self.assertTrue(seen("landing", 93, 96))
-        self.assertTrue(seen("office", 98, spoken["13_follow_again"], "fairy_at"))
+        self.assertTrue(seen("master_bedroom", 98, spoken["13_follow_again"], "fairy_at"))
         self.assertTrue(seen("master_bedroom", 110, spoken["14_sneak"]))
         self.assertTrue(seen("landing", 114, 116))
         self.assertTrue(seen("office", 116, 118))
