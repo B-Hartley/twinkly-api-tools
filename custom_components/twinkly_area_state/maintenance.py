@@ -65,6 +65,8 @@ class Maintenance:
             self.enabled = True
             self.draining = True
             try:
+                if self.ctx.get("soak"):
+                    await self.ctx["soak"].stop()
                 await self.save()
                 try:
                     await self.ctx["show"].stop()
