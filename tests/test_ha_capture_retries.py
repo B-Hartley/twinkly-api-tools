@@ -26,6 +26,8 @@ def load_functions(*names):
 functions = load_functions("parse_twinkly_json", "query", "_capture_live_3d")
 query = functions["query"]
 functions["_LOGGER"] = __import__("logging").getLogger(__name__)
+# The isolated AST harness does not import aiohttp; provide its exception base.
+functions["aiohttp"] = type("AiohttpShim", (), {"ClientError": type("ClientError", (Exception,), {})})
 
 
 class FakeContent:
@@ -89,6 +91,24 @@ class CaptureRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(answer["ok"])
         self.assertEqual(session.calls, 2)
         self.assertEqual(slept, [1.0])
+
+    async def test_timeout_distinguishes_headers_and_body(self):
+        class HeaderTimeout:
+            def request(self, *args, **kwargs):
+                raise asyncio.TimeoutError()
+        class BodyTimeout(FakeContent):
+            async def read(self, count):
+                raise asyncio.TimeoutError()
+        class BodySession:
+            def request(self, *args, **kwargs):
+                response = FakeResponse([])
+                response.content = BodyTimeout([])
+                return response
+        for session, phase in ((HeaderTimeout(), "connect/response headers"),
+                               (BodySession(), "response body")):
+            answer = await query(session, "127.0.0.1", "/movies")
+            self.assertFalse(answer["ok"])
+            self.assertIn("TimeoutError (" + phase + ")", answer["error"])
 
     async def test_does_not_retry_post(self):
         session = FakeSession([[b'{"broken":']])

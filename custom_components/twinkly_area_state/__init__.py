@@ -103,6 +103,7 @@ async def query(session, ip, endpoint, *, method="GET", payload=None, token=None
         if debug_capture is not None:
             debug_capture.clear()
             debug_capture["attempt"] = attempt
+        phase = "connect/response headers"
         try:
             async with session.request(
                 method, url, json=payload, headers=headers,
@@ -113,6 +114,7 @@ async def query(session, ip, endpoint, *, method="GET", payload=None, token=None
                     debug_capture["content_type"] = resp.headers.get("Content-Type", "")[:100]
                 if resp.status != 200:
                     return {"ok": False, "error": f"HTTP {resp.status}"}
+                phase = "response body"
                 chunks = []
                 total = 0
                 while True:
@@ -146,7 +148,7 @@ async def query(session, ip, endpoint, *, method="GET", payload=None, token=None
                     return {"ok": False, "error": f"Device code {data.get('code')}"}
                 return {"ok": True, "data": data}
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError, ValueError) as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            return {"ok": False, "error": f"{type(exc).__name__} ({phase}): {exc}"}
     return {"ok": False, "error": "Controller read failed after retries"}
 
 

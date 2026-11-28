@@ -80,6 +80,8 @@ class ShowLights:
                             raise HomeAssistantError("Stored movies require a complete physical group")
                         movie_groups.add(bindings[0][0])
         async with self._locked():
+            for group in self.groups:
+                group._prepare_resilience = True
             try:
                 # No playback writes until every group has passed preflight.
                 await _complete([group.validate() for group in self.groups])
@@ -145,8 +147,14 @@ class ShowLights:
                     group.notify()
                 self._prepared = True
             except BaseException:
+                # Cleanup and live cues must not inherit preflight retries.
+                for group in self.groups:
+                    group._prepare_resilience = False
                 await self._stop_locked()
                 raise
+            finally:
+                for group in self.groups:
+                    group._prepare_resilience = False
 
     def check_ready(self, duration=0):
         """Check held ownership locally; Start must not redo controller I/O."""
