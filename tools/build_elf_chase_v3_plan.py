@@ -85,12 +85,13 @@ def build():
     for wave in range(4):
         cue(45 + wave * 1.5, WINDOWS[wave::4], effect="Static rainbow", brightness=210)
 
-    # Drive first turns on during the headlights line, after the car setup.
-    # Wake at Prepare, then refresh 30 seconds before the first flash.
-    # The driveway flash requires the fresh wake to succeed.
-    cue(28, ["house:drive"], off=True, car_wake="v3_first")
+    # Compensate for one second of physical headlight latency. Refresh 30s
+    # and 5s before each flash command; leave the driveway at 58s.
+    cue(27, ["house:drive"], off=True, car_wake="v3_first")
     off(52)
     solid(52, [TREE], GOLD, 80)
+    cue(52, ["house:drive"], off=True, car_wake="v3_first_extra")
+    cue(57, ["house:drive"], off=True, car_flash="v3_first")
     # Each indexed visit is followed in order; no skipped rooms or three-stop gap.
     for visit in VISITS:
         elf(visit["elf_at"], visit["room"])
@@ -109,8 +110,9 @@ def build():
         cue(161 + i * 6, [FRONT], effect="Movie: " + name, brightness=255)
     # Refresh the car 30 seconds before Santa's farewell reminder. These
     # named drive-off cues leave the stored movie and other lights untouched.
-    cue(174.4, ["house:drive"], off=True, car_wake="v3_farewell")
-    cue(204.4, ["house:drive"], off=True, car_flash="v3_farewell")
+    cue(173.4, ["house:drive"], off=True, car_wake="v3_farewell")
+    cue(198.4, ["house:drive"], off=True, car_wake="v3_farewell_extra")
+    cue(203.4, ["house:drive"], off=True, car_flash="v3_farewell")
 
     chapters = [
         ("welcome", "A little Christmas magic", 0),
@@ -159,10 +161,10 @@ def build():
         "routes": {"house_chase": [visit["room"] for visit in VISITS], "fairy_pursuit": FAIRY_WINDOWS},
         "chase": {"elf_colour": GOLD, "fairy_colour": ICE,
                   "visits": VISITS, "max_lag_stops": 2, "hide_at": 134, "find_at": 142},
-        "car": {"wake": "during Prepare", "first_refresh_at": 28, "headlights_at": 58,
-                "trigger": "first house:drive turn_on", "maximum_flashes": 2,
-                "farewell": {"id": "v3_farewell", "wake_at": 174.4,
-                             "headlights_at": 204.4, "requires_refresh_wake": True}},
+        "car": {"wake": "during Prepare", "first_refresh_at": 27, "first_extra_wake_at": 52,
+                "headlights_at": 57, "trigger": "explicit v3_first flash", "maximum_flashes": 2,
+                "farewell": {"id": "v3_farewell", "wake_at": 173.4, "extra_wake_at": 198.4,
+                             "headlights_at": 203.4, "requires_refresh_wake": True}},
         "countdown": {"start": 156, "digits": [5, 4, 3, 2, 1], "interval": 1,
                       "target": LANDING},
         "finale": {"start": 161, "movies": MOVIES, "seconds_per_movie": 6,
