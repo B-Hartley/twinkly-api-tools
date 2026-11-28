@@ -44,22 +44,38 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         self.assertEqual(self.plan["car"]["maximum_flashes"], 2)
         self.assertTrue(self.plan["car"]["farewell"]["requires_refresh_wake"])
 
-    def test_gold_elf_has_four_seconds_in_each_room_and_pursuit_varies(self):
+    def test_gold_elf_route_and_fairies_stay_one_or_two_stops_behind(self):
         gold = self.plan["chase"]["elf_colour"]
         ice = self.plan["chase"]["fairy_colour"]
+        visits = self.plan["chase"]["visits"]
         self.assertNotEqual(gold, ice)
-        for run in self.plan["chase"]["runs"]:
-            for i, room in enumerate(run["rooms"]):
-                elf_at = run["elf_start"] + i * 4
-                fairy_at = run["fairy_start"] + i * 4
-                self.assertTrue(any(at == elf_at and cue["targets"] == [room]
-                                    and cue.get("rgb") == gold and cue.get("brightness") == 255
-                                    for at, cue in self.events))
-                arrivals = [cue for at, cue in self.events if at == fairy_at and cue.get("rgb") == ice]
-                self.assertTrue(any(cue["targets"] == self.plan["routes"]["fairy_pursuit"][room]
-                                    for cue in arrivals))
-            self.assertGreaterEqual(run["fairy_start"] - run["elf_start"], 8)
-        self.assertEqual([run["fairy_start"] - run["elf_start"] for run in self.plan["chase"]["runs"]], [8, 12, 8])
+        self.assertEqual([v["room"] for v in visits], [
+            "house:drive", "house:front_door", "house:hall", "house:downstairs_loo",
+            "house:hall", "house:lounge", "house:hall", "house:bar", "house:hall",
+            "house:office", "house:landing", "house:master_bedroom", "house:landing",
+            "house:office", "house:landing", "house:master_bedroom"])
+        self.assertEqual(self.plan["routes"]["house_chase"], [v["room"] for v in visits])
+        for v in visits:
+            self.assertTrue(any(at == v["elf_at"] and cue["targets"] == [v["room"]]
+                                and cue.get("rgb") == gold and cue.get("brightness") == 255
+                                for at, cue in self.events))
+            self.assertTrue(any(at == v["fairy_at"] and cue.get("rgb") == ice
+                                and cue["targets"] == self.plan["routes"]["fairy_pursuit"][v["room"]]
+                                for at, cue in self.events))
+        for key in ("elf_at", "fairy_at"):
+            times = [v[key] for v in visits]
+            self.assertEqual(times, sorted(set(times)))
+        gaps = set()
+        for at in sorted({v[k] for v in visits for k in ("elf_at", "fairy_at")}):
+            if not 64 <= at < 142:
+                continue
+            elf = max(i for i, v in enumerate(visits) if v["elf_at"] <= at)
+            fairy = max(i for i, v in enumerate(visits) if v["fairy_at"] <= at)
+            gaps.add(elf - fairy)
+            self.assertIn(elf - fairy, (1, 2), at)
+            self.assertNotEqual(visits[elf]["room"], visits[fairy]["room"], at)
+        self.assertEqual(gaps, {1, 2})
+        self.assertEqual(visits[-1]["fairy_at"], 142)
 
     def test_all_house_rooms_are_used_and_the_find_has_both_characters(self):
         lit_rooms = {target for _, cue in self.events if not cue.get("off")
