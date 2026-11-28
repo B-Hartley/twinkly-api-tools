@@ -16,6 +16,7 @@ tree=ast.parse(source.read_text(encoding="utf-8"))
 nodes=[n for n in tree.body if getattr(n,"name",None) in ("Group","update_together")]
 ns={"asyncio":asyncio,"base64":base64,"os":os,"HomeAssistantError":RuntimeError,"_LOGGER":Mock(),"time":time,"WINDOW_CHASE":"Window Chase","HOUSE_CHASE":"House and Garden Chase","SLIDE_CHASE":"Bush and Window Chase V2","CHASE_EFFECTS":("Window Chase","House and Garden Chase","Bush and Window Chase V2")}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(source),"exec"),ns)
+ns.update({"communication_error":parallel.communication_error,"MODE":"/xled/v1/led/mode"})
 Group=ns["Group"]
 update=ns["update_together"]
 
@@ -51,6 +52,61 @@ def group(two=False):
     g.send=AsyncMock()
     g.notify=Mock()
     return g
+
+class PrepareResilienceTests(unittest.IsolatedAsyncioTestCase):
+    def make_group(self):
+        g=group()
+        g.master["ip"]="127.0.0.1"
+        g.session=object()
+        g.tokens={"a":"token"}
+        g._prepare_resilience=True
+        return g
+
+    async def test_prepare_get_recovers_and_reduces_concurrency(self):
+        g=self.make_group()
+        g.query=AsyncMock(side_effect=[
+            {"ok":False,"error":"TimeoutError (response body):"},
+            {"ok":False,"error":"HTTP 503"},
+            {"ok":True,"data":{"mode":"off"}}])
+        self.assertEqual(await g.call(g.master,"/mode"),{"mode":"off"})
+        self.assertEqual(g.query.await_count,3)
+        self.assertEqual(g._batch.limit,1)
+
+    async def test_live_get_and_post_are_not_blindly_retried(self):
+        g=self.make_group()
+        g.query=AsyncMock(return_value={"ok":False,"error":"TimeoutError:"})
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await g.call(g.master,"/mode",method="POST")
+        self.assertEqual(g.query.await_count,1)
+        g._prepare_resilience=False
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await g.call(g.master,"/mode")
+        self.assertEqual(g.query.await_count,2)
+
+    async def test_prepare_write_confirmed_by_readback_without_replay(self):
+        g=self.make_group()
+        g.call=AsyncMock(side_effect=[RuntimeError("TimeoutError:"),{"mode":"off"}])
+        await g._absolute_write(g.master,ns["MODE"],{"mode":"off"})
+        self.assertEqual(g.call.await_count,2)
+        self.assertEqual(g.call.await_args_list[0].kwargs["method"],"POST")
+        self.assertNotIn("method",g.call.await_args_list[1].kwargs)
+
+    async def test_prepare_brightness_replays_only_after_confirmed_mismatch(self):
+        g=self.make_group()
+        g.call=AsyncMock(side_effect=[RuntimeError("TimeoutError:"),
+            {"mode":"enabled","type":"A","value":40},{"code":1000}])
+        await g._absolute_write(g.master,"/xled/v1/led/out/brightness",
+                                {"mode":"enabled","type":"A","value":100})
+        self.assertEqual(g.call.await_count,3)
+        self.assertEqual(g.call.await_args_list[2].kwargs["method"],"POST")
+
+    async def test_unverified_write_is_not_replayed(self):
+        g=self.make_group()
+        g.call=AsyncMock(side_effect=[RuntimeError("TimeoutError:"),RuntimeError("TimeoutError:")])
+        with self.assertRaisesRegex(RuntimeError,"readback failed"):
+            await g._absolute_write(g.master,ns["MODE"],{"mode":"off"})
+        self.assertEqual(g.call.await_count,2)
+
 
 class ShutdownTests(unittest.IsolatedAsyncioTestCase):
     async def test_last_pane_stops(self):
