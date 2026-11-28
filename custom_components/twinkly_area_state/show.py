@@ -586,15 +586,27 @@ class Show:
             await sleep(min(0.25, remaining))
 
     async def run_timeline(self, timeline, duration, epoch, brightness, audio=None):
-        for at, cues in timeline:
+        finale = False
+        for index, (at, cues) in enumerate(timeline):
             deadline = epoch + at
             await self.wait_until(deadline, audio)
             lateness = monotonic() - deadline - (self._clock_correction if audio else 0.0)
-            # Never rush through a backlog of obsolete scenes after a timeout.
-            # The prepared all-black opening is safe to repeat after audio startup.
+            is_movie = lambda cue: cue.get("stored_movie") or str(cue.get("effect", "")).startswith("Movie: ")
+            finale = finale or any(is_movie(cue) for cue in cues)
+            # Keep strict timing for the narrated chase, but never abort solely
+            # for lateness once native finale playback begins.
             if lateness > MAX_CUE_LATENESS and not (at == 0 and all(c.get("off") for c in cues)):
-                raise HomeAssistantError(
-                    f"Light cue at {at:.2f}s was {lateness:.2f}s late; the show stopped to preserve synchronisation")
+                if not finale:
+                    raise HomeAssistantError(
+                        f"Light cue at {at:.2f}s was {lateness:.2f}s late; the show stopped to preserve synchronisation")
+                _LOGGER.warning("Finale cue at %.2fs is %.2fs late; continuing", at, lateness)
+                # If a newer movie is already due, leave the current movie
+                # running and skip only the superseded movie cue. Preserve house/car cues.
+                if any(is_movie(cue) for cue in cues):
+                    elapsed = at + lateness
+                    if any(next_at <= elapsed and any(is_movie(cue) for cue in next_cues)
+                           for next_at, next_cues in timeline[index + 1:]):
+                        cues = [cue for cue in cues if not is_movie(cue)]
             native_cues = [{**cue, "targets": [key for key in cue["targets"] if not key.startswith("house:")]}
                           for cue in cues if any(not key.startswith("house:") for key in cue["targets"])]
             house_cues = [{**cue, "targets": [key for key in cue["targets"] if key.startswith("house:")]}
