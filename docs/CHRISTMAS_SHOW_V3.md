@@ -33,7 +33,10 @@ Hall; upstairs rooms via Landing. The fairies follow each visit in order,
 occasionally two stops behind, with distinct landing-pane proxies for the hall
 and landing. The first movie starts at 160.8s, preserving most of the final
 countdown beat, and the others start at 166, 172, 178, 184 and 190 seconds,
-one second before their spoken reactions. No MP3 changes.
+one second before their spoken reactions. The tree now has a rainbow spiral, double helix and rising ice-white finish;
+the icicles have moving falling spirals and a helix with white/ice/gold changes.
+These start 0.4 seconds ahead of Santa and fall back to bright colours if the
+3D map is unavailable. No MP3 changes.
 
 Version 0.3.46 retimes the V3 chase to make Santa react to the movement. The
 existing MP3 is unchanged. The named room cues lead their estimated spoken
