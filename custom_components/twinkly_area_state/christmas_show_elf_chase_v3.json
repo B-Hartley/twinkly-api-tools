@@ -144,10 +144,17 @@
     "house_chase": [
       "house:drive",
       "house:front_door",
-      "house:lounge",
       "house:hall",
       "house:downstairs_loo",
+      "house:hall",
+      "house:lounge",
+      "house:hall",
       "house:bar",
+      "house:hall",
+      "house:office",
+      "house:landing",
+      "house:master_bedroom",
+      "house:landing",
       "house:office",
       "house:landing",
       "house:master_bedroom"
@@ -197,7 +204,6 @@
     }
   },
   "chase": {
-    "seconds_per_room": 4,
     "elf_colour": [
       255,
       165,
@@ -208,39 +214,89 @@
       210,
       255
     ],
-    "runs": [
+    "visits": [
       {
-        "id": "two_rooms_ahead",
-        "elf_start": 64,
-        "fairy_start": 72,
-        "rooms": [
-          "house:front_door",
-          "house:lounge",
-          "house:hall",
-          "house:downstairs_loo"
-        ]
+        "room": "house:drive",
+        "elf_at": 58,
+        "fairy_at": 64
       },
       {
-        "id": "run_then_follow",
-        "elf_start": 90,
-        "fairy_start": 102,
-        "rooms": [
-          "house:bar",
-          "house:office",
-          "house:landing"
-        ]
+        "room": "house:front_door",
+        "elf_at": 64,
+        "fairy_at": 72
       },
       {
-        "id": "double_back",
-        "elf_start": 114,
-        "fairy_start": 122,
-        "rooms": [
-          "house:master_bedroom",
-          "house:landing",
-          "house:office"
-        ]
+        "room": "house:hall",
+        "elf_at": 68,
+        "fairy_at": 74
+      },
+      {
+        "room": "house:downstairs_loo",
+        "elf_at": 72,
+        "fairy_at": 76
+      },
+      {
+        "room": "house:hall",
+        "elf_at": 76,
+        "fairy_at": 80
+      },
+      {
+        "room": "house:lounge",
+        "elf_at": 80,
+        "fairy_at": 84
+      },
+      {
+        "room": "house:hall",
+        "elf_at": 84,
+        "fairy_at": 92
+      },
+      {
+        "room": "house:bar",
+        "elf_at": 90,
+        "fairy_at": 94
+      },
+      {
+        "room": "house:hall",
+        "elf_at": 94,
+        "fairy_at": 98
+      },
+      {
+        "room": "house:office",
+        "elf_at": 98,
+        "fairy_at": 106
+      },
+      {
+        "room": "house:landing",
+        "elf_at": 106,
+        "fairy_at": 114
+      },
+      {
+        "room": "house:master_bedroom",
+        "elf_at": 114,
+        "fairy_at": 118
+      },
+      {
+        "room": "house:landing",
+        "elf_at": 118,
+        "fairy_at": 124
+      },
+      {
+        "room": "house:office",
+        "elf_at": 122,
+        "fairy_at": 128
+      },
+      {
+        "room": "house:landing",
+        "elf_at": 128,
+        "fairy_at": 138
+      },
+      {
+        "room": "house:master_bedroom",
+        "elf_at": 134,
+        "fairy_at": 142
       }
     ],
+    "max_lag_stops": 2,
     "hide_at": 134,
     "find_at": 142
   },
@@ -1321,6 +1377,26 @@
         {
           "at": 0,
           "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 0,
+          "targets": [
+            "light.twinkly_front_left_bush",
+            "light.twinkly_light_tree"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 0,
+          "targets": [
             "house:drive",
             "house:front_door",
             "house:lounge",
@@ -1363,7 +1439,7 @@
         {
           "at": 4,
           "targets": [
-            "house:lounge"
+            "house:hall"
           ],
           "rgb": [
             255,
@@ -1409,12 +1485,32 @@
         {
           "at": 8,
           "targets": [
-            "house:hall"
+            "house:downstairs_loo"
           ],
           "rgb": [
             255,
             165,
             35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 10,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 10,
+          "targets": [
+            "light.twinkly_landing_pane_1",
+            "light.twinkly_landing_pane_2"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
           ],
           "brightness": 255
         },
@@ -1428,9 +1524,7 @@
         {
           "at": 12,
           "targets": [
-            "light.twinkly_lounge_pane_1",
-            "light.twinkly_lounge_pane_2",
-            "light.twinkly_lounge_pane_3"
+            "light.twinkly_icicles"
           ],
           "rgb": [
             140,
@@ -1457,7 +1551,7 @@
         {
           "at": 12,
           "targets": [
-            "house:downstairs_loo"
+            "house:hall"
           ],
           "rgb": [
             255,
@@ -1502,6 +1596,18 @@
           "off": true
         },
         {
+          "at": 16,
+          "targets": [
+            "house:lounge"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
           "at": 20,
           "targets": [
             "light.twinkly_front"
@@ -1511,7 +1617,9 @@
         {
           "at": 20,
           "targets": [
-            "light.twinkly_icicles"
+            "light.twinkly_lounge_pane_1",
+            "light.twinkly_lounge_pane_2",
+            "light.twinkly_lounge_pane_3"
           ],
           "rgb": [
             140,
@@ -1521,17 +1629,37 @@
           "brightness": 255
         },
         {
-          "at": 24,
+          "at": 20,
           "targets": [
-            "light.twinkly_front"
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
           ],
           "off": true
+        },
+        {
+          "at": 20,
+          "targets": [
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
         }
       ]
     },
     {
       "id": "second_escape",
-      "title": "Run, then follow",
+      "title": "Through the hall, then upstairs",
       "start": 90,
       "duration": 24,
       "cues": [
@@ -1563,68 +1691,34 @@
           "brightness": 255
         },
         {
-          "at": 4,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 4,
-          "targets": [
-            "house:office"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 8,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 8,
-          "targets": [
-            "house:landing"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 12,
+          "at": 2,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 12,
+          "at": 2,
+          "targets": [
+            "light.twinkly_landing_pane_1",
+            "light.twinkly_landing_pane_2"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 4,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 4,
           "targets": [
             "light.twinkly_bar_pane_1",
             "light.twinkly_bar_pane_2",
@@ -1639,7 +1733,7 @@
           "brightness": 255
         },
         {
-          "at": 12,
+          "at": 4,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1652,6 +1746,65 @@
             "house:master_bedroom"
           ],
           "off": true
+        },
+        {
+          "at": 4,
+          "targets": [
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 8,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 8,
+          "targets": [
+            "light.twinkly_landing_pane_1",
+            "light.twinkly_landing_pane_2"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 8,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 8,
+          "targets": [
+            "house:office"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
         },
         {
           "at": 16,
@@ -1678,22 +1831,29 @@
           "brightness": 255
         },
         {
-          "at": 20,
+          "at": 16,
           "targets": [
-            "light.twinkly_front"
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
           ],
           "off": true
         },
         {
-          "at": 20,
+          "at": 16,
           "targets": [
-            "light.twinkly_landing_pane_1",
-            "light.twinkly_landing_pane_2"
+            "house:landing"
           ],
           "rgb": [
-            140,
-            210,
-            255
+            255,
+            165,
+            35
           ],
           "brightness": 255
         }
@@ -1715,6 +1875,19 @@
         {
           "at": 0,
           "targets": [
+            "light.twinkly_landing_pane_1",
+            "light.twinkly_landing_pane_2"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 0,
+          "targets": [
             "house:drive",
             "house:front_door",
             "house:lounge",
@@ -1736,6 +1909,26 @@
             255,
             165,
             35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 4,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 4,
+          "targets": [
+            "light.twinkly_master_bedroom_left",
+            "light.twinkly_master_bedroom_right"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
           ],
           "brightness": 255
         },
@@ -1769,26 +1962,6 @@
         {
           "at": 8,
           "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 8,
-          "targets": [
-            "light.twinkly_master_bedroom_left",
-            "light.twinkly_master_bedroom_right"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 8,
-          "targets": [
             "house:drive",
             "house:front_door",
             "house:lounge",
@@ -1814,14 +1987,14 @@
           "brightness": 255
         },
         {
-          "at": 12,
+          "at": 10,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 12,
+          "at": 10,
           "targets": [
             "light.twinkly_landing_pane_1",
             "light.twinkly_landing_pane_2"
@@ -1834,29 +2007,14 @@
           "brightness": 255
         },
         {
-          "at": 12,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 16,
+          "at": 14,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 16,
+          "at": 14,
           "targets": [
             "light.twinkly_office_left_pane_1",
             "light.twinkly_office_left_pane_2",
@@ -1871,6 +2029,33 @@
             255
           ],
           "brightness": 255
+        },
+        {
+          "at": 14,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 14,
+          "targets": [
+            "house:landing"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
         }
       ]
     },
@@ -1880,13 +2065,6 @@
       "start": 134,
       "duration": 8,
       "cues": [
-        {
-          "at": 0,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
         {
           "at": 0,
           "targets": [
@@ -1911,30 +2089,6 @@
             255,
             165,
             35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 0,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 0,
-          "targets": [
-            "light.twinkly_office_left_pane_1",
-            "light.twinkly_office_left_pane_2",
-            "light.twinkly_office_left_pane_3",
-            "light.twinkly_office_right_pane_1",
-            "light.twinkly_office_right_pane_2",
-            "light.twinkly_office_right_pane_3"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
           ],
           "brightness": 255
         },
@@ -1984,6 +2138,26 @@
         {
           "at": 0,
           "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 0,
+          "targets": [
+            "light.twinkly_master_bedroom_left",
+            "light.twinkly_master_bedroom_right"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 0,
+          "targets": [
             "house:drive",
             "house:front_door",
             "house:lounge",
@@ -2005,26 +2179,6 @@
             255,
             165,
             35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 0,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 0,
-          "targets": [
-            "light.twinkly_master_bedroom_left",
-            "light.twinkly_master_bedroom_right"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
           ],
           "brightness": 255
         },
