@@ -107,6 +107,7 @@ class NetworkSoak:
                     token = None
                     if label != "gestalt":
                         # Reuse playback credentials. Authentication is the only POST.
+                        # Bypass playback fallback for diagnostic reads, not authentication.
                         await group.ensure_login(member)
                         token = group.tokens[member["mac"]]
                     response = await self.query(group.session if group else self.ctx["soak_session"],
@@ -141,9 +142,9 @@ class NetworkSoak:
                         await asyncio.gather(*(self.probe(g, m, workers, endpoints)
                                                for g, m in members[index:index+workers]))
                     self.progress = min(99, int((monotonic()-started)*100/duration))
-                    self.summary = summarize(self.rows)
-                    self.notify()
                     await asyncio.sleep(0)
+                self.summary = summarize(self.rows)
+                self.notify()
                 round_no += 1
                 await asyncio.sleep(min(interval, max(0, duration-(monotonic()-started))))
             self.progress = 100
