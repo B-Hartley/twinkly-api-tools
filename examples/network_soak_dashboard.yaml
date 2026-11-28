@@ -47,10 +47,10 @@ cards:
   - type: markdown
     content: |
       {% set s = 'sensor.twinkly_network_soak_status' %}
-      | Controller | Workers | Reads | Errors | Avg ms | P95 ms |
-      |---|---:|---:|---:|---:|---:|
+      | Controller | Workers | Reads | Network | Auth | Other API | Unsupported | Skipped | Avg ms | P95 ms |
+      |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
       {% for r in state_attr(s, 'results') or [] -%}
-      | {{ r.controller }} | {{ r.workers }} | {{ r.requests }} | {{ r.errors }} | {{ r.average_ms }} | {{ r.p95_ms }} |
+      | {{ r.controller }} | {{ r.workers }} | {{ r.requests }} | {{ r.network_errors }} | {{ r.auth_errors }} | {{ r.api_errors }} | {{ r.unsupported }} | {{ r.skipped }} | {{ r.average_ms }} | {{ r.p95_ms }} |
       {% endfor %}
       Report: {{ state_attr(s, 'report') or 'Pending' }}
       {{ state_attr(s, 'last_error') or '' }}
