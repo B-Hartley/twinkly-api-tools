@@ -27,6 +27,12 @@ the audio, show duration and movie schedule are unchanged.
 
 ## What changes for the audience
 
+Version 0.3.46 retimes the V3 chase to make Santa react to the movement. The
+existing MP3 is unchanged. The named room cues lead their estimated spoken
+word positions; hiding and finding lead the relevant lines. Individual approach
+lamps run at full output, one after the other. Fairy effects and the one/two-stop
+route are retained. Actual word-level and device timing need live rehearsal.
+
 The elf's bright white room light travels through the house. V3 requests 4000 K
 on colour-temperature-capable bulbs (clamped to their supported range), or
 full RGB white on colour-only bulbs. This favours visibility through the
@@ -53,11 +59,11 @@ timestamp-based cuts that truncated the end of “magic”.
 | Time | Scene |
 | --- | --- |
 | 0:00–0:52 | Santa welcomes the audience; bushes, panes, tree, icicles and colours |
-| 0:52–1:04 | The elf tries the car; headlight command at 0:53; driveway at 0:58 |
+| 0:52–1:04 | Car command at 0:53; driveway 55.5/56.5; door 59.5/60.5; hall 61.5; loo 63 |
 | 1:04–1:30 | Front door → hall → loo → hall → lounge → hall; fairies follow from driveway |
 | 1:30–1:54 | Bar → hall → office → landing; continuous pursuit |
 | 1:54–2:14 | Bedroom → landing → office → landing; continuous pursuit |
-| 2:14–2:30 | Hide, search and find; both lights meet in the bedroom at 2:22 |
+| 2:14–2:30 | Hide, search and find; both lights meet in the bedroom at 2:21 |
 | 2:30–2:41 | Big-finale announcement and five-to-one Landing countdown |
 | 2:41–3:17 | Six existing stored movies, changing every six seconds; car wakes at 2:49.4 and 3:14.4 |
 | 3:17–3:32 | Farewell while the final movie continues; second headlight command at 3:19.4 |
@@ -69,7 +75,7 @@ preparation-time volume are restored at cleanup as before.
 
 Preparation sends `button.jyggy_wake` in the background. V3 sends refresh wakes
 at **23 and 48 seconds**, then the first flash command at **53 seconds**.
-The driveway remains at 58 seconds. Farewell wakes are at **169.4 and 194.4
+Drive 1 and 2 light at 55.5 and 56.5 seconds, followed by Front Door 1 and 2 at 59.5 and 60.5 seconds. Hall lights at 61.5 and the loo at 63 seconds, before the 64-second room-to-room narration. Farewell wakes are at **169.4 and 194.4
 seconds**, then the flash command at **199.4 seconds**. Both commands lead
 the spoken cue by five seconds to compensate for physical response latency.
 

@@ -22,11 +22,14 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         self.assertEqual(len(self.plan["zones"]["windows"]), 17)
 
     def test_car_is_before_front_door_and_only_one_drive_flash_trigger(self):
-        drive = [at for at, cue in self.events if "house:drive" in cue["targets"] and not cue.get("off")]
-        door = [at for at, cue in self.events if "house:front_door" in cue["targets"] and not cue.get("off")]
-        self.assertEqual(drive, [58])
-        self.assertEqual(door, [64])
-        self.assertLess(drive[0], door[0])
+        approach = [(at, cue["targets"][0]) for at, cue in self.events
+                    if not cue.get("off") and len(cue["targets"]) == 1
+                    and cue["targets"][0] in ("house:drive_1", "house:drive_2",
+                                            "house:front_door_1", "house:front_door_2")]
+        self.assertEqual(approach, [(55.5, "house:drive_1"), (56.5, "house:drive_2"),
+                                    (59.5, "house:front_door_1"), (60.5, "house:front_door_2")])
+        self.assertEqual(self.plan["house_rooms"]["house:drive_1"], "light.drive_1")
+        self.assertEqual(self.plan["house_rooms"]["house:front_door_2"], "light.front_door_2")
 
     def test_farewell_flash_has_one_explicit_refresh_wake_thirty_seconds_before(self):
         explicit = [(round(at, 6), cue) for at, cue in self.events
@@ -64,7 +67,7 @@ class ElfChaseV3PlanTests(unittest.TestCase):
             "house:office", "house:landing", "house:master_bedroom"])
         self.assertEqual(self.plan["routes"]["house_chase"], [v["room"] for v in visits])
         for v in visits:
-            self.assertTrue(any(at == v["elf_at"] and cue["targets"] == [v["room"]]
+            self.assertTrue(any(at == v["elf_at"] and cue["targets"] == [v["room"] + "_1" if v["room"] in ("house:drive", "house:front_door") else v["room"]]
                                 and cue.get("rgb") == gold and cue.get("brightness") == 255
                                 for at, cue in self.events))
             self.assertTrue(any(at == v["fairy_at"] and cue.get("rgb") == ice
@@ -75,7 +78,7 @@ class ElfChaseV3PlanTests(unittest.TestCase):
             self.assertEqual(times, sorted(set(times)))
         gaps = set()
         for at in sorted({v[k] for v in visits for k in ("elf_at", "fairy_at")}):
-            if not 64 <= at < 142:
+            if not visits[1]["elf_at"] <= at < self.plan["chase"]["find_at"]:
                 continue
             elf = max(i for i, v in enumerate(visits) if v["elf_at"] <= at)
             fairy = max(i for i, v in enumerate(visits) if v["fairy_at"] <= at)
@@ -83,7 +86,24 @@ class ElfChaseV3PlanTests(unittest.TestCase):
             self.assertIn(elf - fairy, (1, 2), at)
             self.assertNotEqual(visits[elf]["room"], visits[fairy]["room"], at)
         self.assertEqual(gaps, {1, 2})
-        self.assertEqual(visits[-1]["fairy_at"], 142)
+        self.assertEqual(visits[-1]["fairy_at"], 141)
+
+    def test_chase_actions_lead_spoken_reactions(self):
+        visits = self.plan["chase"]["visits"]
+        spoken = {line["id"]: line["at"] for line in self.plan["narration"]}
+        self.assertLess(visits[3]["elf_at"], spoken["09_escape"])
+        self.assertLess(visits[5]["elf_at"], spoken["10_fairy_lights"])
+        self.assertLess(visits[6]["elf_at"], spoken["11_search"])
+        self.assertLess(visits[7]["elf_at"], spoken["12_elf_again"])
+        self.assertLess(visits[9]["elf_at"], 94)
+        self.assertLess(visits[10]["elf_at"], 96)
+        self.assertLess(visits[9]["fairy_at"], spoken["13_follow_again"])
+        self.assertLess(visits[11]["elf_at"], spoken["14_sneak"])
+        self.assertLess(visits[12]["elf_at"], 115)
+        self.assertLess(visits[13]["elf_at"], 118)
+        self.assertLess(visits[13]["elf_at"], spoken["15_chase"])
+        self.assertLess(self.plan["chase"]["hide_at"], spoken["16_hide"])
+        self.assertLess(self.plan["chase"]["find_at"], spoken["18_caught"])
 
     def test_pursuit_windows_use_moving_effects_with_ice_blue_fallback(self):
         ice = self.plan["chase"]["fairy_colour"]
@@ -104,7 +124,7 @@ class ElfChaseV3PlanTests(unittest.TestCase):
     def test_all_house_rooms_are_used_and_the_find_has_both_characters(self):
         lit_rooms = {target for _, cue in self.events if not cue.get("off")
                      for target in cue["targets"] if target.startswith("house:")}
-        self.assertEqual(lit_rooms, set(self.plan["house_rooms"]))
+        self.assertEqual(lit_rooms, set(self.plan["house_rooms"]) - {"house:drive", "house:front_door"})
         find = [(at, cue) for at, cue in self.events if at == self.plan["chase"]["find_at"]]
         self.assertTrue(any(cue.get("rgb") == self.plan["chase"]["elf_colour"] for _, cue in find))
         self.assertTrue(any(cue.get("rgb") == self.plan["chase"]["fairy_colour"] for _, cue in find))
