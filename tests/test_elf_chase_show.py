@@ -65,14 +65,14 @@ class ElfChaseShowTests(unittest.IsolatedAsyncioTestCase):
         timeline, _ = sim.controller.build_timeline(sim.plan)
         driveway_at = next(at for at, cues in timeline
                            if any("house:drive" in cue["targets"] and not cue.get("off") for cue in cues))
-        self.assertAlmostEqual(car_at[0], driveway_at - 1)
-        self.assertAlmostEqual(car_at[1], 203.4)
+        self.assertAlmostEqual(car_at[0], driveway_at - 5)
+        self.assertAlmostEqual(car_at[1], 199.4)
         wakes = [at - started_at for at, action, data in sim.events
                  if action == "press" and data["entity_id"] == "button.jyggy_wake"]
-        self.assertAlmostEqual(wakes[1], 27)
+        self.assertAlmostEqual(wakes[1], 23)
         self.assertAlmostEqual(car_at[0] - wakes[1], 30)
         self.assertAlmostEqual(car_at[0] - wakes[2], 5)
-        self.assertAlmostEqual(wakes[3], 173.4)
+        self.assertAlmostEqual(wakes[3], 169.4)
         self.assertAlmostEqual(car_at[1] - wakes[3], 30)
         self.assertAlmostEqual(car_at[1] - wakes[4], 5)
         selected = []
@@ -100,7 +100,7 @@ class ElfChaseShowTests(unittest.IsolatedAsyncioTestCase):
         await sim.show.start_prepared(SimpleNamespace(data={}))
         await first_flash.wait()
         await sim.show.stop()
-        self.assertLess(sim.now - started_at, 173.4)
+        self.assertLess(sim.now - started_at, 169.4)
         self.assertEqual(sim.show.status, "idle")
         self.assertEqual([data["entity_id"] for _, action, data in sim.events if action == "press"],
                          ["button.jyggy_wake", "button.jyggy_wake", "button.jyggy_wake", "button.jyggy_flash_lights"])
