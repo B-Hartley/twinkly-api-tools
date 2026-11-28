@@ -20,6 +20,7 @@ _DIMMABLE_MODES = _COLOUR_MODES | {"brightness", "color_temp", "white"}
 _TRANSITION = 32
 _CAR_FAREWELL_CUE = "v3_farewell"
 _CAR_FIRST_CUE = "v3_first"
+_CAR_EXTRA_WAKES = {"v3_first_extra": _CAR_FIRST_CUE, "v3_farewell_extra": _CAR_FAREWELL_CUE}
 # A neutral-white output target, not a measured per-bulb lumen maximum.
 _V3_WHITE_KELVIN = 4000
 
@@ -62,6 +63,7 @@ class HouseLights:
         self._car_task = None
         self._car_initial_wake_task = None
         self._car_farewell_wake_task = None
+        self._car_extra_wakes = {}
         self._car_cues_seen = set()
         self._car_flashed = False
         self._car_enabled = False
@@ -132,10 +134,10 @@ class HouseLights:
             raise HomeAssistantError("House cues cannot select Twinkly effects or stored movies")
         car_actions = [key for key in ("car_wake", "car_flash") if key in cue]
         if car_actions and (len(car_actions) != 1 or
-                            (cue[car_actions[0]] != _CAR_FAREWELL_CUE and
-                             not (car_actions[0] == "car_wake" and cue["car_wake"] == _CAR_FIRST_CUE)) or
+                            (cue[car_actions[0]] not in (_CAR_FIRST_CUE, _CAR_FAREWELL_CUE) and
+                             not (car_actions[0] == "car_wake" and cue["car_wake"] in _CAR_EXTRA_WAKES)) or
                             targets != ["house:drive"] or cue.get("off") is not True):
-            raise HomeAssistantError("Explicit car cues require one named V3 farewell action on drive-off")
+            raise HomeAssistantError("Explicit car cues require one named V3 action on drive-off")
 
     def resolve(self, plan):
         """Read-only validation and expansion; house keys remain in the plan."""
@@ -198,7 +200,7 @@ class HouseLights:
             if isinstance(result, BaseException):
                 raise result
 
-    async def _car_button(self, entity):
+    async def _car_button(self, entity, timeout=30):
         async def dispatch():
             # Check at dispatch, including timeout implementations which may
             # schedule this coroutine separately from its parent.
@@ -209,7 +211,7 @@ class HouseLights:
             return True
 
         try:
-            return await asyncio.wait_for(dispatch(), timeout=30)
+            return await asyncio.wait_for(dispatch(), timeout=timeout)
         except Exception as exc:
             self._warn("Jyggy command failed: " + str(exc))
             return False
@@ -222,8 +224,8 @@ class HouseLights:
             # cancellation while wait_for is awaiting its child to finish.
             self._car_task.cancel()
 
-    def _start_car_button(self, entity):
-        self._car_task = asyncio.create_task(self._car_button(entity))
+    def _start_car_button(self, entity, timeout=30):
+        self._car_task = asyncio.create_task(self._car_button(entity, timeout))
         return self._car_task
 
     @staticmethod
@@ -258,11 +260,26 @@ class HouseLights:
                     if self._car_can_start(level):
                         self._car_initial_wake_task = self._start_car_button("button.jyggy_wake")
                     continue
+                if action == "car_wake" and cue[action] in _CAR_EXTRA_WAKES:
+                    if self._car_can_start(level):
+                        # A short refresh must not hold the timed flash hostage.
+                        self._car_extra_wakes[_CAR_EXTRA_WAKES[cue[action]]] = self._start_car_button(
+                            "button.jyggy_wake", timeout=4)
+                    continue
+                if action == "car_flash" and cue[action] == _CAR_FIRST_CUE:
+                    # Consume even if skipped; no fallback at the later drive cue.
+                    self._car_flashed = True
+                    if self._car_can_start(level) and (
+                            self._car_succeeded(self._car_initial_wake_task) or
+                            self._car_succeeded(self._car_extra_wakes.get(_CAR_FIRST_CUE))):
+                        self._start_car_button("button.jyggy_flash_lights")
+                    continue
                 if not self._car_can_start(level):
                     continue
                 if action == "car_wake":
                     self._car_farewell_wake_task = self._start_car_button("button.jyggy_wake")
-                elif self._car_succeeded(self._car_farewell_wake_task):
+                elif (self._car_succeeded(self._car_farewell_wake_task) or
+                      self._car_succeeded(self._car_extra_wakes.get(_CAR_FAREWELL_CUE))):
                     self._start_car_button("button.jyggy_flash_lights")
 
     async def prepare(self, plan, brightness_pct=100, dark=True):
@@ -277,6 +294,7 @@ class HouseLights:
             self._car_flashed = False
             self._car_initial_wake_task = None
             self._car_farewell_wake_task = None
+            self._car_extra_wakes = {}
             self._car_cues_seen.clear()
             self._car_enabled = (level == 100 and "house:drive" in self.rooms and
                                  all(self.hass.states.get(e) is not None for e in
@@ -449,6 +467,7 @@ class HouseLights:
             self._car_task = None
         self._car_initial_wake_task = None
         self._car_farewell_wake_task = None
+        self._car_extra_wakes = {}
         self._car_cues_seen.clear()
         operations = {}
         for entity_id in sorted(self._owned):

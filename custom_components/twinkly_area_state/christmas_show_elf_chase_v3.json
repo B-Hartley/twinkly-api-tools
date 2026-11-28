@@ -302,14 +302,16 @@
   },
   "car": {
     "wake": "during Prepare",
-    "first_refresh_at": 28,
-    "headlights_at": 58,
-    "trigger": "first house:drive turn_on",
+    "first_refresh_at": 27,
+    "first_extra_wake_at": 52,
+    "headlights_at": 57,
+    "trigger": "explicit v3_first flash",
     "maximum_flashes": 2,
     "farewell": {
       "id": "v3_farewell",
-      "wake_at": 174.4,
-      "headlights_at": 204.4,
+      "wake_at": 173.4,
+      "extra_wake_at": 198.4,
+      "headlights_at": 203.4,
       "requires_refresh_wake": true
     }
   },
@@ -979,6 +981,14 @@
           "brightness": 170
         },
         {
+          "at": 8,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_first"
+        },
+        {
           "at": 8.28,
           "targets": [
             "light.twinkly_front"
@@ -996,14 +1006,6 @@
             255
           ],
           "brightness": 170
-        },
-        {
-          "at": 9,
-          "targets": [
-            "house:drive"
-          ],
-          "off": true,
-          "car_wake": "v3_first"
         },
         {
           "at": 9.2,
@@ -1330,6 +1332,22 @@
             35
           ],
           "brightness": 80
+        },
+        {
+          "at": 0,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_first_extra"
+        },
+        {
+          "at": 5,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_flash": "v3_first"
         }
       ]
     },
@@ -2381,7 +2399,7 @@
           "brightness": 255
         },
         {
-          "at": 1.4,
+          "at": 0.4,
           "targets": [
             "house:drive"
           ],
@@ -2445,7 +2463,15 @@
       "duration": 15,
       "cues": [
         {
-          "at": 7.4,
+          "at": 1.4,
+          "targets": [
+            "house:drive"
+          ],
+          "off": true,
+          "car_wake": "v3_farewell_extra"
+        },
+        {
+          "at": 6.4,
           "targets": [
             "house:drive"
           ],
