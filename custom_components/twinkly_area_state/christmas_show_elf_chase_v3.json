@@ -78,7 +78,11 @@
     "house:bar",
     "house:office",
     "house:landing",
-    "house:master_bedroom"
+    "house:master_bedroom",
+    "house:drive_1",
+    "house:drive_2",
+    "house:front_door_1",
+    "house:front_door_2"
   ],
   "house_rooms": {
     "house:drive": "light.drive_lights",
@@ -92,7 +96,11 @@
     "house:bar": "light.bar",
     "house:office": "light.office",
     "house:landing": "light.landing",
-    "house:master_bedroom": "light.master_bedroom"
+    "house:master_bedroom": "light.master_bedroom",
+    "house:drive_1": "light.drive_1",
+    "house:drive_2": "light.drive_2",
+    "house:front_door_1": "light.front_door_1",
+    "house:front_door_2": "light.front_door_2"
   },
   "zones": {
     "bushes": [
@@ -137,7 +145,11 @@
       "house:bar",
       "house:office",
       "house:landing",
-      "house:master_bedroom"
+      "house:master_bedroom",
+      "house:drive_1",
+      "house:drive_2",
+      "house:front_door_1",
+      "house:front_door_2"
     ]
   },
   "routes": {
@@ -217,88 +229,88 @@
     "visits": [
       {
         "room": "house:drive",
-        "elf_at": 58,
-        "fairy_at": 64
+        "elf_at": 55.5,
+        "fairy_at": 59.5
       },
       {
         "room": "house:front_door",
-        "elf_at": 64,
-        "fairy_at": 72
+        "elf_at": 59.5,
+        "fairy_at": 63
       },
       {
         "room": "house:hall",
-        "elf_at": 68,
-        "fairy_at": 74
+        "elf_at": 61.5,
+        "fairy_at": 67
       },
       {
         "room": "house:downstairs_loo",
-        "elf_at": 72,
+        "elf_at": 63,
+        "fairy_at": 69
+      },
+      {
+        "room": "house:hall",
+        "elf_at": 69,
         "fairy_at": 76
       },
       {
-        "room": "house:hall",
-        "elf_at": 76,
+        "room": "house:lounge",
+        "elf_at": 71.5,
         "fairy_at": 80
       },
       {
-        "room": "house:lounge",
-        "elf_at": 80,
-        "fairy_at": 84
-      },
-      {
         "room": "house:hall",
-        "elf_at": 84,
-        "fairy_at": 92
+        "elf_at": 80,
+        "fairy_at": 86
       },
       {
         "room": "house:bar",
-        "elf_at": 90,
-        "fairy_at": 94
+        "elf_at": 86,
+        "fairy_at": 88
       },
       {
         "room": "house:hall",
-        "elf_at": 94,
-        "fairy_at": 98
+        "elf_at": 88,
+        "fairy_at": 91
       },
       {
         "room": "house:office",
-        "elf_at": 98,
-        "fairy_at": 106
+        "elf_at": 91,
+        "fairy_at": 100
       },
       {
         "room": "house:landing",
-        "elf_at": 106,
-        "fairy_at": 114
+        "elf_at": 93,
+        "fairy_at": 110.5
       },
       {
         "room": "house:master_bedroom",
-        "elf_at": 114,
-        "fairy_at": 118
+        "elf_at": 110.5,
+        "fairy_at": 113
       },
       {
         "room": "house:landing",
-        "elf_at": 118,
+        "elf_at": 113,
         "fairy_at": 124
       },
       {
         "room": "house:office",
-        "elf_at": 122,
-        "fairy_at": 128
+        "elf_at": 116,
+        "fairy_at": 126
       },
       {
         "room": "house:landing",
-        "elf_at": 128,
-        "fairy_at": 138
+        "elf_at": 126,
+        "fairy_at": 131.5
       },
       {
         "room": "house:master_bedroom",
-        "elf_at": 134,
-        "fairy_at": 142
+        "elf_at": 130,
+        "fairy_at": 141
       }
     ],
     "max_lag_stops": 2,
-    "hide_at": 134,
-    "find_at": 142
+    "hide_at": 133.5,
+    "find_at": 141
   },
   "car": {
     "wake": "during Prepare",
@@ -561,7 +573,11 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         }
@@ -1348,6 +1364,56 @@
           ],
           "off": true,
           "car_flash": "v3_first"
+        },
+        {
+          "at": 3.5,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 3.5,
+          "targets": [
+            "house:drive_1"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 4.5,
+          "targets": [
+            "house:drive_1"
+          ],
+          "off": true
+        },
+        {
+          "at": 4.5,
+          "targets": [
+            "house:drive_2"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
         }
       ]
     },
@@ -1358,7 +1424,27 @@
       "duration": 6,
       "cues": [
         {
-          "at": 0,
+          "at": 1.5,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 1.5,
+          "targets": [
+            "light.twinkly_front_left_bush",
+            "light.twinkly_light_tree"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 1.5,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1368,14 +1454,118 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 0,
+          "at": 1.5,
           "targets": [
-            "house:drive"
+            "house:front_door_1"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 2.5,
+          "targets": [
+            "house:front_door_1"
+          ],
+          "off": true
+        },
+        {
+          "at": 2.5,
+          "targets": [
+            "house:front_door_2"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 3.5,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 3.5,
+          "targets": [
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 5,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 5,
+          "targets": [
+            "light.twinkly_icicles"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 5,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 5,
+          "targets": [
+            "house:downstairs_loo"
           ],
           "rgb": [
             255,
@@ -1393,134 +1583,14 @@
       "duration": 26,
       "cues": [
         {
-          "at": 0,
+          "at": 3,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 0,
-          "targets": [
-            "light.twinkly_front_left_bush",
-            "light.twinkly_light_tree"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 0,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 0,
-          "targets": [
-            "house:front_door"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 4,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 4,
-          "targets": [
-            "house:hall"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 8,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 8,
-          "targets": [
-            "light.twinkly_icicles"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 8,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 8,
-          "targets": [
-            "house:downstairs_loo"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 10,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 10,
+          "at": 3,
           "targets": [
             "light.twinkly_landing_pane_1",
             "light.twinkly_landing_pane_2"
@@ -1539,14 +1609,14 @@
           ]
         },
         {
-          "at": 12,
+          "at": 5,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 12,
+          "at": 5,
           "targets": [
             "light.twinkly_icicles"
           ],
@@ -1558,7 +1628,7 @@
           "brightness": 255
         },
         {
-          "at": 12,
+          "at": 5,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1568,12 +1638,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 12,
+          "at": 5,
           "targets": [
             "house:hall"
           ],
@@ -1585,14 +1659,45 @@
           "brightness": 255
         },
         {
-          "at": 16,
+          "at": 7.5,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 7.5,
+          "targets": [
+            "house:lounge"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 12,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 16,
+          "at": 12,
           "targets": [
             "light.twinkly_landing_pane_1",
             "light.twinkly_landing_pane_2"
@@ -1613,39 +1718,12 @@
         {
           "at": 16,
           "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 16,
-          "targets": [
-            "house:lounge"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 20,
-          "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 20,
+          "at": 16,
           "targets": [
             "light.twinkly_lounge_pane_1",
             "light.twinkly_lounge_pane_2",
@@ -1665,7 +1743,7 @@
           ]
         },
         {
-          "at": 20,
+          "at": 16,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1675,12 +1753,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 20,
+          "at": 16,
           "targets": [
             "house:hall"
           ],
@@ -1690,51 +1772,16 @@
             35
           ],
           "brightness": 255
-        }
-      ]
-    },
-    {
-      "id": "second_escape",
-      "title": "Through the hall, then upstairs",
-      "start": 90,
-      "duration": 24,
-      "cues": [
-        {
-          "at": 0,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
         },
         {
-          "at": 0,
-          "targets": [
-            "house:bar"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 2,
+          "at": 22,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 2,
+          "at": 22,
           "targets": [
             "light.twinkly_landing_pane_1",
             "light.twinkly_landing_pane_2"
@@ -1753,14 +1800,45 @@
           ]
         },
         {
-          "at": 4,
+          "at": 22,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 22,
+          "targets": [
+            "house:bar"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 24,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 4,
+          "at": 24,
           "targets": [
             "light.twinkly_bar_pane_1",
             "light.twinkly_bar_pane_2",
@@ -1781,7 +1859,7 @@
           ]
         },
         {
-          "at": 4,
+          "at": 24,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1791,12 +1869,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 4,
+          "at": 24,
           "targets": [
             "house:hall"
           ],
@@ -1806,16 +1888,24 @@
             35
           ],
           "brightness": 255
-        },
+        }
+      ]
+    },
+    {
+      "id": "second_escape",
+      "title": "Through the hall, then upstairs",
+      "start": 90,
+      "duration": 24,
+      "cues": [
         {
-          "at": 8,
+          "at": 1,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 8,
+          "at": 1,
           "targets": [
             "light.twinkly_landing_pane_1",
             "light.twinkly_landing_pane_2"
@@ -1834,7 +1924,7 @@
           ]
         },
         {
-          "at": 8,
+          "at": 1,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1844,12 +1934,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 8,
+          "at": 1,
           "targets": [
             "house:office"
           ],
@@ -1861,14 +1955,45 @@
           "brightness": 255
         },
         {
-          "at": 16,
+          "at": 3,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 3,
+          "targets": [
+            "house:landing"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 10,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 16,
+          "at": 10,
           "targets": [
             "light.twinkly_office_left_pane_1",
             "light.twinkly_office_left_pane_2",
@@ -1891,7 +2016,33 @@
           ]
         },
         {
-          "at": 16,
+          "at": 20.5,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 20.5,
+          "targets": [
+            "light.twinkly_landing_pane_1",
+            "light.twinkly_landing_pane_2"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255,
+          "effect": "Rising spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
+        },
+        {
+          "at": 20.5,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1901,12 +2052,73 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 16,
+          "at": 20.5,
+          "targets": [
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            165,
+            35
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 23,
+          "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 23,
+          "targets": [
+            "light.twinkly_master_bedroom_left",
+            "light.twinkly_master_bedroom_right"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255,
+          "effect": "Falling spiral",
+          "fallback_rgb": [
+            140,
+            210,
+            255
+          ]
+        },
+        {
+          "at": 23,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
+        },
+        {
+          "at": 23,
           "targets": [
             "house:landing"
           ],
@@ -1926,33 +2138,7 @@
       "duration": 20,
       "cues": [
         {
-          "at": 0,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 0,
-          "targets": [
-            "light.twinkly_landing_pane_1",
-            "light.twinkly_landing_pane_2"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
-          ],
-          "brightness": 255,
-          "effect": "Rising spiral",
-          "fallback_rgb": [
-            140,
-            210,
-            255
-          ]
-        },
-        {
-          "at": 0,
+          "at": 2,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -1962,92 +2148,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 0,
-          "targets": [
-            "house:master_bedroom"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 4,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 4,
-          "targets": [
-            "light.twinkly_master_bedroom_left",
-            "light.twinkly_master_bedroom_right"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
-          ],
-          "brightness": 255,
-          "effect": "Falling spiral",
-          "fallback_rgb": [
-            140,
-            210,
-            255
-          ]
-        },
-        {
-          "at": 4,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 4,
-          "targets": [
-            "house:landing"
-          ],
-          "rgb": [
-            255,
-            165,
-            35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 8,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 8,
+          "at": 2,
           "targets": [
             "house:office"
           ],
@@ -2085,14 +2195,14 @@
           ]
         },
         {
-          "at": 14,
+          "at": 12,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 14,
+          "at": 12,
           "targets": [
             "light.twinkly_office_left_pane_1",
             "light.twinkly_office_left_pane_2",
@@ -2115,7 +2225,7 @@
           ]
         },
         {
-          "at": 14,
+          "at": 12,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -2125,12 +2235,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 14,
+          "at": 12,
           "targets": [
             "house:landing"
           ],
@@ -2140,17 +2254,9 @@
             35
           ],
           "brightness": 255
-        }
-      ]
-    },
-    {
-      "id": "hide_and_seek",
-      "title": "Where is he hiding?",
-      "start": 134,
-      "duration": 8,
-      "cues": [
+        },
         {
-          "at": 0,
+          "at": 16,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -2160,12 +2266,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 0,
+          "at": 16,
           "targets": [
             "house:master_bedroom"
           ],
@@ -2177,29 +2287,14 @@
           "brightness": 255
         },
         {
-          "at": 2,
-          "targets": [
-            "house:drive",
-            "house:front_door",
-            "house:lounge",
-            "house:hall",
-            "house:downstairs_loo",
-            "house:bar",
-            "house:office",
-            "house:landing",
-            "house:master_bedroom"
-          ],
-          "off": true
-        },
-        {
-          "at": 4,
+          "at": 17.5,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 4,
+          "at": 17.5,
           "targets": [
             "light.twinkly_landing_pane_1",
             "light.twinkly_landing_pane_2"
@@ -2216,24 +2311,43 @@
             210,
             255
           ]
+        },
+        {
+          "at": 19.5,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
+          ],
+          "off": true
         }
       ]
     },
     {
-      "id": "found",
-      "title": "The fairy lights find the elf",
-      "start": 142,
+      "id": "hide_and_seek",
+      "title": "Where is he hiding?",
+      "start": 134,
       "duration": 8,
       "cues": [
         {
-          "at": 0,
+          "at": 7,
           "targets": [
             "light.twinkly_front"
           ],
           "off": true
         },
         {
-          "at": 0,
+          "at": 7,
           "targets": [
             "light.twinkly_master_bedroom_left",
             "light.twinkly_master_bedroom_right"
@@ -2252,7 +2366,7 @@
           ]
         },
         {
-          "at": 0,
+          "at": 7,
           "targets": [
             "house:drive",
             "house:front_door",
@@ -2262,12 +2376,16 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
         {
-          "at": 0,
+          "at": 7,
           "targets": [
             "house:master_bedroom"
           ],
@@ -2277,7 +2395,15 @@
             35
           ],
           "brightness": 255
-        },
+        }
+      ]
+    },
+    {
+      "id": "found",
+      "title": "The fairy lights find the elf",
+      "start": 142,
+      "duration": 8,
+      "cues": [
         {
           "at": 4,
           "targets": [
@@ -2333,7 +2459,11 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:drive_1",
+            "house:drive_2",
+            "house:front_door_1",
+            "house:front_door_2"
           ],
           "off": true
         },
