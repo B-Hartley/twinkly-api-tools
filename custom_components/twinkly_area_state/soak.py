@@ -73,6 +73,8 @@ class NetworkSoak:
 
     async def start(self, call):
         self.idle_guard()
+        if self.ctx["show"]._lifecycle_lock.locked():
+            raise HomeAssistantError("A Christmas programme is being started")
         if self.task and not self.task.done():
             raise HomeAssistantError("Network soak already running")
         groups = self.ctx.get("virtual_groups", [])
@@ -93,8 +95,12 @@ class NetworkSoak:
 
     async def stop(self, call=None):
         if self.task and not self.task.done():
-            self.task.cancel()
+            if self.status == "running":
+                self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+            if self.status == "running":
+                self.status = "stopped"
+                self.notify()
 
     async def probe(self, group, member, workers, endpoints):
         for label, path in endpoints:
