@@ -32,15 +32,23 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         explicit = [(round(at, 6), cue) for at, cue in self.events
                     if "car_wake" in cue or "car_flash" in cue]
         self.assertEqual(explicit, [
-            (28, {"at": 9, "targets": ["house:drive"], "off": True,
-                  "car_wake": "v3_first"}),
-            (174.4, {"at": 1.4, "targets": ["house:drive"], "off": True,
+            (27, {"at": 8, "targets": ["house:drive"], "off": True,
+                     "car_wake": "v3_first"}),
+            (52, {"at": 0, "targets": ["house:drive"], "off": True,
+                     "car_wake": "v3_first_extra"}),
+            (57, {"at": 5, "targets": ["house:drive"], "off": True,
+                     "car_flash": "v3_first"}),
+            (173.4, {"at": 0.4, "targets": ["house:drive"], "off": True,
                      "car_wake": "v3_farewell"}),
-            (204.4, {"at": 7.4, "targets": ["house:drive"], "off": True,
+            (198.4, {"at": 1.4, "targets": ["house:drive"], "off": True,
+                     "car_wake": "v3_farewell_extra"}),
+            (203.4, {"at": 6.4, "targets": ["house:drive"], "off": True,
                      "car_flash": "v3_farewell"}),
         ])
-        self.assertAlmostEqual(58 - explicit[0][0], 30)
-        self.assertAlmostEqual(explicit[2][0] - explicit[1][0], 30)
+        for first, second, flash, spoken in ((0, 1, 2, 58), (3, 4, 5, 204.4)):
+            self.assertAlmostEqual(explicit[flash][0] - explicit[first][0], 30)
+            self.assertAlmostEqual(explicit[flash][0] - explicit[second][0], 5)
+            self.assertAlmostEqual(spoken - explicit[flash][0], 1)
         self.assertEqual(self.plan["car"]["maximum_flashes"], 2)
         self.assertTrue(self.plan["car"]["farewell"]["requires_refresh_wake"])
 
