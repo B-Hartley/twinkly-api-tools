@@ -50,7 +50,7 @@ VISITS = [
     {"room": "house:downstairs_loo", "elf_at": 63, "fairy_at": 65},
     {"room": "house:hall", "elf_at": 65, "fairy_at": 67},
     {"room": "house:lounge", "elf_at": 67, "fairy_at": 69},
-    {"room": "house:hall", "elf_at": 69, "fairy_at": 71},
+    {"room": "house:hall", "elf_at": 69, "fairy_at": 72.5},
     {"room": "house:bar", "elf_at": 71, "fairy_at": 73},
     {"room": "house:hall", "elf_at": 73, "fairy_at": 75.5},
     {"room": "house:downstairs_loo", "elf_at": 75, "fairy_at": 77},
@@ -75,7 +75,7 @@ VISITS = [
     {"room": "house:master_bedroom", "elf_at": 112.5, "fairy_at": 115},
     {"room": "house:landing", "elf_at": 115, "fairy_at": 117.5},
     {"room": "house:office", "elf_at": 117, "fairy_at": 119},
-    {"room": "house:landing", "elf_at": 119, "fairy_at": 121},
+    {"room": "house:landing", "elf_at": 119, "fairy_at": 122.5},
     {"room": "house:master_bedroom", "elf_at": 121, "fairy_at": 123},
     {"room": "house:landing", "elf_at": 123, "fairy_at": 125.5},
     {"room": "house:office", "elf_at": 125, "fairy_at": 127},
@@ -134,8 +134,17 @@ def build():
         solo(16.5 + i * .38, target, GOLD, 180)
     for i, target in enumerate(WINDOW_ROUTE):
         solo(19 + i * .92, target, palette[i % len(palette)], 170)
-    solo(36, TREE, GOLD, 220)
-    solo(40, ICICLES, ICE, 210)
+    # Santa's sparkle / magic introductions: mapped moving effects, with
+    # bright colour pulses that still work on unmapped controllers.
+    off(35.6)
+    cue(35.6, [TREE], rgb=GOLD, brightness=255, effect="Rainbow spiral", fallback_rgb=GOLD)
+    cue(37.5, [TREE], rgb=GOLD, brightness=255, effect="Double helix", fallback_rgb=GOLD)
+    cue(38.6, [TREE], rgb=ICE, brightness=255, effect="Rising spiral", fallback_rgb=ICE)
+    off(39.6)
+    cue(39.6, [ICICLES], rgb=ICE, brightness=255, effect="Falling spiral", fallback_rgb=ICE)
+    cue(41.5, [ICICLES], rgb=[255, 255, 255], brightness=255, effect="Falling spiral", fallback_rgb=[255, 255, 255])
+    cue(42.5, [ICICLES], rgb=ICE, brightness=255, effect="Double helix", fallback_rgb=ICE)
+    cue(43.6, [ICICLES], rgb=GOLD, brightness=255, effect="Falling spiral", fallback_rgb=GOLD)
     off(45)
     solid(45, BUSHES[::2], RED, 180)
     solid(45, BUSHES[1::2], GREEN, 180)
