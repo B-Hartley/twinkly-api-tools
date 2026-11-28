@@ -27,7 +27,12 @@ the audio, show duration and movie schedule are unchanged.
 
 ## What changes for the audience
 
-The elf's golden light travels through the house. Ice-white fairy lights follow
+The elf's bright white room light travels through the house. V3 requests 4000 K
+on colour-temperature-capable bulbs (clamped to their supported range), or
+full RGB white on colour-only bulbs. This favours visibility through the
+windows rather than saturated amber; it is not a measured lumen optimum.
+Normal house brightness remains 100%, with the rehearsal control and original
+settings restoration unchanged. Ice-blue fairy lights follow
 the corresponding frontage windows, including repeat visits via the hall.
 The fairies continuously follow the same route one or two stops behind, never
 three. Room holds vary to fit the existing spoken lines. A hiding glimpse and
