@@ -249,6 +249,8 @@ class Show:
 
     async def _start(self, call, filename=None, prepare_only=False):
         self.guard()
+        if self.ctx.get("soak"):
+            await self.ctx["soak"].stop()
         if self.task and not self.task.done():
             raise HomeAssistantError("Christmas show is already running or preparing; wait for Ready or stop it")
         kind = "countdown" if filename == "countdown_test.json" else "show"

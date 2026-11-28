@@ -6,7 +6,11 @@ from .const import DOMAIN
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([ChristmasShowStatus(entry.entry_id, hass.data[DOMAIN][entry.entry_id]["show"])])
+    ctx = hass.data[DOMAIN][entry.entry_id]
+    entities = [ChristmasShowStatus(entry.entry_id, ctx["show"])]
+    if "soak" in ctx:
+        entities.append(NetworkSoakStatus(entry.entry_id, ctx["soak"]))
+    async_add_entities(entities)
 
 
 class ChristmasShowStatus(SensorEntity):
@@ -43,3 +47,33 @@ class ChristmasShowStatus(SensorEntity):
             "last_error": self.show.last_error,
             "house_light_warnings": list(self.show.house_lights.warnings) if self.show.house_lights else [],
         }
+
+
+class NetworkSoakStatus(SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "Network soak status"
+    _attr_icon = "mdi:network-strength-3"
+    _attr_should_poll = False
+
+    def __init__(self, entry_id, soak):
+        self.soak = soak
+        self.entity_id = "sensor.twinkly_network_soak_status"
+        self._attr_unique_id = f"{entry_id}_network_soak_status"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry_id)}, name="Twinkly Area Manager",
+            manufacturer="Community", model="Area capture and verification")
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(self.soak.add_listener(self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        return self.soak.status
+
+    @property
+    def extra_state_attributes(self):
+        s = self.soak
+        return {"progress_pct": s.progress, "controllers": s.controller_count,
+                "requests": sum(r["requests"] for r in s.summary),
+                "errors": sum(r["errors"] for r in s.summary),
+                "results": s.summary, "report": s.report, "last_error": s.error}
