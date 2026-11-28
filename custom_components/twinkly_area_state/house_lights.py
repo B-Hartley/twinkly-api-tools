@@ -20,6 +20,8 @@ _DIMMABLE_MODES = _COLOUR_MODES | {"brightness", "color_temp", "white"}
 _TRANSITION = 32
 _CAR_FAREWELL_CUE = "v3_farewell"
 _CAR_FIRST_CUE = "v3_first"
+# A neutral-white output target, not a measured per-bulb lumen maximum.
+_V3_WHITE_KELVIN = 4000
 
 # These are Hue groups, not the similarly named Twinkly window entities. The
 # Hall stairs strip is a separate Hue group member in this installation.
@@ -343,7 +345,17 @@ class HouseLights:
             # This also protects a session whose level was lowered after its
             # original full-brightness prepare call.
             return "turn_off", self._transition(entity_id, {})
-        if "rgb" in cue and modes.intersection(_COLOUR_MODES):
+        if "rgb" in cue and self._plan.get("variant") == "elf_chase_v3":
+            # V3 needs the rooms visible from outdoors. Prefer the dedicated
+            # white channel over saturated amber, while keeping the existing
+            # independent rehearsal brightness and capability handling.
+            if "color_temp" in modes:
+                minimum = state.attributes.get("min_color_temp_kelvin") or 2000
+                maximum = state.attributes.get("max_color_temp_kelvin") or 6500
+                data["color_temp_kelvin"] = max(minimum, min(maximum, _V3_WHITE_KELVIN))
+            elif modes.intersection(_COLOUR_MODES):
+                data["rgb_color"] = (255, 255, 255)
+        elif "rgb" in cue and modes.intersection(_COLOUR_MODES):
             data["rgb_color"] = tuple(cue["rgb"])
         elif "rgb" in cue and "color_temp" in modes:
             minimum = state.attributes.get("min_color_temp_kelvin") or 2000
