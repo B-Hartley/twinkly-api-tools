@@ -68,14 +68,85 @@ class Group:
         if getattr(self, "maintenance", None) is not None:
             self.maintenance.guard_wire()
 
+    @staticmethod
+    def _transient_transport(error):
+        # Authentication, device identity and malformed payloads are not
+        # interchangeable with a transient transport failure.
+        return any(part in str(error) for part in (
+            "TimeoutError", "ClientConnectionError", "ClientConnectorError",
+            "ClientOSError", "ServerDisconnectedError", "ConnectionResetError",
+            "ClientPayloadError", "ServerTimeoutError", "SocketTimeoutError",
+            "ConnectionTimeoutError", "Cannot connect", "Connection refused",
+            "HTTP 502", "HTTP 503", "HTTP 504", "timed out",
+        ))
+
     async def call(self,m,path,**kw):
-        self.guard_wire()
-        r=await self.query(self.session,m["ip"],path,**kw)
-        if not r["ok"]:
-            if communication_error(r.get("error")):
+        method=kw.get("method","GET")
+        attempts=3 if method=="GET" and getattr(self,"_prepare_resilience",False) else 1
+        for attempt in range(1,attempts+1):
+            self.guard_wire()
+            started=time.monotonic()
+            r=await self.query(self.session,m["ip"],path,**kw)
+            if r["ok"]:
+                if attempt>1:
+                    _LOGGER.warning("%s: %s %s recovered on attempt %s/%s",
+                                    m["name"],method,path,attempt,attempts)
+                return r["data"]
+            error=r.get("error")
+            if communication_error(error) or self._transient_transport(error):
                 self._batch.fallback()
-            raise HomeAssistantError(f"{m['name']}: {path}: {r.get('error')}")
-        return r["data"]
+            if attempt<attempts and self._transient_transport(error):
+                _LOGGER.warning("%s: %s %s attempt %s/%s failed after %.1fs: %s; retrying",
+                                m["name"],method,path,attempt,attempts,
+                                time.monotonic()-started,error)
+                await asyncio.sleep(.5*attempt)
+                continue
+            raise HomeAssistantError(f"{m['name']}: {path}: {error}")
+
+    async def _absolute_write(self,m,path,payload):
+        """During Prepare only, reconcile a lost response to an absolute write.
+
+        Read back the state before repeating an idempotent mode/brightness
+        command. Never repeat authentication or movie selection here.
+        """
+        async def write():
+            return await self.call(m,path,method="POST",token=self.tokens[m["mac"]],payload=payload)
+
+        if not getattr(self,"_prepare_resilience",False):
+            return await write()
+        for attempt in range(2):
+            try:
+                return await write()
+            except HomeAssistantError as exc:
+                if not self._transient_transport(exc):
+                    raise
+                _LOGGER.warning("%s: %s write response uncertain: %s; verifying state",
+                                m["name"],path,exc)
+                await asyncio.sleep(.5)
+                try:
+                    state=await self.call(m,path,token=self.tokens[m["mac"]])
+                except HomeAssistantError as verify_error:
+                    raise HomeAssistantError(
+                        f"{m['name']}: {path}: write uncertain; readback failed: {verify_error}") from exc
+                if not isinstance(state,dict):
+                    raise HomeAssistantError(f"{m['name']}: {path}: unrecognised write readback") from exc
+                if path==MODE:
+                    known=state.get("mode") in ("off","movie","playlist","color","effect","rt")
+                    matched=state.get("mode")==payload["mode"]
+                else:
+                    known=(state.get("mode") in ("enabled","disabled") and
+                           type(state.get("value")) is int and 0<=state["value"]<=100 and
+                           state.get("type","A")=="A")
+                    matched=(state.get("mode")==payload["mode"] and
+                             state.get("value")==payload["value"])
+                if known and matched:
+                    _LOGGER.warning("%s: %s write recovered by verified readback",m["name"],path)
+                    return state
+                if not known or attempt==1:
+                    raise HomeAssistantError(
+                        f"{m['name']}: {path}: requested state not verified after write timeout") from exc
+                _LOGGER.warning("%s: %s readback confirms different state; repeating absolute command once",
+                                m["name"],path)
 
     async def login(self,m):
         mac=m["mac"]
@@ -333,12 +404,12 @@ class Group:
         if time.monotonic()>=self.expiry.get(m["mac"],0):
             await self.login(m)
         try:
-            await self.call(m,MODE,method="POST",token=self.tokens[m["mac"]],payload={"mode":value})
+            await self._absolute_write(m,MODE,{"mode":value})
         except HomeAssistantError as exc:
             if "HTTP 401" not in str(exc) and "HTTP 403" not in str(exc):
                 raise
             await self.login(m)
-            await self.call(m,MODE,method="POST",token=self.tokens[m["mac"]],payload={"mode":value})
+            await self._absolute_write(m,MODE,{"mode":value})
 
     async def black_frames(self,duration):
         self.guard_wire()
@@ -449,8 +520,8 @@ class Group:
 
     async def native_level(self,value):
         async def set_level(m):
-            await self.call(m,"/xled/v1/led/out/brightness",method="POST",
-                token=self.tokens[m["mac"]],payload={"mode":"enabled","type":"A","value":value})
+            await self._absolute_write(m,"/xled/v1/led/out/brightness",
+                {"mode":"enabled","type":"A","value":value})
         await self.all_members(set_level)
 
     async def select_movie(self,paths,selection):
