@@ -214,7 +214,7 @@ class HouseShowIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sim.show.status, "finished")
         self.assertEqual(len([e for e in sim.events if e[1] == "play_media"]), 1)
         self.assertEqual(len([e for e in sim.events if e[1] == "media_play"]), 1)
-        movie_starts = [at - 2 for at, action, data in sim.events if action == "mode" and data == "movie"]
+        movie_starts = [at - 2 for at, action, data in sim.events if action == "controller_post"]
         self.assertEqual(movie_starts, [99, 104, 109, 114, 119, 124])
         selected = []
         for _, _, movie, _ in sim.snapshots:
@@ -223,7 +223,7 @@ class HouseShowIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selected, ["Movie: " + name for name in MOVIES])
         self.assertEqual(sim.group.native_effect, "Movie: Christmas Spirit")
         self.assertEqual(sim.group.native_brightness, 5)  # Twinkly 2%, independent of house 100%.
-        self.assertEqual(len([event for event in sim.events if event[1] == "controller_post"]), 90)
+        self.assertEqual(len([event for event in sim.events if event[1] == "controller_post"]), 6)
         sim.group.validate.assert_awaited_once()
         sim.group.refresh_movies.assert_awaited_once()
         self.assert_restored(sim)
