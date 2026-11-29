@@ -29,6 +29,7 @@ SPLIT_ROOMS = {
 }
 V3_HOUSE_ROOMS = {
     **HOUSE_ROOMS,
+    "house:garage": "light.garage_light",
     "house:drive_1": "light.drive_1",
     "house:drive_2": "light.drive_2",
     "house:front_door_1": "light.front_door_1",
@@ -39,12 +40,14 @@ HOUSE_RESET = list(V3_HOUSE_ROOMS)
 FAIRY_WINDOWS = dict(zip(HOUSE_ROUTE, PURSUIT_WINDOWS))
 # The hall has no separate mapped exterior window: distinguish its proxy
 # from the upstairs landing by using opposite panes of the existing pair.
+FAIRY_WINDOWS["house:garage"] = FAIRY_WINDOWS["house:drive"][:1]
 FAIRY_WINDOWS["house:hall"] = FAIRY_WINDOWS["house:hall"][:1]
 FAIRY_WINDOWS["house:landing"] = FAIRY_WINDOWS["house:landing"][1:]
 # Action cues lead the spoken reactions, not the reverse.
 # Door, hall and loo are all visible before the 64s room-to-room line.
 VISITS = [
-    {"room": "house:drive", "elf_at": 55.5, "fairy_at": 59.5},
+    {"room": "house:drive", "elf_at": 55.5, "fairy_at": 57.5},
+    {"room": "house:garage", "elf_at": 57.5, "fairy_at": 59.5},
     {"room": "house:front_door", "elf_at": 59.5, "fairy_at": 61.5},
     {"room": "house:hall", "elf_at": 61.5, "fairy_at": 63},
     {"room": "house:downstairs_loo", "elf_at": 63, "fairy_at": 65},
