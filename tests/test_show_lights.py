@@ -15,7 +15,7 @@ parallel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
 light_source = ROOT / "light.py"
 light_ast = ast.parse(light_source.read_text())
-light_ns = {"asyncio": asyncio, "time": time, "HomeAssistantError": RuntimeError}
+light_ns = {"asyncio": asyncio, "time": time, "HomeAssistantError": RuntimeError, "_LOGGER": Mock()}
 exec(compile(ast.Module(body=[node for node in light_ast.body if getattr(node, "name", "") == "Group"], type_ignores=[]), str(light_source), "exec"), light_ns)
 Group = light_ns["Group"]
 show_source = ROOT / "show_lights.py"
@@ -62,7 +62,14 @@ def make_group(names=("window", "bush"), lock=None):
         "Movie: Stars": {key: index + 80 for index, key in enumerate(group.state)},
     }
     group.validate = AsyncMock()
-    group.call = AsyncMock(return_value={"mode": "off"})
+    async def call(member, path, **kwargs):
+        if path.endswith("/current"):
+            if kwargs.get("method") == "POST":
+                group._selected_movie = kwargs["payload"]["id"]
+                return {}
+            return {"id": group._selected_movie}
+        return {"mode": "off"}
+    group.call = AsyncMock(side_effect=call)
     group.refresh_movies = AsyncMock()
     group.movie_current_path = AsyncMock(return_value="/xled/v1/movies/current")
     group.login = AsyncMock()
@@ -113,7 +120,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         await self.prepare()
         self.group.validate.assert_awaited_once()
         self.group.refresh_movies.assert_awaited_once()
-        self.assertEqual(self.group.movie_current_path.await_count, 2)
+        self.assertEqual(self.group.movie_current_path.await_count, 1)
         self.group.native_level.assert_awaited_once_with(100)
         self.assertTrue(self.group.active)
         self.assertTrue(self.group.hold_idle)
@@ -122,6 +129,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
     async def test_previous_movie_is_off_before_brightness_restoration(self):
         self.group.native_effect = "Movie: Snow"
         self.group.native_brightness = 5
+        self.group.call.side_effect = None
         self.group.call.return_value = {"mode": "movie"}
         actions = []
         async def mode(value):
@@ -135,6 +143,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.group.any_on())
 
     async def test_external_realtime_is_never_taken_over(self):
+        self.group.call.side_effect = None
         self.group.call.return_value = {"mode": "rt"}
         with self.assertRaisesRegex(RuntimeError, "external streaming"):
             await self.player.prepare(plan(self.entities))
@@ -280,8 +289,8 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.group.validate.assert_awaited_once()
         self.group.refresh_movies.assert_awaited_once()
         self.assertEqual(self.group.call.await_count, 2)
-        self.assertEqual([call.kwargs["payload"]["id"] for call in self.group.call.await_args_list], [41, 40])
-        self.assertTrue(all(call.kwargs["method"] == "POST" for call in self.group.call.await_args_list))
+        self.assertEqual(self.group.call.await_args_list[0].kwargs["payload"], {"id": 40})
+        self.assertTrue(all(call.args[0] is self.group.master for call in self.group.call.await_args_list))
 
     async def test_single_movie_does_not_restart_in_second_finale_slot(self):
         self.group.movies.pop("Movie: Stars")

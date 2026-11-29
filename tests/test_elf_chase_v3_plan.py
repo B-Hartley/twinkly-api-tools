@@ -71,7 +71,8 @@ class ElfChaseV3PlanTests(unittest.TestCase):
         self.assertNotEqual(gold, ice)
         # The route is a real house graph: no jumping between rooms or floors.
         edges = {
-            "drive": {"front_door"}, "front_door": {"drive", "hall"},
+            "drive": {"garage"}, "garage": {"drive", "front_door"},
+            "front_door": {"garage", "hall"},
             "hall": {"front_door", "downstairs_loo", "lounge", "bar", "landing"},
             "downstairs_loo": {"hall"}, "lounge": {"hall"}, "bar": {"hall"},
             "landing": {"hall", "office", "master_bedroom"},

@@ -66,6 +66,10 @@ class ElfChaseShowTests(unittest.IsolatedAsyncioTestCase):
         driveway_at = next(at for at, cues in timeline
                            if any("house:drive_1" in cue["targets"] and not cue.get("off") for cue in cues))
         self.assertAlmostEqual(driveway_at, 55.5)
+        garage_at = next(at for at, cues in timeline
+                         if any("house:garage" in cue["targets"] and not cue.get("off") for cue in cues))
+        self.assertAlmostEqual(garage_at, 57.5)
+        self.assertEqual(sim.plan["house_rooms"]["house:garage"], "light.garage_light")
         self.assertAlmostEqual(car_at[0], 53)
         self.assertAlmostEqual(car_at[1], 199.4)
         wakes = [at - started_at for at, action, data in sim.events

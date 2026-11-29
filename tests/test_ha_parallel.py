@@ -4,14 +4,14 @@ import asyncio
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 ROOT=Path(__file__).resolve().parents[1]/"custom_components/twinkly_area_state"
 spec=importlib.util.spec_from_file_location("ha_parallel",ROOT/"parallel.py")
 parallel=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
 tree=ast.parse((ROOT/"light.py").read_text())
-ns={"asyncio":asyncio,"HomeAssistantError":RuntimeError}
+ns={"asyncio":asyncio,"HomeAssistantError":RuntimeError,"_LOGGER":Mock()}
 exec(compile(ast.Module(body=[n for n in tree.body if getattr(n,"name","")=="Group"],type_ignores=[]),str(ROOT/"light.py"),"exec"),ns)
 Group=ns["Group"]
 
@@ -88,44 +88,36 @@ class ControllerBatchTests(unittest.IsolatedAsyncioTestCase):
         group.tokens={m["mac"]:"token" for m in group.members}
         return group
 
-    async def test_movie_selection_master_after_all_slaves(self):
+    async def test_movie_selection_only_master_and_verified(self):
         group=self.group()
-        active=set()
-        done=set()
-        async def call(m,path,**kwargs):
-            key=m["mac"]
-            active.add(key)
-            if key=="0":
-                self.assertEqual(active,{"0"})
-                self.assertEqual(done,{"1","2","3","4","5"})
-            self.assertEqual(kwargs["payload"],{"id":int(key)+20})
-            await asyncio.sleep(.001)
-            active.remove(key)
-            done.add(key)
-        group.call=call
-        paths={m["mac"]:"/movies/current" for m in group.members}
-        selection={k:int(k)+20 for k in paths}
-        await group.select_movie(paths,selection)
-        self.assertEqual(len(done),6)
+        group.call=AsyncMock(side_effect=[{}, {"id":20}])
+        selection={m["mac"]:int(m["mac"])+20 for m in group.members}
+        await group.select_movie({"0":"/current"},selection)
+        self.assertEqual(group.call.await_count,2)
+        self.assertTrue(all(call.args[0] is group.master for call in group.call.await_args_list))
+        self.assertEqual(group.call.await_args_list[0].kwargs["payload"],{"id":20})
 
-    async def test_failed_selection_drains_wave_and_never_selects_master(self):
+    async def test_movie_selection_retries_known_mismatch(self):
         group=self.group()
-        calls=[]
-        finished=[]
-        async def call(m,path,**kwargs):
-            key=m["mac"]
-            calls.append(key)
-            if key=="1":
-                raise RuntimeError("HTTP 503")
-            await asyncio.sleep(.002)
-            finished.append(key)
-        group.call=call
-        paths={m["mac"]:"/movies/current" for m in group.members}
-        with self.assertRaisesRegex(RuntimeError,"HTTP 503"):
-            await group.select_movie(paths,{k:int(k) for k in paths})
-        self.assertTrue(set(calls)<= {"1","2","3"})
-        self.assertEqual(set(calls)-{"1"},set(finished))
-        self.assertEqual(group._batch.limit,1)
+        group.call=AsyncMock(side_effect=[{}, {"id":19}, {}, {"id":20}])
+        selection={m["mac"]:int(m["mac"])+20 for m in group.members}
+        await group.select_movie({"0":"/current"},selection)
+        self.assertEqual(group.call.await_count,4)
+
+    async def test_lost_write_response_verified_without_replay(self):
+        group=self.group()
+        group.call=AsyncMock(side_effect=[RuntimeError("HTTP 503"), {"id":20}])
+        selection={m["mac"]:int(m["mac"])+20 for m in group.members}
+        await group.select_movie({"0":"/current"},selection)
+        self.assertEqual(group.call.await_count,2)
+
+    async def test_unknown_readback_never_replays(self):
+        group=self.group()
+        group.call=AsyncMock(side_effect=[{}, {}])
+        selection={m["mac"]:int(m["mac"])+20 for m in group.members}
+        with self.assertRaisesRegex(RuntimeError,"unrecognised"):
+            await group.select_movie({"0":"/current"},selection)
+        self.assertEqual(group.call.await_count,2)
 
     async def test_bad_movie_metadata_no_writes(self):
         group=self.group()
