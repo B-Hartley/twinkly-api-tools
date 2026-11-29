@@ -349,7 +349,7 @@ class Group:
         self.guard_wire()
         loop=asyncio.get_running_loop()
         group=[(m, packets(self.tokens[m["mac"]],frame)) for m,frame in frames]
-        group.sort(key=lambda item:item[0]["offset"])
+        group.sort(key=lambda item:item[0].get("offset",0))
         if not getattr(self,"_udp_sockets",None):
             self._udp_sockets={}
         try:
