@@ -365,12 +365,12 @@ class Group:
                     self._udp_sockets[m["mac"]]=sock
             previous=getattr(self,"_last_frame_start",None)
             if previous is not None:
-                await asyncio.sleep(max(0,previous+1/15-loop.time()))
-            started=loop.time()
+                await asyncio.sleep(max(0,previous+1/15-time.monotonic()))
+            started=time.monotonic()
             self._last_frame_start=started
             for wave in range(max(len(parts) for _,parts in group)):
                 if wave:
-                    await asyncio.sleep(max(0,started+wave*.0042-loop.time()))
+                    await asyncio.sleep(max(0,started+wave*.0042-time.monotonic()))
                 self.guard_wire()
                 for m,parts in group:
                     if wave<len(parts):
@@ -454,12 +454,11 @@ class Group:
         self.guard_wire()
         if self.master["role"]=="none":
             return
-        loop=asyncio.get_running_loop()
-        end=loop.time()+duration
+        end=time.monotonic()+duration
         frames=[(m,bytes(m["width"]*m["led_count"])) for m in self.members]
-        while loop.time()<end:
+        while time.monotonic()<end:
             await self.send_waves(frames)
-            await asyncio.sleep(max(0,self._last_frame_start+1/15-loop.time()))
+            await asyncio.sleep(max(0,self._last_frame_start+1/15-time.monotonic()))
 
     async def mode(self,value):
         if value=="movie":
