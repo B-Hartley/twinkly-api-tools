@@ -53,6 +53,12 @@ class Socket:
     def setblocking(self, value):
         pass
 
+    def bind(self, address):
+        pass
+
+    def close(self):
+        pass
+
 
 class Simulation:
     def __init__(self, *, movies=2, brightness=20, natural_end=False):
