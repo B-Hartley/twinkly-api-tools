@@ -16,7 +16,7 @@ from twinkly_inspector import get_devices
 LIMIT = 64 * 1024 * 1024
 
 
-def http(ip, path, *, token=None, payload=None, limit=1024*1024, timeout=5):
+def request_bytes(ip, path, *, token=None, payload=None, limit=1024*1024, timeout=5):
     # Direct connection: no proxies or redirects, bounded response, no retries.
     conn = http.client.HTTPConnection(ip, timeout=timeout)
     headers = {"Accept": "*/*"}
@@ -43,12 +43,12 @@ def auth(ip, timeout):
     import base64
     import os
     challenge = base64.b64encode(os.urandom(32)).decode("ascii")
-    status, _, raw = http(ip, "/xled/v1/login", payload={"challenge": challenge}, timeout=timeout)
+    status, _, raw = request_bytes(ip, "/xled/v1/login", payload={"challenge": challenge}, timeout=timeout)
     if status != 200:
         raise ValueError("Authentication failed")
     reply = json.loads(raw)
     token = reply["authentication_token"]
-    status, _, raw = http(ip, "/xled/v1/verify", token=token,
+    status, _, raw = request_bytes(ip, "/xled/v1/verify", token=token,
                           payload={"challenge-response": reply["challenge-response"]}, timeout=timeout)
     if status != 200 or json.loads(raw).get("code") != 1000:
         raise ValueError("Authentication verification failed")
@@ -94,7 +94,7 @@ def main():
     ip=devices[0]["ip"]
     token=auth(ip,a.timeout)
     def get(path):
-        status, _, raw=http(ip,path,token=token,timeout=a.timeout)
+        status, _, raw=request_bytes(ip,path,token=token,timeout=a.timeout)
         if status!=200:
             return {}
         result=json.loads(raw)
@@ -114,7 +114,7 @@ def main():
             row={"path":path}
             report["probes"].append(row)
             try:
-                status,kind,raw=http(ip,path,token=token,limit=expected,timeout=a.timeout)
+                status,kind,raw=request_bytes(ip,path,token=token,limit=expected,timeout=a.timeout)
                 row.update(status=status,content_type=kind,bytes=len(raw))
                 # Require a binary media type as well as exact size. A positive
                 # result is still a candidate, pending independent visual verification.
