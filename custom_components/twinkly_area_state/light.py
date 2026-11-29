@@ -40,6 +40,7 @@ class Group:
         self.movies={}
         self.native_effect=None
         self.native_brightness=255
+        self._native_level_pct=None
         self.movie_paths={}
         self.chase_zones=[]
         self.house_zones=[]
@@ -427,7 +428,10 @@ class Group:
                 await asyncio.sleep(max(0,start+1/15-loop.time()))
 
     async def mode(self,value):
-        await self.all_members(lambda m:self.member_mode(m,value))
+        if value=="movie":
+            await self.member_mode(self.master,value)
+        else:
+            await self.all_members(lambda m:self.member_mode(m,value))
         if value=="rt":
             await self.black_frames(2)
 
@@ -519,21 +523,48 @@ class Group:
         raise HomeAssistantError(m["name"]+": movie selection endpoint unavailable")
 
     async def native_level(self,value):
+        if getattr(self,"_native_level_pct",None)==value:
+            return
+        self._native_level_pct=None
         async def set_level(m):
             await self._absolute_write(m,"/xled/v1/led/out/brightness",
                 {"mode":"enabled","type":"A","value":value})
         await self.all_members(set_level)
+        self._native_level_pct=value
 
     async def select_movie(self,paths,selection):
-        """Select local IDs on slaves first; never replay an uncertain POST."""
-        if set(paths)!=set(selection) or set(selection)!={m["mac"] for m in self.members}:
+        """Select the master's local ID; verify and retry only a known mismatch."""
+        m=self.master
+        mac=m["mac"]
+        if set(selection)!={member["mac"] for member in self.members} or mac not in paths:
             raise HomeAssistantError("Incomplete movie selection")
-        async def select(m):
-            mac=m["mac"]
-            await self.call(m,paths[mac],method="POST",token=self.tokens[mac],
-                payload={"id":selection[mac]})
-        await self.batch_members(select,[m for m in self.members if m is not self.master],stop_on_error=True)
-        await self.batch_members(select,[self.master],stop_on_error=True)
+        path=paths[mac]
+        wanted=selection[mac]
+        async def transaction():
+            for attempt in range(2):
+                try:
+                    await asyncio.wait_for(self.call(m,path,method="POST",
+                        token=self.tokens[mac],payload={"id":wanted}),1.2)
+                except (HomeAssistantError, asyncio.TimeoutError) as exc:
+                    if not isinstance(exc,asyncio.TimeoutError) and not self._transient_transport(exc):
+                        raise
+                    _LOGGER.warning("%s: movie write uncertain; checking current ID",m["name"])
+                try:
+                    state=await asyncio.wait_for(self.call(m,path,token=self.tokens[mac]),1.2)
+                except asyncio.TimeoutError as exc:
+                    raise HomeAssistantError(f"{m['name']}: movie verification TimeoutError") from exc
+                actual=state.get("id") if isinstance(state,dict) else None
+                if type(actual) is not int:
+                    raise HomeAssistantError(f"{m['name']}: movie readback unrecognised")
+                if actual==wanted:
+                    _LOGGER.debug("%s: confirmed movie ID %s on attempt %s",m["name"],wanted,attempt+1)
+                    return
+                _LOGGER.warning("%s: requested movie ID %s, read back %s (attempt %s)",m["name"],wanted,actual,attempt+1)
+            raise HomeAssistantError(f"{m['name']}: movie selection verification failed")
+        try:
+            await asyncio.wait_for(self.batch_members(lambda _:transaction(),[m],stop_on_error=True),4)
+        except asyncio.TimeoutError as exc:
+            raise HomeAssistantError(f"{m['name']}: movie selection TimeoutError") from exc
 
     @staticmethod
     def resolve_movie(effect, movies):
@@ -563,13 +594,17 @@ class Group:
             effect=self.resolve_movie(effect,self.movies)
             if effect is None:
                 raise HomeAssistantError("Movie not present on every physical group member")
-            paths=dict(zip((m["mac"] for m in self.members),await self.batch_members(self.movie_current_path)))
+            mac=self.master["mac"]
+            paths={mac:await self.movie_current_path(self.master)}
+            already_movie=bool(self.native_effect) and not self.active and not self.error
             if self.active or self.error:
                 await self.finish_idle()
             try:
                 await self.native_level(round(brightness*100/255))
-                await self.select_movie(paths,self.movies[effect])
-                await self.mode("movie")
+                if not already_movie or self.native_effect!=effect:
+                    await self.select_movie(paths,self.movies[effect])
+                if not already_movie:
+                    await self.mode("movie")
             except BaseException:
                 self.native_effect=None
                 try:
@@ -596,9 +631,10 @@ class Group:
         self.previous=(await self.call(self.master,MODE,token=self.tokens[self.master["mac"]]))["mode"]
         if self.native_effect is not None:
             await self.mode("off")
-            await self.native_level(100)
             self.native_effect=None
             self.previous="off"
+        if getattr(self,"_native_level_pct",None)!=100:
+            await self.native_level(100)
         if self.previous not in ("off","movie","playlist","color","effect"):
             raise HomeAssistantError("Group already in unsupported mode; stop external streaming first")
 
