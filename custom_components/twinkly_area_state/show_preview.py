@@ -1,0 +1,115 @@
+"""Read-only, browser-local Christmas show preview data."""
+import json
+import math
+from pathlib import Path
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+
+from .const import DOMAIN
+from .show import SHOW_VARIANTS, build_timeline
+
+PROGRAMMES = {**SHOW_VARIANTS, "countdown": "countdown_test.json"}
+
+
+def load_preview_plan(variant):
+    plan = json.loads(Path(__file__).with_name(PROGRAMMES[variant]).read_text(encoding="utf-8"))
+    timeline, duration = build_timeline(plan)
+    return {"name": plan.get("name", "Countdown"), "soundtrack": plan["soundtrack"],
+            "duration": duration, "timeline": timeline, "targets": plan["targets"],
+            "narration": plan.get("narration", []), "house_rooms": plan.get("house_rooms", {})}
+
+
+def _points(layout, count):
+    try:
+        coords = layout["coordinates"]
+        if len(coords) != count:
+            return None
+        points = [[float(p["x"]), float(p["y"])] for p in coords]
+        return points if all(math.isfinite(v) for p in points for v in p) else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def preview_geometry(ctx, archive):
+    """Export coordinates and target memberships only; never MACs, IPs, or tokens."""
+    records = archive.get("_area_manager", {}).get("groups", {})
+    originals = archive.get("_area_manager", {}).get("maps_3d", {})
+    maps, aliases, movies = {}, {}, {}
+    for group in ctx.get("virtual_groups", []):
+        leaves = []
+        by_member = {}
+        for entity in group.entities:
+            member = getattr(entity, "member", None)
+            if member is None:
+                continue
+            mac = member["mac"]
+            index = getattr(entity, "index", None)
+            partitions = group.pane_maps.get(mac, [])
+            if index is None and partitions:
+                continue
+            if index is not None and index >= len(partitions):
+                continue
+            count = member["led_count"]
+            indices = partitions[index] if index is not None else list(range(count))
+            key = entity.show_key
+            if not indices:
+                continue
+            saved = next((r for r in records.get(member["uid"], {}).get("members", [])
+                          if r.get("mac") == mac and r.get("led_count") == count
+                          and r.get("offset") == member["offset"] and r.get("size") == member["size"]
+                          and r.get("role") == member["role"]), {})
+            points = _points(saved.get("layout", {}), count)
+            source = "2d"
+            if points is None:
+                original = originals.get(mac, {})
+                points = _points(original.get("layout", {}), count) if original.get("led_count") == count else None
+                source = "3d-projection" if points else "unmapped"
+            geometry = (group.pane_geometry.get((mac, index)) if index is not None
+                        else group.geometry.get(mac))
+            selected = [points[i] for i in indices] if points else None
+            normalized = None
+            if points:
+                xs, ys = zip(*points)
+                dx, dy = max(xs)-min(xs), max(ys)-min(ys)
+                if dx > 0 and dy > 0:
+                    normalized = [[(points[i][0]-min(xs))/dx,
+                                   (max(ys)-points[i][1])/dy] for i in indices]
+            maps[key] = {"points": selected, "controller_xy": normalized,
+                         "geometry": geometry, "source": source, "count": len(indices)}
+            leaves.append(key)
+            by_member.setdefault(mac, []).append(key)
+        for entity in group.entities:
+            member = getattr(entity, "member", None)
+            if member is not None and getattr(entity, "index", None) is None:
+                aliases[entity.show_key] = by_member.get(member["mac"], [])
+            elif member is None and getattr(entity, "group", None) is group:
+                aliases[entity.show_key] = leaves
+                movies[entity.show_key] = sorted(group.movies)
+        for entity in ctx.get("combined_bushes", []):
+            keys = [key for owner, member in entity.parts if owner is group
+                    for key in by_member.get(member["mac"], [])]
+            if keys:
+                aliases.setdefault(entity.show_key, []).extend(keys)
+    return {"maps": maps, "aliases": aliases, "movies": movies}
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/show_preview",
+    vol.Required("variant"): vol.In(PROGRAMMES),
+})
+@websocket_api.async_response
+async def websocket_preview(hass, connection, msg):
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    ctx = entries[0]
+    try:
+        plan = await hass.async_add_executor_job(load_preview_plan, msg["variant"])
+        archive = await ctx["store"].async_load() or {}
+        data = preview_geometry(ctx, archive)
+        connection.send_result(msg["id"], {**plan, **data})
+    except (ValueError, KeyError, TypeError, OSError):
+        connection.send_error(msg["id"], "preview_error", "Could not read show preview data")
