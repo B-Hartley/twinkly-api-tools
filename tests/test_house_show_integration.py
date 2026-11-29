@@ -268,7 +268,7 @@ class HouseShowIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assert_only_target_pixels(sim, 80, "light.twinkly_light_tree")
         self.assertTrue(all(any(sim.frame_at(84, member["name"])) for member in sim.group.members))
         self.assertEqual([data for _, action, data in sim.events if action == "mode"],
-                         ["off", "rt"] + ["movie"] * 6)
+                         ["off", "rt", "movie"])
         self.assertIsNone(sim.show.last_error)
 
     async def test_missing_named_movie_fails_before_audio_or_house_changes(self):
