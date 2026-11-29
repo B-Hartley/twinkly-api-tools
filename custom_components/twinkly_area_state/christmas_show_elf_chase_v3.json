@@ -1670,6 +1670,26 @@
         {
           "at": 5.5,
           "targets": [
+            "light.twinkly_front"
+          ],
+          "off": true
+        },
+        {
+          "at": 5.5,
+          "targets": [
+            "light.twinkly_front_left_bush",
+            "light.twinkly_light_tree"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 255
+        },
+        {
+          "at": 5.5,
+          "targets": [
             "house:drive",
             "house:front_door",
             "house:lounge",
@@ -1696,26 +1716,6 @@
             255,
             165,
             35
-          ],
-          "brightness": 255
-        },
-        {
-          "at": 5.5,
-          "targets": [
-            "light.twinkly_front"
-          ],
-          "off": true
-        },
-        {
-          "at": 5.5,
-          "targets": [
-            "light.twinkly_front_left_bush",
-            "light.twinkly_light_tree"
-          ],
-          "rgb": [
-            140,
-            210,
-            255
           ],
           "brightness": 255
         }
