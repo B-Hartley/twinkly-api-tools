@@ -131,21 +131,23 @@ def complete_preview(data, required):
                for t in required if t.startswith("light.twinkly_"))
 
 
-def offline_preview_data(ctx, archive, required):
-    """Preview from archived coordinates, never from a controller request.
-
-    A complete in-memory live projection is still safe (and preserves the
-    established rendering when available). It only reads already loaded data.
-    During maintenance or failed discovery, reconstruct the same schema from
-    the permanent archive instead. Fail explicitly rather than return empty maps.
-    """
-    live = preview_geometry(ctx, archive)
+def loaded_preview_data(ctx, archive, required):
+    """Reuse the already loaded projection on HA's event loop, without I/O."""
+    try:
+        live = preview_geometry(ctx, archive)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return None
     if complete_preview(live, required):
         keys = live["aliases"][GROUP_KEY]
         live["mapping_status"] = {"source": "loaded_archive",
                                   "mapped_leds": sum(live["maps"][k]["count"] for k in keys),
                                   "movie_catalogue_source": "last_loaded"}
         return live
+    return None
+
+
+def offline_preview_data(archive, required):
+    """Reconstruct the same schema from permanent storage, with no live context."""
     data = archive_preview(archive, required)
     if not complete_preview(data, required):
         raise ValueError("Incomplete archived preview")
@@ -170,7 +172,9 @@ async def websocket_preview(hass, connection, msg):
         # Always require the full house footprint, even for a countdown or
         # individual movie preview. A partial discovery must not trigger fake LEDs.
         required = await hass.async_add_executor_job(preview_targets)
-        data = await hass.async_add_executor_job(offline_preview_data, ctx, archive, required)
+        data = loaded_preview_data(ctx, archive, required)
+        if data is None:
+            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
         connection.send_result(msg["id"], {**plan, **data})
     except (ValueError, KeyError, TypeError, OSError):
         connection.send_error(msg["id"], "preview_error",
