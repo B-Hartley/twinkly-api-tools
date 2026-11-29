@@ -1,4 +1,5 @@
 """Read-only, browser-local Christmas show preview data."""
+import base64
 import json
 import math
 from pathlib import Path
@@ -75,8 +76,24 @@ def preview_geometry(ctx, archive):
                 if dx > 0 and dy > 0:
                     normalized = [[(points[i][0]-min(xs))/dx,
                                    (max(ys)-points[i][1])/dy] for i in indices]
+            width = member["width"]
+            # Exact static RGB(W) patterns, separated by parent vs pane cue.
+            # None denotes a dynamic effect, which uses exported geometry instead.
+            def pack(patterns, split):
+                result = {}
+                for label, frame in patterns.items():
+                    if not isinstance(frame, bytes):
+                        continue
+                    if split:
+                        frame = b"".join(frame[i*width:(i+1)*width] for i in indices)
+                    if len(frame) == len(indices)*width:
+                        result[label] = base64.b64encode(frame).decode("ascii")
+                return result
+            parent_patterns = pack(group.patterns.get(mac, {}), True)
+            own_patterns = pack(group.pane_patterns.get((mac, index), {}), False) if index is not None else parent_patterns
             maps[key] = {"points": selected, "controller_xy": normalized,
-                         "geometry": geometry, "source": source, "count": len(indices)}
+                         "geometry": geometry, "source": source, "count": len(indices),
+                         "width": width, "patterns": own_patterns, "parent_patterns": parent_patterns}
             leaves.append(key)
             by_member.setdefault(mac, []).append(key)
         for entity in group.entities:
