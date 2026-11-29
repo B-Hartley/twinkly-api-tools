@@ -72,7 +72,7 @@ class Simulation:
                                     async_create_background_task=self.background)
         timer = SimpleNamespace(monotonic=lambda: self.now)
         transport_asyncio = SimpleNamespace(gather=asyncio.gather, get_running_loop=lambda: self,
-                                           sleep=self.sleep)
+                                           sleep=self.sleep, wait_for=asyncio.wait_for, TimeoutError=asyncio.TimeoutError)
         light_ns = {"asyncio": transport_asyncio, "time": timer, "HomeAssistantError": RuntimeError,
                     "LightEntity": type("LightEntity", (), {}), "LightEntityFeature": Features,
                     "ColorMode": SimpleNamespace(RGB="rgb", RGBW="rgbw"),
@@ -198,6 +198,9 @@ class Simulation:
     async def controller_call(self, member, path, **kwargs):
         if kwargs.get("method") == "POST":
             self.events.append((self.now, "controller_post", (member["mac"], path, kwargs["payload"])))
+            self.selected_movie_id = kwargs["payload"]["id"]
+        if path.endswith("/current"):
+            return {"id": self.selected_movie_id}
         return {"mode": "off"}
 
     async def mode(self, value):
@@ -292,19 +295,19 @@ class FullShowIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await sim.run()
         self.assertIsNone(sim.show.last_error)
         self.assertAlmostEqual(sim.now, 142)
-        self.assertEqual([data for _, action, data in sim.events if action == "mode"], ["off", "rt", "movie", "movie"])
+        self.assertEqual([data for _, action, data in sim.events if action == "mode"], ["off", "rt", "movie"])
         self.assertEqual([round(at - 2, 4) for at, action, data in sim.events if action == "mode" and data == "movie"],
-                         [102.2026, 119.0603])
+                         [102.2026])
         self.assertEqual(len([event for event in sim.events if event[1] == "play_media"]), 1)
         self.assertEqual(sim.group.native_effect, "Movie: Stars")
         self.assertFalse(sim.group.active)
         self.assertFalse(sim.group.hold_idle)
         self.assertEqual(sim.group.validate.await_count, 1)
         self.assertEqual(sim.group.refresh_movies.await_count, 1)
-        self.assertEqual(sim.group.movie_current_path.await_count, 15)
+        self.assertEqual(sim.group.movie_current_path.await_count, 1)
         selections = [data for _, action, data in sim.events if action == "controller_post"]
-        self.assertEqual(len(selections), 30)
-        self.assertEqual([selection[2]["id"] for selection in selections], list(range(41, 55)) + [40] + list(range(81, 95)) + [80])
+        self.assertEqual(len(selections), 2)
+        self.assertEqual([selection[2]["id"] for selection in selections], [40, 80])
         # First narrated bushes light both physical halves together, with windows dark.
         self.assertTrue(any(sim.frame_at(9.0093, "front left top")))
         self.assertTrue(any(sim.frame_at(9.0093, "front left bottom")))
