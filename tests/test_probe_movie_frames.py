@@ -1,6 +1,7 @@
 """Offline regression for read-only movie retrieval validation."""
 import unittest
-from probe_movie_frames import metadata_size, paths
+from unittest.mock import patch
+from probe_movie_frames import metadata_size, paths, request_bytes
 
 class MovieProbeTest(unittest.TestCase):
     def test_size(self):
@@ -15,3 +16,17 @@ class MovieProbeTest(unittest.TestCase):
         self.assertIn("/xled/v1/led/movie/full",list(paths(movie,{"id":3,"unique_id":"a"})))
         with self.assertRaises(ValueError):
             list(paths({"id":"3"},{}))
+
+    @patch("probe_movie_frames.http.client.HTTPConnection")
+    def test_request_bytes_uses_http_connection(self, connection):
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = "application/octet-stream"
+        response.read.return_value = b"abc"
+        self.assertEqual(request_bytes("192.168.1.10", "/xled/v1/movies/1/full", token="test", limit=3),
+                         (200, "application/octet-stream", b"abc"))
+        connection.assert_called_once_with("192.168.1.10", timeout=5)
+        conn.request.assert_called_once_with("GET", "/xled/v1/movies/1/full", body=None,
+                                            headers={"Accept":"*/*","X-Auth-Token":"test"})
+        conn.close.assert_called_once()
