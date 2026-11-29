@@ -9,6 +9,7 @@ from homeassistant.components import websocket_api
 
 from .const import DOMAIN
 from .show import SHOW_VARIANTS, build_timeline
+from .preview_archive import archive_preview, GROUP_KEY
 
 PROGRAMMES = {**SHOW_VARIANTS, "countdown": "countdown_test.json"}
 
@@ -111,6 +112,48 @@ def preview_geometry(ctx, archive):
     return {"maps": maps, "aliases": aliases, "movies": movies}
 
 
+def preview_targets():
+    return set().union(*(set(load_preview_plan(variant)["targets"]) for variant in SHOW_VARIANTS))
+
+
+def complete_preview(data, required):
+    maps, aliases = data["maps"], data["aliases"]
+    leaves = aliases.get(GROUP_KEY, [])
+    if not leaves or len(leaves) != len(set(leaves)):
+        return False
+    for key in leaves:
+        m = maps.get(key, {})
+        count = m.get("count", 0)
+        if not count or len(m.get("points") or []) != count or len(m.get("controller_xy") or []) != count:
+            return False
+    covered = set(leaves)
+    return all(t in covered or (aliases.get(t) and set(aliases[t]) <= covered)
+               for t in required if t.startswith("light.twinkly_"))
+
+
+def loaded_preview_data(ctx, archive, required):
+    """Reuse the already loaded projection on HA's event loop, without I/O."""
+    try:
+        live = preview_geometry(ctx, archive)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return None
+    if complete_preview(live, required):
+        keys = live["aliases"][GROUP_KEY]
+        live["mapping_status"] = {"source": "loaded_archive",
+                                  "mapped_leds": sum(live["maps"][k]["count"] for k in keys),
+                                  "movie_catalogue_source": "last_loaded"}
+        return live
+    return None
+
+
+def offline_preview_data(archive, required):
+    """Reconstruct the same schema from permanent storage, with no live context."""
+    data = archive_preview(archive, required)
+    if not complete_preview(data, required):
+        raise ValueError("Incomplete archived preview")
+    return data
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/show_preview",
     vol.Required("variant"): vol.In(PROGRAMMES),
@@ -126,7 +169,14 @@ async def websocket_preview(hass, connection, msg):
     try:
         plan = await hass.async_add_executor_job(load_preview_plan, msg["variant"])
         archive = await ctx["store"].async_load() or {}
-        data = preview_geometry(ctx, archive)
+        # Always require the full house footprint, even for a countdown or
+        # individual movie preview. A partial discovery must not trigger fake LEDs.
+        required = await hass.async_add_executor_job(preview_targets)
+        data = loaded_preview_data(ctx, archive, required)
+        if data is None:
+            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
         connection.send_result(msg["id"], {**plan, **data})
     except (ValueError, KeyError, TypeError, OSError):
-        connection.send_error(msg["id"], "preview_error", "Could not read show preview data")
+        connection.send_error(msg["id"], "preview_error",
+                              "No complete saved LED map available for this show. "
+                              "Check the existing group archive; no controller contact was attempted.")
