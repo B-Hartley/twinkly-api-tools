@@ -116,8 +116,7 @@ class ShowLights:
                             details.append("ambiguous: " + ", ".join(ambiguous))
                         raise HomeAssistantError("Required Front movie catalogue — " + "; ".join(details))
                     if self._movies[group]:
-                        paths = await group.batch_members(group.movie_current_path)
-                        self._paths[group] = dict(zip((m["mac"] for m in group.members), paths))
+                        self._paths[group] = {group.master["mac"]: await group.movie_current_path(group.master)}
                 self._validate_scenes(plan)
                 duration = float(plan.get("soundtrack", {}).get("duration", sum(s["duration"] for s in plan["sections"])))
                 for group in self.groups:
@@ -137,7 +136,12 @@ class ShowLights:
                 # it before restoring the native output level for RGB frames;
                 # otherwise preparation can produce a full-brightness flash.
                 await _complete([group.mode("off") for group in self.groups])
+                # External app use may have changed hardware brightness.
+                for group in self.groups:
+                    group._native_level_pct = None
                 await _complete([group.native_level(100) for group in self.groups])
+                for group in self.groups:
+                    group.native_brightness = 255
                 await _complete([group.mode("rt") for group in self.groups])
                 await _complete([group.send() for group in self.groups])
                 for group in self.groups:
@@ -395,6 +399,7 @@ class ShowLights:
                 group.native_brightness = brightness
             return
         was_active = group.active
+        already_movie = bool(group.native_effect) and not group.error and not was_active
         self._detach(group)
         self._black(group)
         group.hold_idle = False
@@ -404,9 +409,12 @@ class ShowLights:
             await group.send()
         selection = self._movies[group][effect]
         # Do not issue brightness and selection commands simultaneously to one device.
-        await group.native_level(round(brightness * 100 / 255))
+        if group.native_brightness != brightness:
+            await group.native_level(round(brightness * 100 / 255))
+            group.native_brightness = brightness
         await group.select_movie(self._paths[group], selection)
-        await group.mode("movie")
+        if not already_movie:
+            await group.mode("movie")
         group.native_effect = effect
         group.native_brightness = brightness
         group.error = False
