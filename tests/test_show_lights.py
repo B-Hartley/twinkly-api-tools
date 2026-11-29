@@ -130,7 +130,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.group.native_effect = "Movie: Snow"
         self.group.native_brightness = 5
         self.group.call.side_effect = None
-        group.call.return_value = {"mode": "movie"}
+        self.group.call.return_value = {"mode": "movie"}
         actions = []
         async def mode(value):
             actions.append(("mode", value))
@@ -144,7 +144,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_external_realtime_is_never_taken_over(self):
         self.group.call.side_effect = None
-        group.call.return_value = {"mode": "rt"}
+        self.group.call.return_value = {"mode": "rt"}
         with self.assertRaisesRegex(RuntimeError, "external streaming"):
             await self.player.prepare(plan(self.entities))
         self.group.native_level.assert_not_awaited()
