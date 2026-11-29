@@ -31,6 +31,8 @@ class Group:
         self._batch=batch if batch is not None else ControllerBatch()
         self.session=async_get_clientsession(hass)
         self.tokens={}
+        self._udp_sockets={}
+        self._last_frame_start=None
         self.entities=[]
         self.task=None
         self.active=False
@@ -333,6 +335,49 @@ class Group:
         for result in results:
             if isinstance(result,BaseException):
                 raise result
+        if self.master["role"]!="none":
+            await self.send_waves(zip(self.members,results))
+
+    def close_udp(self):
+        for sock in getattr(self,"_udp_sockets",{}).values():
+            sock.close()
+        self._udp_sockets={}
+        self._last_frame_start=None
+
+    async def send_waves(self, frames):
+        """Persistent per-controller sockets; v3 fragments sent in group waves."""
+        self.guard_wire()
+        loop=asyncio.get_running_loop()
+        group=[(m, packets(self.tokens[m["mac"]],frame)) for m,frame in frames]
+        group.sort(key=lambda item:item[0]["offset"])
+        if not getattr(self,"_udp_sockets",None):
+            self._udp_sockets={}
+        try:
+            for m,_ in group:
+                if m["mac"] not in self._udp_sockets:
+                    sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+                    try:
+                        sock.setblocking(False)
+                        sock.bind(("",0))
+                    except BaseException:
+                        sock.close()
+                        raise
+                    self._udp_sockets[m["mac"]]=sock
+            previous=getattr(self,"_last_frame_start",None)
+            if previous is not None:
+                await asyncio.sleep(max(0,previous+1/15-loop.time()))
+            started=loop.time()
+            self._last_frame_start=started
+            for wave in range(max(len(parts) for _,parts in group)):
+                if wave:
+                    await asyncio.sleep(max(0,started+wave*.0042-loop.time()))
+                self.guard_wire()
+                for m,parts in group:
+                    if wave<len(parts):
+                        await loop.sock_sendto(self._udp_sockets[m["mac"]],parts[wave],(m["ip"],7777))
+        except BaseException:
+            self.close_udp()
+            raise
 
     async def send_member(self,m,now):
         self.guard_wire()
@@ -372,15 +417,8 @@ class Group:
                     frame[j*m["width"]:(j+1)*m["width"]]=zone[k*m["width"]:(k+1)*m["width"]]
             frame=bytes(frame)
         if m["role"] != "none":
-            # Grouped firmware may reject local-sized HTTP frames. Use the
-            # native segmented real-time transport to each member instead.
-            datagrams = packets(self.tokens[m["mac"]], frame)
-            loop = asyncio.get_running_loop()
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.setblocking(False)
-                for datagram in datagrams:
-                    await loop.sock_sendto(sock, datagram, (m["ip"], 7777))
-            return
+            # Return local pixels; send() transmits complete group waves.
+            return frame
         for attempt in range(3):
             try:
                 async with self.session.post(f"http://{m['ip']}/xled/v1/led/rt/frame",
@@ -418,14 +456,10 @@ class Group:
             return
         loop=asyncio.get_running_loop()
         end=loop.time()+duration
-        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
-            sock.setblocking(False)
-            while loop.time()<end:
-                start=loop.time()
-                for m in self.members:
-                    for packet in packets(self.tokens[m["mac"]],bytes(m["width"]*m["led_count"])):
-                        await loop.sock_sendto(sock,packet,(m["ip"],7777))
-                await asyncio.sleep(max(0,start+1/15-loop.time()))
+        frames=[(m,bytes(m["width"]*m["led_count"])) for m in self.members]
+        while loop.time()<end:
+            await self.send_waves(frames)
+            await asyncio.sleep(max(0,self._last_frame_start+1/15-loop.time()))
 
     async def mode(self,value):
         if value=="movie":
@@ -434,6 +468,8 @@ class Group:
             await self.all_members(lambda m:self.member_mode(m,value))
         if value=="rt":
             await self.black_frames(2)
+        else:
+            self.close_udp()
 
     async def shutdown(self,value):
         try:
@@ -441,7 +477,10 @@ class Group:
                 await self.all_members(self.ensure_login)
                 await self.black_frames(1)
         finally:
-            await self.all_members(lambda m:self.member_mode(m,value))
+            try:
+                await self.all_members(lambda m:self.member_mode(m,value))
+            finally:
+                self.close_udp()
 
     async def restore(self):
         await self.shutdown(self.previous or "off")
@@ -697,7 +736,7 @@ class Group:
         failures=0
         while self.active:
             moving=any(self.state[k][0] and effect in MOVING_SPIRALS for k,effect in self.effects.items()) or any(key[0] in self.pane_overrides and state[0] and self.pane_effects.get(key) in MOVING_SPIRALS for key,state in self.pane_states.items())
-            await asyncio.sleep((1/15 if self.master["role"]!="none" else (.2 if moving else .75)) if failures==0 else min(10,2**failures))
+            await asyncio.sleep((max(0,(getattr(self,"_last_frame_start",None) or time.monotonic())+1/15-time.monotonic()) if self.master["role"]!="none" else (.2 if moving else .75)) if failures==0 else min(10,2**failures))
             async with self.lock:
                 if not self.active:
                     return
@@ -707,6 +746,7 @@ class Group:
                         current=await self.call(self.master,MODE,token=self.tokens[self.master["mac"]])
                         if current.get("mode")!="rt":
                             self.active=False
+                            self.close_udp()
                             self.task=None
                             self.state={k:(False,v[1],v[2]) for k,v in self.state.items()}
                             self.pane_overrides.clear()
