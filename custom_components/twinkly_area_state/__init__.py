@@ -405,12 +405,20 @@ def _validated_controller(item):
     return address, led_count, layout, group
 
 
-def _capture_local_groups(state):
+def _capture_local_groups(state, group_uid=None):
     """Local grouped maps only; Twinkly cloud Area must be validated separately."""
+    if group_uid is not None:
+        group_uid = str(group_uid).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", group_uid):
+            raise ValueError("Invalid group UUID")
     members = {}
     for item in state["devices"]:
         if item.get("status") != "captured":
             continue
+        if group_uid is not None:
+            raw_group = (item.get("responses", {}).get("group", {}).get("data") or {}).get("group", {})
+            if str(raw_group.get("uid", "")).lower() != group_uid:
+                continue
         mac, count, layout, group = _validated_controller(item)
         if group.get("mode") not in ("master", "slave"):
             continue
@@ -427,7 +435,7 @@ def _capture_local_groups(state):
             "playlist": item["responses"].get("playlist"),
         })
     if not members:
-        raise ValueError("No live local groups found")
+        raise ValueError("Requested live group not found: " + group_uid if group_uid else "No live local groups found")
     records = {}
     for uid, grouped in members.items():
         if len(grouped) < 2 or sum(x["role"] == "master" for x in grouped) != 1:
@@ -645,7 +653,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def capture_groups(call: ServiceCall):
         async with lock:
             live = await collect("capture-groups-local")
-            records = _capture_local_groups(live)
+            records = _capture_local_groups(live, call.data.get("group_uid"))
             data = await store.async_load() or {}
             archives = data.setdefault("_area_manager", {"maps_3d": {}, "groups": {}})
             saved = archives.setdefault("groups", {})
@@ -853,7 +861,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                          notification_id=f"{DOMAIN}_office")
 
     hass.services.async_register(DOMAIN, "capture_layout_diagnostics", capture_layout_diagnostics)
-    hass.services.async_register(DOMAIN, "capture_groups", capture_groups)
+    hass.services.async_register(DOMAIN, "capture_groups", capture_groups,
+                                 schema=vol.Schema({vol.Optional("group_uid"): str}))
     hass.services.async_register(DOMAIN, "replace_group_reference", replace_group_reference,
         schema=vol.Schema({vol.Required("confirmation"): str}))
     hass.services.async_register(DOMAIN, "capture_3d_maps", capture_3d_maps)

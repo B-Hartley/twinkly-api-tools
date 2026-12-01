@@ -44,7 +44,7 @@ Developer Tools → Actions:
 
 | Button | Action | What it does |
 | --- | --- | --- |
-| Capture groups | `twinkly_area_state.capture_groups` | Save discovered local master/slave grouped 2D coordinates and installed movie/playlist metadata |
+| Capture groups | `twinkly_area_state.capture_groups` | Save discovered local master/slave grouped 2D coordinates and installed movie/playlist metadata; optional `group_uid` selects one group, omit for all |
 | Capture 3D maps | `twinkly_area_state.capture_3d_maps` | Save original 3D maps only when controllers are truly standalone and currently using 3D |
 | Verify maps and groups | `twinkly_area_state.verify_archives` | Check the applicable saved layouts against current local controller data |
 
