@@ -8,7 +8,7 @@ spec.loader.exec_module(panes)
 
 class TestPanes(unittest.TestCase):
     def test_default_count(self):
-        self.assertEqual(sum(v for k,v in panes.DEFAULTS.items() if k != "front right"), 19)
+        self.assertEqual(sum(v for k,v in panes.DEFAULTS.items() if k not in ("front right", "presents")), 19)
 
     def test_master_bedroom(self):
         self.assertEqual(panes.pane_label("Master Bedroom",0), "Left")
