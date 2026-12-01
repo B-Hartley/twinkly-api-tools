@@ -1,6 +1,13 @@
 capture_groups:
   name: Capture live group(s)
   description: Save immutable local 2D group geometry and uploaded movie metadata. Requires full master/slave group and does not write to lights. Cloud Area is verified only by the separate CLI.
+  fields:
+    group_uid:
+      name: Group UUID
+      description: Omit this field to capture all groups, or enter the UUID of one group to capture independently.
+      required: false
+      selector:
+        text: {}
 capture_3d_maps:
   name: Capture original 3D map(s)
   description: Save immutable original 3D mapping only from currently standalone 3D controllers. Grouped 2D maps cannot be treated as original 3D.
