@@ -8,10 +8,13 @@ STRANDS = {
     "front right": (1, 1),
 }
 DEFAULTS = {name: len(parts) for name, parts in STRANDS.items()}
+DEFAULTS["presents"] = 3  # Physically verified contiguous LED ranges.
 # Physical left-to-right orientation in the verified joined Front Area map.
 REVERSED = frozenset({"office right", "lounge", "landing", "master bedroom", "front right", "front right bush"})
 
 def pane_label(name, index):
+    if " ".join(name.casefold().split()) == "presents":
+        return ("Small", "Medium", "Large")[index]
     if " ".join(name.casefold().split()) in ("front right", "front right bush"):
         return ("Left Bush", "Right Bush")[index]
     if " ".join(name.casefold().split()) == "master bedroom":
@@ -20,6 +23,10 @@ def pane_label(name, index):
 
 def pane_indices(name, count, reverse=None):
     name = " ".join(name.casefold().split())
+    if name == "presents":
+        if count != 150:
+            raise ValueError("Unexpected Presents LED count for verified physical layout")
+        return [list(range(0, 16)), list(range(16, 52)), list(range(52, 150))]
     expected = 600 if name in ("front right", "front right bush") else 210
     if count != expected:
         raise ValueError("Unexpected controller LED count for verified strand layout")
