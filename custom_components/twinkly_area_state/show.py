@@ -658,6 +658,21 @@ class Show:
                 return
             await sleep(min(0.25, remaining))
 
+    async def run_orchestra_guest(self, clock_ms):
+        """Optional vehicle actions have short deadlines and no retry queue."""
+        for at, action, tolerance in (
+                (32.0, "wake", 2.0),
+                (62.0, "guest", 0.35),
+                (207.0, "farewell_wake", 2.0),
+                (237.0, "farewell", 0.35)):
+            while True:
+                now = clock_ms() / 1000
+                if now >= at:
+                    break
+                await sleep(min(0.05, at - now))
+            if now - at <= tolerance:
+                self.house_lights.symphony_guest(action, self._house_brightness)
+
     async def run_orchestra_house(self, timeline, clock_ms):
         """Room cues describe whole-room states. Coalesce to the newest due scene."""
         index = 0
@@ -832,6 +847,9 @@ class Show:
                 if self.house_lights is not None:
                     operations.append(asyncio.create_task(
                         self.run_orchestra_house(timeline, orchestra_clock)))
+                    if plan.get("symphony_car") is True:
+                        operations.append(asyncio.create_task(
+                            self.run_orchestra_guest(orchestra_clock)))
                 try:
                     await asyncio.gather(*operations)
                 finally:
