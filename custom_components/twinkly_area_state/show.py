@@ -740,9 +740,19 @@ class Show:
                     await self.house_lights.blackout()
                 epoch = monotonic()
             self.set_status("running")
-            await self.run_timeline(timeline, duration, epoch,
-                                    options.get("brightness_pct", 2), audio)
-            await self.lights.finish(keep_movie=True)
+            orchestral = plan.get("_prepared_orchestra")
+            if orchestral is not None:
+                def orchestra_clock():
+                    self.guard()
+                    if audio is not None:
+                        self.check_audio(audio)
+                    return (monotonic() - epoch - (self._clock_correction if audio else 0.0)) * 1000
+                await self.lights.play_orchestra(
+                    orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100)
+            else:
+                await self.run_timeline(timeline, duration, epoch,
+                                        options.get("brightness_pct", 2), audio)
+                await self.lights.finish(keep_movie=True)
             completed = True
         except asyncio.CancelledError:
             cancelled = True
