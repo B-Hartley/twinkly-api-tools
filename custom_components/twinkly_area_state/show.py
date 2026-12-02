@@ -247,6 +247,48 @@ class Show:
                 raise HomeAssistantError("No programme is ready; prepare the show or countdown first")
             await self._start_prepared(call, self.prepared["kind"])
 
+    async def _symphony_plan(self):
+        """Read-only preflight; require a reviewed, current physical mapping."""
+        from .show_preview import preview_geometry
+        from .orchestra_live import compile_live
+        from .orchestra_seasons import SeasonLibrary
+        from .const import DOMAIN
+        if "orchestra_seasons" not in self.ctx:
+            entry_id = next((key for key,ctx in self.hass.data.get(DOMAIN,{}).items()
+                             if ctx is self.ctx),None)
+            if entry_id is None:
+                raise HomeAssistantError("Area Manager entry unavailable")
+            self.ctx["orchestra_seasons"] = SeasonLibrary(self.hass,entry_id)
+        library = self.ctx["orchestra_seasons"]
+        saved = await library.list()
+        profile = saved["profiles"].get(saved["active"])
+        if not profile or not profile.get("reviewed"):
+            raise HomeAssistantError("Activate a reviewed Symphony season first")
+        archive = await self.ctx["store"].async_load() or {}
+        try:
+            geometry = preview_geometry(self.ctx,archive)
+            score, groups = compile_live(self.ctx,geometry,profile)
+            targets = []
+            for group in groups:
+                candidates = [entity.show_key for entity in group.entities
+                              if getattr(entity,"group",None) is group
+                              and getattr(entity,"member",None) is None
+                              and getattr(entity,"show_key",None)
+                              and getattr(entity,"entity_id",None)]
+                if len(candidates)!=1:
+                    raise ValueError("Cannot resolve an unambiguous physical group")
+                targets.append(candidates[0])
+            if not targets:
+                raise ValueError("No participating groups")
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise HomeAssistantError("Symphony mapping preflight failed: "+str(exc)) from exc
+        duration = score.score.duration_ms / 1000
+        return {"name":"The Great Christmas Symphony","variant":"symphony",
+                "targets":targets,"sections":[{"duration":duration,"cues":[]}],
+                "speaker":"media_player.sonos_move",
+                "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":False},
+                "_prepared_orchestra":score}
+
     async def _start(self, call, filename=None, prepare_only=False):
         self.guard()
         if self.ctx.get("soak"):
@@ -257,16 +299,15 @@ class Show:
         variant = call.data.get("variant", "original") if kind == "show" else "original"
         options = {**DEFAULT_OPTIONS, **dict(call.data)}
         if variant == "symphony" and kind == "show":
-            if options.get("audio", True):
-                raise HomeAssistantError("Symphony soundtrack has not been released; only explicit silent rehearsal is available")
-            # The draft variant is gated from physical use until the renderer,
-            # cancellation paths and geometry review have been tested.
-            raise HomeAssistantError("Symphony live rehearsal is not released; use the read-only Symphony preview")
-        if variant not in SHOW_VARIANTS:
-            raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))
-        filename = filename or SHOW_VARIANTS[variant]
-        plan = await self.hass.async_add_executor_job(
-            lambda: json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8")))
+            plan = await self._symphony_plan()
+            # Preflight is implemented, but physical playback is not released.
+            raise HomeAssistantError("Symphony mapping validated; live playback is not released")
+        else:
+            if variant not in SHOW_VARIANTS:
+                raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))
+            filename = filename or SHOW_VARIANTS[variant]
+            plan = await self.hass.async_add_executor_job(
+                lambda: json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8")))
         build_timeline(plan)
         entities = self.resolve(plan)
         self.audio_ready(plan, options)
