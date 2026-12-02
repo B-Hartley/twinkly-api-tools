@@ -69,4 +69,4 @@ def draft_score():
         add(key,237000,0.75,60,1500)
     return Score(DURATION,tuple(Track(key,key,tuple(events),
                  key not in ("pluck","baton","sleigh")) for key,events in notes.items()),
-                 ((106000,112000),),seed=2027)
+                 ((106000,112000),),seed=2027,countdown=COUNTDOWN)
