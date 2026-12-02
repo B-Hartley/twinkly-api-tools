@@ -106,6 +106,8 @@ prepare_christmas_show:
             label: V2 — Father Christmas and the Cheeky Elf
           - value: elf_chase_v3
             label: V3 — The Elf, the Car and the Fairy Lights
+          - value: symphony
+            label: Symphony — development / preflight only
     audio:
       name: Play soundtrack
       description: Enable soundtrack (default true). Omitted Start options inherit the prepared programme.
@@ -172,6 +174,8 @@ start_christmas_show:
             label: V2 — Father Christmas and the Cheeky Elf
           - value: elf_chase_v3
             label: V3 — The Elf, the Car and the Fairy Lights
+          - value: symphony
+            label: Symphony — development / preflight only
     audio:
       name: Play soundtrack
       description: Enable soundtrack (default true). Omitted Start options inherit the prepared programme.
