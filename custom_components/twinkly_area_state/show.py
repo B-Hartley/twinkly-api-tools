@@ -29,6 +29,7 @@ SHOW_VARIANTS = {
     "elf_chase_v3": "christmas_show_elf_chase_v3.json",
 }
 DEFAULT_OPTIONS = {"audio": True, "audio_base": "", "brightness_pct": 2,
+                   "symphony_house": False, "symphony_car": False,
                    "house_brightness_pct": 100, "volume": 0.05, "offset_ms": 0}
 
 
@@ -316,8 +317,16 @@ class Show:
         kind = "countdown" if filename == "countdown_test.json" else "show"
         variant = call.data.get("variant", "original") if kind == "show" else "original"
         options = {**DEFAULT_OPTIONS, **dict(call.data)}
+        if options["symphony_car"] and not options["symphony_house"]:
+            raise HomeAssistantError("Symphony car participation requires house choreography")
+        if variant != "symphony" and (options["symphony_house"] or options["symphony_car"]):
+            raise HomeAssistantError("Symphony options require the Symphony programme")
         if variant == "symphony" and kind == "show":
-            plan = await self._symphony_plan()
+            plan = await self._symphony_plan(include_house=options["symphony_house"])
+            plan["symphony_car"] = options["symphony_car"]
+            build_timeline(plan)
+            if options["symphony_house"]:
+                HouseLights(self.hass).resolve(plan)
             # Preflight is implemented, but physical playback is not released.
             raise HomeAssistantError("Symphony mapping validated; live playback is not released")
         else:
@@ -549,7 +558,7 @@ class Show:
         # Inherit prepared settings. Changing them requires an explicit re-prepare,
         # so Start never performs a hidden reload or expensive controller work.
         for key in DEFAULT_OPTIONS:
-            if key in call.data and call.data[key] != prepared["options"][key]:
+            if key in call.data and call.data[key] != prepared["options"].get(key, DEFAULT_OPTIONS[key]):
                 raise HomeAssistantError("Prepared settings changed (" + key + "); prepare again")
         self.guard()
         self._check_paused(prepared)
