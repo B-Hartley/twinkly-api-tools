@@ -17,7 +17,7 @@ class SymphonyPreviewCard extends HTMLElement {
     </style><div class="body">
     <div class="muted">Silent simulation · draft choreography · countdown uses mapped LEDs when assigned</div>
     <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
-    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button></div>
+    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
     <div class="roles" id="roles"></div>
     <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
@@ -35,6 +35,7 @@ class SymphonyPreviewCard extends HTMLElement {
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
     this.$("load").onclick=()=>this.load();
+    this.$("preflight").onclick=()=>this.preflight();
     for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
       this.$(id).onclick=()=>this.profileAction(action);
     this.$("save").onclick=()=>this.saveBindings();
@@ -53,6 +54,26 @@ class SymphonyPreviewCard extends HTMLElement {
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
     this.$("scene").textContent="";
+  }
+  async preflight(){
+    if(this.profileBusy)return;
+    this.profileBusy=true;
+    this.pause();
+    this.status("Checking active seasonal mapping (no physical output)...");
+    try{
+      const result=await this._hass.callWS({type:"twinkly_area_state/symphony_preflight"});
+      this.status([
+        result.mapping_valid?"Mapping valid":"Mapping invalid",
+        result.controllers+" controllers",
+        result.leds+" LEDs",
+        result.groups+" groups",
+        result.duration_seconds+" seconds",
+        result.optional_skipped?.length?"Optional instruments omitted: "+result.optional_skipped.join(", "):"All instrument roles assigned",
+        result.audio_available?"Soundtrack released":"Soundtrack not released",
+        result.live_released?"Live playback released":"Live playback disabled"
+      ].join(" · "));
+    }catch(e){this.status("Preflight failed: "+(e.message||String(e)));}
+    finally{this.profileBusy=false;}
   }
   async profileAction(action){
     if(this.profileBusy)return;
