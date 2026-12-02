@@ -1,0 +1,3 @@
+# Symphony readiness dashboard
+
+Install the development branch of Twinkly Area Manager and restart Home Assistant. Copy `symphony-readiness-card.js` to `/config/www/symphony-readiness-card.js`. Register `/local/symphony-readiness-card.js` as a JavaScript module in Settings > Dashboards > Resources. Add the Symphony Readiness view from `christmas_dashboard_v3.yaml`, or add a manual card with `type: custom:symphony-readiness-card` to your existing dashboard. Administrator access is required. Run the check while no show is active. This is read-only and does not authorize live playback. Physical synchronization, stop and restoration need separate rehearsal.
