@@ -1,7 +1,7 @@
 /* Read-only draft Symphony rehearsal. No physical device calls. */
 const roles = ["kick","snare","tom_high","tom_low","cymbal","sleigh",
-  "strings","pluck","brass","piano","chime","baton"];
-const optional = new Set(["sleigh","pluck","baton"]);
+  "strings","pluck","brass","piano","chime","baton","countdown"];
+const optional = new Set(["sleigh","pluck","baton","countdown"]);
 class SymphonyPreviewCard extends HTMLElement {
   setConfig(config){this.config=config||{};}
   set hass(hass){this._hass=hass;if(!this.shadowRoot)this.build();}
@@ -15,9 +15,9 @@ class SymphonyPreviewCard extends HTMLElement {
     label{display:grid;gap:3px}select,button,input{font:inherit;min-width:0;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:6px;border-radius:5px}
     canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
     </style><div class="body">
-    <div class="muted">Silent simulation · draft choreography · countdown is a caption only</div>
+    <div class="muted">Silent simulation · draft choreography · countdown uses mapped LEDs when assigned</div>
     <div class="roles" id="roles"></div>
-    <div class="row"><button id="load">Load maps</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
+    <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
     <canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas>
     <label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
@@ -33,6 +33,8 @@ class SymphonyPreviewCard extends HTMLElement {
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
     this.$("load").onclick=()=>this.load();
+    this.$("save").onclick=()=>this.saveBindings();
+    this.$("forget").onclick=()=>this.clearBindings();
     this.$("play").onclick=()=>this.play();
     this.$("pause").onclick=()=>this.pause();
     this.$("stop").onclick=()=>this.reset();
@@ -48,6 +50,23 @@ class SymphonyPreviewCard extends HTMLElement {
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
     this.$("scene").textContent="";
   }
+  storageKey(){return "twinkly.symphony.roles.v1:"+(this.config?.profile||"default");}
+  savedBindings(){
+    try{return JSON.parse(localStorage.getItem(this.storageKey())||"{}")||{};}
+    catch(e){return {};}
+  }
+  saveBindings(){
+    try{
+      const bindings={};
+      for(const role of roles)if(this.selects[role].value)bindings[role]=this.selects[role].value;
+      localStorage.setItem(this.storageKey(),JSON.stringify(bindings));
+      this.status("Assignments saved in this browser; review after remapping.");
+    }catch(e){this.status("Could not save assignments: "+e.message);}
+  }
+  clearBindings(){
+    try{localStorage.removeItem(this.storageKey());this.status("Saved assignments cleared.");}
+    catch(e){this.status(e.message);}
+  }
   async load(){
     this.reset();const generation=this.generation;
     try{
@@ -55,7 +74,7 @@ class SymphonyPreviewCard extends HTMLElement {
       if(generation!==this.generation)return;
       const keys=[...new Set([...Object.keys(data.maps||{}),...Object.keys(data.aliases||{})])].sort();
       for(const role of roles){
-        const select=this.selects[role],previous=select.value||this.config?.roles?.[role];
+        const select=this.selects[role],previous=select.value||this.savedBindings()[role]||this.config?.roles?.[role];
         select.replaceChildren(new Option("Unassigned",""));
         for(const key of keys)select.add(new Option(key.replace(/^light\.twinkly_/,"").replaceAll("_"," "),key));
         if(keys.includes(previous))select.value=previous;
