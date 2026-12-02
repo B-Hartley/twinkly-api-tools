@@ -295,3 +295,37 @@ async def websocket_orchestra_seasons(hass, connection, msg):
         connection.send_result(msg["id"],result)
     except (ValueError,KeyError,TypeError,OSError,IndexError) as exc:
         connection.send_error(msg["id"],"season_error",str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/symphony_preflight",
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_symphony_preflight(hass, connection, msg):
+    from homeassistant.exceptions import HomeAssistantError
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "show" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    show = entries[0]["show"]
+    try:
+        async with show._lifecycle_lock:
+            show.guard()
+            if show.task and not show.task.done():
+                raise HomeAssistantError("Stop the active show before validating")
+            plan = await show._symphony_plan()
+        score = plan["_prepared_orchestra"]
+        connection.send_result(msg["id"], {
+            "mapping_valid": True,
+            "live_released": False,
+            "audio_available": plan["soundtrack"]["available"],
+            "duration_seconds": plan["soundtrack"]["duration"],
+            "controllers": len(score.season.controllers),
+            "leds": sum(c.count for c in score.season.controllers.values()),
+            "groups": len(plan["targets"]),
+            "optional_skipped": score.skipped,
+        })
+    except (HomeAssistantError, ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        connection.send_error(msg["id"], "preflight_error", str(exc))
