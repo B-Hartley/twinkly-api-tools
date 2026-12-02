@@ -20,7 +20,8 @@ def fingerprint(prepared):
                                      allow_nan=False).encode()).hexdigest()
 
 class SeasonLibrary:
-    def __init__(self,hass,entry_id):
+    def __init__(self,hass,entry_id,ctx=None):
+        self.ctx=ctx
         self.store=Store(hass,1,"twinkly_area_state.orchestra."+entry_id)
         self.lock=asyncio.Lock()
 
@@ -40,6 +41,7 @@ class SeasonLibrary:
         self.validate_name(name)
         prepared,_=compile_preview(geometry,roles)
         digest=fingerprint(prepared)
+        physical=self._physical(prepared)
         async with self.lock:
             data=await self._load()
             old=data["profiles"].get(name)
@@ -49,12 +51,23 @@ class SeasonLibrary:
             if old is None and len(data["profiles"])>=50:
                 raise ValueError("Profile limit reached")
             profile={"roles":dict(roles),"fingerprint":digest,
+                     "physical_fingerprint":physical,
                      "revision":(revision or 0)+1,"reviewed":False}
             data["profiles"][name]=profile
             if data["active"]==name:
                 data["active"]=None
             await self.store.async_save(data)
             return profile
+
+    def _physical(self,prepared):
+        if self.ctx is None:
+            return None
+        from .orchestra_live import physical_fingerprint
+        return physical_fingerprint(self.ctx,prepared)
+
+    def _check_physical(self,profile,prepared):
+        if not profile.get("physical_fingerprint") or self._physical(prepared)!=profile["physical_fingerprint"]:
+            raise ValueError("Physical mapping changed or is missing; save a new draft")
 
     async def review(self,name,geometry,revision):
         """Explicit confirmation of the displayed geometry; no hardware assertion."""
@@ -66,6 +79,7 @@ class SeasonLibrary:
             prepared,_=compile_preview(geometry,profile["roles"])
             if fingerprint(prepared)!=profile["fingerprint"]:
                 raise ValueError("Geometry changed; save a new draft before reviewing")
+            self._check_physical(profile,prepared)
             profile["reviewed"]=True
             await self.store.async_save(data)
             return profile
@@ -79,6 +93,7 @@ class SeasonLibrary:
             prepared,_=compile_preview(geometry,profile["roles"])
             if fingerprint(prepared)!=profile["fingerprint"]:
                 raise ValueError("Geometry changed; review a new draft")
+            self._check_physical(profile,prepared)
             data["active"]=name
             await self.store.async_save(data)
             return profile
