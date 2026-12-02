@@ -973,6 +973,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("audio"): bool,
         vol.Optional("audio_base"): str,
         vol.Optional("brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
+        vol.Optional("symphony_house"): bool,
+        vol.Optional("symphony_car"): bool,
         vol.Optional("house_brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
         vol.Optional("volume"): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
         vol.Optional("offset_ms"): vol.All(vol.Coerce(int),vol.Range(min=-2000,max=2000)),
