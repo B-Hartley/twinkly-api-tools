@@ -48,4 +48,5 @@ jobs:
         run: |
           node --check examples/orchestra-instrument-card.js
           node --check examples/symphony-preview-card.js
+          node --check examples/symphony-frame-adapter.js
 
