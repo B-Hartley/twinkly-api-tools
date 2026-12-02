@@ -59,5 +59,6 @@ def preview_chunk(data, roles, start_frame, count, brightness):
         frames.append(base64.b64encode(b"".join(rendered[k] for k in keys)).decode("ascii"))
     return {"fps":15,"start_frame":start_frame,"duration_ms":240000,
             "frames":frames,"points":[p for k in keys for p in points[k]],
+            "leaves":[{"key":k,"count":len(points[k])} for k in keys],
             "acts":ACTS,"countdown_markers":COUNTDOWN,"optional_skipped":prepared.skipped,
             "format":"RGB","fidelity":"draft 2D score; mapped countdown when assigned; no soundtrack"}
