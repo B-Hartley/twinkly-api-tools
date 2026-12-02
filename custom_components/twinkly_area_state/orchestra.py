@@ -17,6 +17,9 @@ PRESETS = {
     "chime": ((255, 245, 200), 1.5),
     "baton": ((255, 195, 45), 0.5),
 }
+# This legacy public dictionary stays self-contained so existing standalone
+# consumers can load this renderer without importing Home Assistant. The
+# versioned instrument catalog and regression tests pin the same defaults.
 
 @dataclass(frozen=True)
 class Note:
@@ -60,6 +63,8 @@ def render(points, preset, notes, time_ms, *, brightness=1.0, seed=0):
     if type(time_ms) is not int or time_ms < 0:
         raise ValueError("Invalid render time")
     xy = normalize(points)
+    xs, ys = zip(*xy)
+    span_x, span_y = max(xs)-min(xs), max(ys)-min(ys)
     color, decay = PRESETS[preset]
     active = []
     for note in notes:
@@ -70,26 +75,43 @@ def render(points, preset, notes, time_ms, *, brightness=1.0, seed=0):
     out = bytearray()
     for i, (x,y) in enumerate(xy):
         radius = math.hypot(x,y)
+        # Key and bow positions use the available fixture extent. A narrow
+        # window or a one-dimensional string must not lose half its notes.
+        key_axis = x/span_x if span_x > 1e-9 else y/span_y
+        bow_axis = y/span_y if span_y > 1e-9 else x/span_x
         total = 0.0
         for note, age, hold in active:
             progress = min(1, age/decay)
             envelope = min(1, max(0, 1-max(0, age-hold)/decay))
-            if preset in ("kick", "tom_high", "tom_low"):
+            if preset == "kick":
                 shape = _band(radius, progress*0.85, 0.24)
+            elif preset in ("tom_high", "tom_low"):
+                side = -1 if preset == "tom_high" else 1
+                tom_radius = math.hypot(x-side*0.16, y+side*0.12)
+                shape = _band(tom_radius, progress*0.8, 0.2)
             elif preset == "snare":
                 shape = _band(x, 0.18 if note.pitch%2 else -0.18, 0.45)
             elif preset in ("cymbal", "sleigh"):
-                grain = _spark(seed, note.cue_id or note.at_ms, i)
+                # Key the grain to geometry rather than wire order, so a
+                # reordered map preserves the spatial personality.
+                grain = _spark(seed, note.cue_id or note.at_ms,
+                               (round(x, 7), round(y, 7)))
                 shape = max(0, 1-radius*progress) * (1 if grain > progress else 0.12)
                 if preset == "sleigh":
                     shape *= grain
-            elif preset in ("strings", "pluck"):
-                shape = _band(y, 0.35*math.sin(age*math.pi*2), 0.28)
+            elif preset == "strings":
+                shape = _band(bow_axis, 0.35*math.sin(age*math.pi*2), 0.28)
                 envelope *= min(1, age/0.15+0.15)
+            elif preset == "pluck":
+                position = max(-0.45, min(0.45, (note.pitch-66)/40))
+                shape = _band(key_axis, position, 0.12)
+                envelope *= math.exp(-age/0.23)
             elif preset == "brass":
                 shape = max(0, 1-abs(x)/(0.12+0.65*min(1, age/0.25))) * min(1, max(0,(age*4-y)/0.3))
             elif preset == "piano":
-                shape = _band(x, (note.pitch%12)/11-0.5, 0.18)
+                # Five octaves (C2-C7) cover the score's bass and treble.
+                position = max(-0.45, min(0.45, (note.pitch-66)*0.9/60))
+                shape = _band(key_axis, position, 0.12)
             elif preset == "chime":
                 shape = _band(radius, progress*0.6, 0.3)
             else:
@@ -113,3 +135,4 @@ def pack_rgb(rgb, width):
     if width not in (3,4) or len(rgb)%3:
         raise ValueError("Invalid pixel format")
     return rgb if width == 3 else bytes(v for i in range(0,len(rgb),3) for v in (0,*rgb[i:i+3]))
+

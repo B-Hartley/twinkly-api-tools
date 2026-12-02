@@ -1,6 +1,26 @@
 """Preview data from the same pure renderer used by the score compiler."""
 import base64
+from dataclasses import asdict
 from .orchestra import PRESETS, Note, render, frame_time
+from .orchestra_instruments import INSTRUMENTS, LIBRARY_VERSION
+
+
+def audition_notes(preset, bpm=120):
+    """The instrument's eight-beat phrase, shared by MIDI and light auditions."""
+    if type(bpm) is not int or not 40 <= bpm <= 200:
+        raise ValueError("Tempo must be 40–200 BPM")
+    if preset not in INSTRUMENTS:
+        raise ValueError("Unknown instrument")
+    beat = 60000 / bpm
+    return tuple(Note(round(event.beat*beat), event.velocity, event.pitch,
+                      round(event.beats*beat), f"{preset}-audition-{i}")
+                 for i, event in enumerate(INSTRUMENTS[preset].phrase))
+
+
+def audition_duration_ms(bpm=120):
+    if type(bpm) is not int or not 40 <= bpm <= 200:
+        raise ValueError("Tempo must be 40–200 BPM")
+    return round(8*60000/bpm+2000)
 
 def audition(points, preset, *, bpm=120, brightness=0.5, start_frame=0, count=30):
     if type(bpm) is not int or not 40 <= bpm <= 200:
@@ -11,12 +31,8 @@ def audition(points, preset, *, bpm=120, brightness=0.5, start_frame=0, count=30
         raise ValueError("Preview exceeds bounds")
     if preset not in PRESETS:
         raise ValueError("Unknown instrument")
-    beat = 60000 / bpm
-    notes = tuple(Note(round(i*beat), 0.8 if i%4 else 1.0,
-                       (60,64,67,72)[i%4],
-                       round(beat*0.7) if preset in ("strings","brass") else 0,
-                       str(i)) for i in range(8))
-    duration = round(8*beat+2000)
+    notes = audition_notes(preset, bpm)
+    duration = audition_duration_ms(bpm)
     frames = []
     for i in range(start_frame,start_frame+count):
         t = frame_time(i)
@@ -24,4 +40,7 @@ def audition(points, preset, *, bpm=120, brightness=0.5, start_frame=0, count=30
         frames.append(base64.b64encode(rgb).decode("ascii"))
     return {"fps":15,"start_frame":start_frame,"duration_ms":duration,
             "count":len(points),"format":"RGB","frames":frames,
-            "fidelity":"mapped 2D intended output","preset":preset}
+            "fidelity":"mapped 2D intended output","preset":preset,
+            "library_version":LIBRARY_VERSION,
+            "instrument":asdict(INSTRUMENTS[preset])}
+

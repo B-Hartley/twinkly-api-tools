@@ -2,7 +2,7 @@
 const PRESETS = {
   kick:"Bass drum",snare:"Snare",tom_high:"High tom",tom_low:"Low tom",
   cymbal:"Cymbal",sleigh:"Sleigh bells",strings:"Bowed strings",
-  pluck:"Plucked strings",brass:"Brass",piano:"Piano",chime:"Chime",baton:"Conductor"
+  pluck:"Pizzicato strings",brass:"Brass section",piano:"Piano",chime:"Christmas chimes",baton:"Conductor's baton"
 };
 class OrchestraInstrumentCard extends HTMLElement {
   set hass(value) { this._hass = value; if (!this.shadowRoot) this.build(); }
@@ -24,6 +24,7 @@ class OrchestraInstrumentCard extends HTMLElement {
       <div class="status">Simulation only · no real lights or audio commands</div>
       <label>Performer<select id="fixture"></select></label>
       <label>Instrument<select id="preset"></select></label>
+      <div id="description" class="status">Play a phrase to see this instrument's musical gesture.</div>
       <div class="controls">
         <label>Tempo (BPM)<input id="bpm" type="number" min="40" max="200" value="120"></label>
         <label>Brightness (%)<input id="level" type="number" min="0" max="100" value="50"></label>
@@ -67,6 +68,7 @@ class OrchestraInstrumentCard extends HTMLElement {
       start_frame:start,count:30});
     if(generation!==this.generation)return;
     this.points=data.points;this.duration=data.duration_ms;
+    if(data.instrument)this.$("description").textContent=data.instrument.name+": "+data.instrument.visual;
     this.$("seek").max=Math.max(0,Math.ceil(this.duration*15/1000)-1);
     data.frames.forEach((frame,i)=>this.frames.set(start+i,atob(frame)));
     this.status(data.count+" mapped LEDs · "+data.fidelity);
@@ -131,3 +133,4 @@ class OrchestraInstrumentCard extends HTMLElement {
   }
 }
 if(!customElements.get("orchestra-instrument-card"))customElements.define("orchestra-instrument-card",OrchestraInstrumentCard);
+
