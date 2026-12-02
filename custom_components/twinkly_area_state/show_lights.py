@@ -40,6 +40,7 @@ class ShowLights:
         self._movies = {}
         self._paths = {}
         self._prepared = False
+        self._display_snapshot = {}
 
     @staticmethod
     def _bindings(entity):
@@ -126,6 +127,10 @@ class ShowLights:
                     ])
                 # From this point cancellation must turn off every group whose
                 # mode or brightness we may have touched, even partial failures.
+                if plan.get("variant") == "symphony":
+                    self._display_snapshot = {
+                        group: self._snapshot_display(group) for group in self.groups
+                    }
                 self._owned.update(self.groups)
                 for group in self.groups:
                     self._detach(group)
@@ -207,6 +212,27 @@ class ShowLights:
         group.pane_overrides.clear()
         group.pane_states.clear()
         group.combined_selected.clear()
+
+    @classmethod
+    def _snapshot_display(cls, group):
+        """Copy managed display state before preparation extinguishes it.
+
+        Unknown native scenes are not restorable from cached HA state.
+        Capture only; replay requires a separately validated ownership handoff.
+        """
+        mode = group.previous
+        if group.error:
+            kind = "unknown"
+        elif mode == "rt" and group.active and group.task and not group.task.done():
+            kind = "realtime"
+        elif mode == "movie" and group.native_effect and not group.active:
+            kind = "movie"
+        elif mode == "off" and not group.active and not group.native_effect:
+            kind = "off"
+        else:
+            kind = "unknown"
+        return {"kind": kind, "mode": mode, "scene": cls._draft(group),
+                "movie": group.native_effect, "brightness": group.native_brightness}
 
     @staticmethod
     def _draft(group):
@@ -458,6 +484,7 @@ class ShowLights:
     async def _stop_locked(self, raise_errors=False):
         groups = list(self._owned)
         self._retained.clear()
+        self._display_snapshot.clear()
         self._prepared = False
         results = await asyncio.gather(*(self._stop_group(group) for group in groups), return_exceptions=True)
         errors = []
