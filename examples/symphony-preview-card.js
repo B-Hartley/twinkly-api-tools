@@ -2,6 +2,10 @@
 const roles = ["kick","snare","tom_high","tom_low","cymbal","sleigh",
   "strings","pluck","brass","piano","chime","baton","countdown"];
 const optional = new Set(["sleigh","pluck","baton","countdown"]);
+// Generated from symphony_house_cues.json; simulation only.
+const houseRooms=["house:drive","house:front_door","house:lounge","house:hall","house:downstairs_loo","house:bar","house:office","house:landing","house:master_bedroom"];
+const houseScenes=[[0,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}],[5,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:master_bedroom":null,"house:landing":[255,190,90,80]}],[10,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:hall":[255,150,50,100]}],[13,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:downstairs_loo":[255,235,200,120]}],[16,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:bar":[70,140,255,100]}],[19,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:lounge":[150,70,255,100]}],[22,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:landing":null,"house:master_bedroom":null,"house:office":[255,190,50,110]}],[25,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":[140,210,255,90]}],[28,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}],[30,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:lounge":[130,190,255,80],"house:master_bedroom":[130,190,255,80]}],[38,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:landing":null,"house:master_bedroom":null,"house:bar":[190,150,255,90],"house:office":[190,150,255,90]}],[46,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:landing":null,"house:master_bedroom":null,"house:office":[255,155,40,130],"house:bar":[255,155,40,130]}],[54,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:lounge":[255,215,180,65]}],[62,{"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:drive":[255,180,50,110]}],[65,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}],[68,{"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:drive":[255,180,50,100]}],[70,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}],[73,{"house:drive":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:front_door":[255,180,50,90]}],[74,{"house:drive":null,"house:front_door":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:lounge":[255,130,50,120],"house:hall":[255,130,50,120]}],[78,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:office":null,"house:master_bedroom":null,"house:bar":[120,170,255,120],"house:landing":[120,170,255,120]}],[82,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:downstairs_loo":null,"house:bar":null,"house:landing":null,"house:master_bedroom":null,"house:office":[255,130,50,120],"house:hall":[255,130,50,120]}],[86,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:master_bedroom":[120,170,255,120],"house:landing":[120,170,255,120]}],[90,{"house:drive":null,"house:front_door":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:lounge":[255,130,50,120],"house:hall":[255,130,50,120]}],[94,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:office":null,"house:master_bedroom":null,"house:bar":[120,170,255,120],"house:landing":[120,170,255,120]}],[98,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:downstairs_loo":null,"house:bar":null,"house:landing":null,"house:master_bedroom":null,"house:office":[255,130,50,120],"house:hall":[255,130,50,120]}],[102,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:master_bedroom":[120,170,255,120],"house:landing":[120,170,255,120]}],[106,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}],[112,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:lounge":[255,200,150,35]}],[126,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:master_bedroom":null,"house:lounge":[255,210,170,50],"house:landing":[255,210,170,50]}],[142,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:landing":null,"house:lounge":[255,190,100,80],"house:bar":[255,190,100,80],"house:office":[255,190,100,80],"house:master_bedroom":[255,190,100,80]}],[154,{"house:drive":null,"house:lounge":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:master_bedroom":null,"house:hall":[150,210,255,100],"house:landing":[150,210,255,100],"house:front_door":[150,210,255,100]}],[166,{"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:front_door":[255,210,140,110],"house:drive":[255,210,140,110]}],[180,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:master_bedroom":null,"house:landing":[255,190,70,110]}],[185,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}],[190,{"house:drive":[255,215,155,160],"house:front_door":[255,215,155,160],"house:lounge":[255,215,155,160],"house:hall":[255,215,155,160],"house:downstairs_loo":[255,215,155,160],"house:bar":[255,215,155,160],"house:office":[255,215,155,160],"house:landing":[255,215,155,160],"house:master_bedroom":[255,215,155,160]}],[198,{"house:drive":[220,40,35,145],"house:front_door":[220,40,35,145],"house:lounge":[220,40,35,145],"house:hall":[220,40,35,145],"house:downstairs_loo":[220,40,35,145],"house:bar":[220,40,35,145],"house:office":[220,40,35,145],"house:landing":[220,40,35,145],"house:master_bedroom":[220,40,35,145]}],[206,{"house:drive":[35,200,85,145],"house:front_door":[35,200,85,145],"house:lounge":[35,200,85,145],"house:hall":[35,200,85,145],"house:downstairs_loo":[35,200,85,145],"house:bar":[35,200,85,145],"house:office":[35,200,85,145],"house:landing":[35,200,85,145],"house:master_bedroom":[35,200,85,145]}],[214,{"house:drive":[255,215,155,180],"house:front_door":[255,215,155,180],"house:lounge":[255,215,155,180],"house:hall":[255,215,155,180],"house:downstairs_loo":[255,215,155,180],"house:bar":[255,215,155,180],"house:office":[255,215,155,180],"house:landing":[255,215,155,180],"house:master_bedroom":[255,215,155,180]}],[222,{"house:drive":null,"house:front_door":null,"house:hall":null,"house:downstairs_loo":null,"house:landing":null,"house:lounge":[255,200,130,90],"house:bar":[255,200,130,90],"house:office":[255,200,130,90],"house:master_bedroom":[255,200,130,90]}],[232,{"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null,"house:drive":[255,190,80,100],"house:front_door":[255,190,80,100]}],[237,{"house:drive":[255,220,160,130],"house:front_door":[255,220,160,130],"house:lounge":[255,220,160,130],"house:hall":[255,220,160,130],"house:downstairs_loo":[255,220,160,130],"house:bar":[255,220,160,130],"house:office":[255,220,160,130],"house:landing":[255,220,160,130],"house:master_bedroom":[255,220,160,130]}],[239.8,{"house:drive":null,"house:front_door":null,"house:lounge":null,"house:hall":null,"house:downstairs_loo":null,"house:bar":null,"house:office":null,"house:landing":null,"house:master_bedroom":null}]];
+const guestFlashes=[62,237];
 class SymphonyPreviewCard extends HTMLElement {
   setConfig(config){this.config=config||{};}
   set hass(hass){this._hass=hass;if(!this.shadowRoot)this.build();}
@@ -22,7 +26,7 @@ class SymphonyPreviewCard extends HTMLElement {
     <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio><label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
     <canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas>
-    <label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
+    <div class="row"><label><span><input id="houseEnabled" type="checkbox" checked> Simulate house lights</span></label><label><span><input id="guestEnabled" type="checkbox"> Simulate Jyggy</span></label></div><div id="housePreview" class="roles" aria-label="Simulated house and car lights"></div><label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
     <label>Jump to scene<select id="acts"></select></label>
     <div id="scene"></div><div id="status" class="muted" role="status"></div>
     </div></ha-card>`;
@@ -35,7 +39,10 @@ class SymphonyPreviewCard extends HTMLElement {
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
     this.$("audioFile").onchange=()=>{this.reset();const audio=this.$("soundtrack");if(this.audioUrl)URL.revokeObjectURL(this.audioUrl);const file=this.$("audioFile").files[0];this.audioUrl=file?URL.createObjectURL(file):null;if(this.audioUrl)audio.src=this.audioUrl;else audio.removeAttribute("src");audio.load();};
-    this.$("soundtrack").onended=()=>this.pause();
+    this.$("soundtrack").onended=()=>{this.drawHouse(240);this.pause();};
+    this.$("houseEnabled").onchange=()=>this.drawHouse(this.position/15);
+    this.$("guestEnabled").onchange=()=>this.drawHouse(this.position/15);
+    this.drawHouse(0);
     this.$("load").onclick=()=>this.load();
     this.$("preflight").onclick=()=>this.preflight();
     for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
@@ -55,7 +62,7 @@ class SymphonyPreviewCard extends HTMLElement {
   reset(){
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;if(this.audioUrl)this.$("soundtrack").currentTime=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
-    this.$("scene").textContent="";
+    this.$("scene").textContent="";this.drawHouse(0);
   }
   async preflight(){
     if(this.profileBusy)return;
@@ -170,6 +177,30 @@ class SymphonyPreviewCard extends HTMLElement {
     if(!this.$("acts").options.length)for(const [at,name] of this.acts)this.$("acts").add(new Option(name,at));
     this.status(data.fidelity+" · "+this.points.length+" LEDs");
   }
+  drawHouse(seconds){
+    const host=this.$("housePreview");
+    if(!host)return;
+    const scene=[...houseScenes].reverse().find(([at])=>at<=seconds)?.[1]||{};
+    const house=this.$("houseEnabled").checked;
+    const guest=this.$("guestEnabled").checked;
+    const flash=guest&&guestFlashes.some(at=>seconds>=at&&seconds<at+0.35);
+    const states=[...houseRooms.map(key=>[key.slice(6).replaceAll("_"," "),house?scene[key]:null]),["Jyggy",flash?[255,255,235,255]:null]];
+    if(!this.houseTiles){
+      this.houseTiles=states.map(([name])=>{
+        const tile=document.createElement("div");
+        tile.style.cssText="border:1px solid var(--divider-color);border-radius:6px;padding:8px;display:flex;align-items:center;gap:8px";
+        const lamp=document.createElement("span");lamp.style.cssText="display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid #777";
+        const label=document.createElement("span");label.textContent=name;tile.append(lamp,label);host.append(tile);return {tile,lamp};
+      });
+    }
+    states.forEach(([name,value],i)=>{
+      const lamp=this.houseTiles[i].lamp;
+      const color=value?value.slice(0,3).map(v=>Math.round(v*value[3]/255)).join(","):"25,30,40";
+      lamp.style.backgroundColor="rgb("+color+")";
+      lamp.style.boxShadow=value?"0 0 12px rgb("+color+")":"none";
+      this.houseTiles[i].tile.setAttribute("aria-label",name+(value?" on":" off"));
+    });
+  }
   draw(index){
     const frame=this.cache.get(index);if(!frame||!this.points?.length)return;
     const c=this.shadowRoot.querySelector("canvas"),ctx=c.getContext("2d");
@@ -183,6 +214,7 @@ class SymphonyPreviewCard extends HTMLElement {
       ctx.beginPath();ctx.arc(c.width/2+(p[0]-(hiX+loX)/2)*scale,c.height/2-(p[1]-(hiY+loY)/2)*scale,2,0,Math.PI*2);ctx.fill();
     });
     const t=index*1000/15;
+    this.drawHouse(t/1000);
     const act=[...this.acts].reverse().find(([at])=>at<=t);
     const digit=this.countdown.find(([at])=>at<=t&&t<at+1000);
     this.$("scene").textContent=(t/1000).toFixed(1)+" s · "+(act?.[1]||"")+(digit?" · Countdown: "+digit[1]:"");
@@ -209,7 +241,8 @@ class SymphonyPreviewCard extends HTMLElement {
   async tick(generation){
     if(!this.running||generation!==this.generation)return;
     let i=Math.floor(this.audioUrl?this.$("soundtrack").currentTime*15:(performance.now()-this.epoch)*15/1000);
-    if(i>=3600){this.pause();return;}
+    if(i>=3600){this.drawHouse(240);this.pause();return;}
+    this.drawHouse(i/15);
     try{
       if(!this.cache.has(i)){
         await this.fetchFrame(i,generation);
