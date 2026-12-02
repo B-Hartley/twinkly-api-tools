@@ -79,6 +79,7 @@ def make_group(names=("window", "bush"), lock=None):
     group.run = AsyncMock()
     group.shutdown = AsyncMock()
     group.notify = Mock()
+    group.guard = Mock()
     return group
 
 
@@ -352,7 +353,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         from types import ModuleType
         from unittest.mock import patch
 
-        await self.player.prepare(plan(["light.front"], movies=False))
+        await self.player.prepare({**plan(["light.front"], movies=False), "variant": "symphony"})
         # The ordinary idle loop in this test fixture is an AsyncMock that
         # returns immediately. Use a genuinely pending task for readiness.
         if self.group.task:
@@ -397,8 +398,9 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         async def play(*args):
             self.group.shutdown.side_effect = RuntimeError("controller offline")
 
+        await self._orchestra_handoff(play)
         with self.assertRaisesRegex(RuntimeError, "controller offline"):
-            await self._orchestra_handoff(play)
+            await self.player.restore_orchestra_display()
         self.assertIn(self.group, self.player._owned)
         self.assertFalse(self.group.active)
         self.assertTrue(self.group.error)
@@ -413,6 +415,9 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
 
         result = await self._orchestra_handoff(play)
         self.assertEqual(result, {"sent": 1, "skipped": 0})
+        self.assertIn(self.group, self.player._owned)
+        self.group.shutdown.assert_not_awaited()
+        await self.player.restore_orchestra_display()
         self.assertFalse(self.player._owned)
         self.group.shutdown.assert_awaited_once_with("off")
 
