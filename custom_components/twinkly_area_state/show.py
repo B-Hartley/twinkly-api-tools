@@ -790,6 +790,11 @@ class Show:
                     return (monotonic() - epoch - (self._clock_correction if audio else 0.0)) * 1000
                 await self.lights.play_orchestra(
                     orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100)
+                # Match the legacy timeline end contract: advancing the lights
+                # must not advance soundtrack cleanup. Keep guard/audio checks
+                # active while waiting for the unshifted audio end.
+                await self.run_timeline((), duration, epoch,
+                                        options.get("brightness_pct", 2), audio)
             else:
                 await self.run_timeline(timeline, duration, epoch,
                                         options.get("brightness_pct", 2), audio)
