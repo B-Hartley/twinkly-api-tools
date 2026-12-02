@@ -33,6 +33,8 @@
       if(generation!==this.generation)return;
       if(data.start_frame!==start||data.fps!==15||data.format!=="RGB"||
          !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
+      if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
+      this.houseTimeline=data.house_timeline;
       const names=new Set();let total=0;
       for(const leaf of data.leaves){
         if(typeof leaf.key!=="string"||names.has(leaf.key)||!Number.isInteger(leaf.count)||leaf.count<1)
