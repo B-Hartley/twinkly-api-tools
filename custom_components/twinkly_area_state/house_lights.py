@@ -282,13 +282,33 @@ class HouseLights:
                       self._car_succeeded(self._car_extra_wakes.get(_CAR_FAREWELL_CUE))):
                     self._start_car_button("button.jyggy_flash_lights")
 
+    def symphony_guest(self, action, level):
+        """Explicit, nonblocking guest cue; never queue or replay missed flashes."""
+        if not self._active or not self._plan or self._plan.get("variant") != "symphony":
+            return
+        if action not in ("wake", "guest", "farewell_wake", "farewell"):
+            raise ValueError("Unknown Symphony guest action")
+        if action in self._car_cues_seen:
+            return
+        self._car_cues_seen.add(action)
+        if not self._car_can_start(level):
+            return
+        if action == "wake":
+            self._car_initial_wake_task = self._start_car_button("button.jyggy_wake")
+        elif action == "farewell_wake":
+            self._car_farewell_wake_task = self._start_car_button("button.jyggy_wake")
+        elif self._car_succeeded(self._car_initial_wake_task if action == "guest"
+                                 else self._car_farewell_wake_task):
+            self._start_car_button("button.jyggy_flash_lights", timeout=4)
+
     async def prepare(self, plan, brightness_pct=100, dark=True):
         """Arm the room selection; dark=False leaves normal house use intact."""
         async with self._lock:
             level = self._level(brightness_pct)
             self.resolve(plan)
             self._brightness_pct = level
-            self._plan = deepcopy(plan)
+            # The compiled orchestral score is immutable runtime state, not a room plan.
+            self._plan = deepcopy({k: v for k, v in plan.items() if not k.startswith("_")})
             self._prepared = True
             self._active = False
             self._car_flashed = False
@@ -297,9 +317,10 @@ class HouseLights:
             self._car_extra_wakes = {}
             self._car_cues_seen.clear()
             self._car_enabled = (level == 100 and "house:drive" in self.rooms and
+                                 (plan.get("variant") != "symphony" or plan.get("symphony_car") is True) and
                                  all(self.hass.states.get(e) is not None for e in
                                      ("button.jyggy_wake", "button.jyggy_flash_lights")))
-            if self._car_enabled:
+            if self._car_enabled and plan.get("variant") != "symphony":
                 self._car_initial_wake_task = self._start_car_button("button.jyggy_wake")
             if dark:
                 await self._blackout_locked()
@@ -408,7 +429,7 @@ class HouseLights:
                 # room off and the new room on, not rewrite every dark bulb.
                 operations = {entity_id: command for entity_id, command in operations.items()
                               if not self._already_applied(entity_id, command)}
-                if (not self._car_flashed and self._car_can_start(level)
+                if (self._plan.get("variant") != "symphony" and not self._car_flashed and self._car_can_start(level)
                         and self._car_succeeded(self._car_initial_wake_task)
                         and any(e in self.rooms.get("house:drive", ()) and cmd[0] == "turn_on"
                                 for e, cmd in operations.items())):
