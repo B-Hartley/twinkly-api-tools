@@ -1,5 +1,8 @@
 """Read-only full-score preview using existing archived group coordinates."""
 import base64
+import json
+from functools import lru_cache
+from pathlib import Path
 from .orchestra_score import Controller, Fixture, Season, PreparedScore
 from .symphony import draft_score, ACTS, COUNTDOWN
 from .orchestra import frame_time
@@ -45,6 +48,20 @@ def compile_preview(data, roles):
     season=Season("archive-preview",controllers,fixtures,selected)
     return PreparedScore(score,season),points
 
+@lru_cache(maxsize=1)
+def house_timeline():
+    """Canonical absolute room cues shared by browser and live scheduler."""
+    plan = json.loads(Path(__file__).with_name("symphony_house_cues.json").read_text(encoding="utf-8"))
+    grouped = {}
+    elapsed = 0
+    for section in plan["sections"]:
+        for cue in section["cues"]:
+            grouped.setdefault(elapsed + cue["at"], []).append(cue)
+        elapsed += section["duration"]
+    if elapsed != 240:
+        raise ValueError("Invalid Symphony house timeline duration")
+    return sorted(grouped.items())
+
 def preview_chunk(data, roles, start_frame, count, brightness):
     if (type(start_frame) is not int or type(count) is not int
             or not 0<=start_frame<3600 or not 1<=count<=15
@@ -61,4 +78,5 @@ def preview_chunk(data, roles, start_frame, count, brightness):
             "frames":frames,"points":[p for k in keys for p in points[k]],
             "leaves":[{"key":k,"count":len(points[k])} for k in keys],
             "acts":ACTS,"countdown_markers":COUNTDOWN,"optional_skipped":prepared.skipped,
+            "house_timeline":house_timeline(),
             "format":"RGB","fidelity":"draft 2D score; mapped countdown when assigned; no soundtrack"}
