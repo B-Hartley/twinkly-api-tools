@@ -1,14 +1,12 @@
 """Translate reviewed preview leaves to physical group membership, without I/O."""
+import hashlib
+import json
+
 from .orchestra_score import Controller, Fixture, Season, PreparedScore
 from .symphony_preview import compile_preview
 from .orchestra_seasons import fingerprint
 
-def compile_live(ctx, geometry, profile):
-    if not profile or not profile.get("reviewed"):
-        raise ValueError("An explicitly reviewed season is required")
-    preview,_=compile_preview(geometry,profile["roles"])
-    if fingerprint(preview)!=profile["fingerprint"]:
-        raise ValueError("Season geometry changed; review and activate again")
+def _compile_physical(ctx, preview):
     leaves={}
     groups={}
     for group in ctx.get("virtual_groups",[]):
@@ -41,7 +39,7 @@ def compile_live(ctx, geometry, profile):
             pixels.append((mac,indices[index]))
             groups[id(group)]=group
         fixtures[key]=Fixture(key,tuple(pixels),fixture.points,
-                              profile["fingerprint"],True)
+                              fingerprint(preview),True)
     for group in groups.values():
         if group.master["role"]=="none":
             raise ValueError("Standalone live controllers are unsupported")
@@ -50,5 +48,33 @@ def compile_live(ctx, geometry, profile):
             if mac in controllers:
                 raise ValueError("Controller occurs in multiple groups")
             controllers[mac]=Controller(member["led_count"],member["width"])
-    season=Season("live-"+str(profile["revision"]),controllers,fixtures,preview.season.roles)
+    season=Season("physical",controllers,fixtures,preview.season.roles)
     return PreparedScore(preview.score,season),tuple(groups.values())
+
+
+def physical_fingerprint(ctx, preview):
+    """Hash the full participating wire footprint and ordered fixture pixels locally."""
+    prepared, groups = _compile_physical(ctx, preview)
+    payload = {
+        "mapping": fingerprint(prepared),
+        "groups": sorted(
+            [sorted((m["mac"], m["role"], m["offset"], m["size"],
+                     m["led_count"], m["width"]) for m in group.members)
+             for group in groups]
+        ),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True,
+        separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def compile_live(ctx, geometry, profile):
+    if not profile or not profile.get("reviewed"):
+        raise ValueError("An explicitly reviewed season is required")
+    preview, _ = compile_preview(geometry, profile["roles"])
+    if fingerprint(preview) != profile["fingerprint"]:
+        raise ValueError("Season geometry changed; review and activate again")
+    if not profile.get("physical_fingerprint"):
+        raise ValueError("Season lacks physical mapping approval; save and review again")
+    if physical_fingerprint(ctx, preview) != profile["physical_fingerprint"]:
+        raise ValueError("Physical controller or pane mapping changed; save and review again")
+    return _compile_physical(ctx, preview)
