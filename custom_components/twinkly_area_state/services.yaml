@@ -146,6 +146,16 @@ prepare_christmas_show:
           max: 2000
           step: 50
           unit_of_measurement: ms
+    symphony_house:
+      name: Symphony house choreography
+      description: Optional room lighting; default off. Development preflight only until live release.
+      selector:
+        boolean: {}
+    symphony_car:
+      name: Symphony guest car
+      description: Optional vehicle participation; default off. Requires Symphony house choreography and full house brightness. Development preflight only.
+      selector:
+        boolean: {}
     house_brightness_pct:
       name: House, drive and door brightness
       description: 0–100%; default 100 for maximum visibility through shutters. Applies to V2 and V3.
@@ -214,6 +224,16 @@ start_christmas_show:
           max: 2000
           step: 50
           unit_of_measurement: ms
+    symphony_house:
+      name: Symphony house choreography
+      description: Optional room lighting; default off. Development preflight only until live release.
+      selector:
+        boolean: {}
+    symphony_car:
+      name: Symphony guest car
+      description: Optional vehicle participation; default off. Requires Symphony house choreography and full house brightness. Development preflight only.
+      selector:
+        boolean: {}
     house_brightness_pct:
       name: House, drive and door brightness
       description: 0–100%; default 100 for maximum visibility through shutters. Applies to V2 and V3.
