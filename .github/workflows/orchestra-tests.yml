@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   orchestra:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,12 +19,28 @@ jobs:
         with:
           node-version: '22'
       - name: Python syntax
-        run: python -m compileall -q custom_components/twinkly_area_state
-      - name: MIDI verification dependency
-        run: python -m pip install mido==1.3.3
+        run: python -m compileall -q custom_components/twinkly_area_state tools
+      - name: MIDI and audio verification dependencies
+        run: python -m pip install mido==1.3.3 numpy==2.3.5 scipy==1.17.0
+      - name: Offline audio tools and test SoundFont
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg libfluidsynth3 timgm6mb-soundfont
+      - name: Require audio tests to run
+        run: |
+          python - <<'PY'
+          import ctypes.util
+          from pathlib import Path
+          import shutil
+          import numpy
+          import scipy
+          assert shutil.which("ffmpeg"), "ffmpeg is required for mixer tests"
+          assert ctypes.util.find_library("fluidsynth"), "FluidSynth is required for rendering tests"
+          assert Path("/usr/share/sounds/sf2/TimGM6mb.sf2").is_file(), "Test SoundFont is missing"
+          PY
       - name: Renderer tests
         run: python -m unittest discover -s tests -p 'test_orchestra*.py' -v
-      - name: Symphony preview tests
+      - name: Symphony score, preview, narration and audio tests
         run: python -m unittest discover -s tests -p 'test_symphony*.py' -v
       - name: Dashboard syntax
         run: |

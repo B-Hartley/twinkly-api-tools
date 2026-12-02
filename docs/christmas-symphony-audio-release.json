@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "title": "The Great Christmas Symphony — narrated mix",
+  "version": "1.0.0",
+  "created_date": "2026-12-02",
+  "status": "Complete audio production; Home Assistant installation and physical rehearsal pending",
+  "duration_ms": 240000,
+  "sample_rate": 48000,
+  "channels": 2,
+  "sample_width_bits": 16,
+  "frames": 11520000,
+  "voice": {
+    "type": "synthetic",
+    "provider_endpoint": "elevenlabs/tts/eleven-v4",
+    "stock_voice": "Daniel",
+    "cue_count": 25,
+    "word_count": 87
+  },
+  "timeline": {
+    "blackout_ms": [
+      106000,
+      112000
+    ],
+    "countdown_ms": [
+      185000,
+      186000,
+      187000,
+      188000,
+      189000
+    ],
+    "finale_ms": [
+      190000,
+      222000
+    ],
+    "final_chord_ms": 237000
+  },
+  "mix": {
+    "music_duck_db": 9.0,
+    "wav_loudness": {
+      "integrated_lufs": -21.3,
+      "loudness_range_lu": 15.6,
+      "true_peak_dbfs": -1.5
+    },
+    "mp3_loudness": {
+      "integrated_lufs": -21.6,
+      "loudness_range_lu": 15.6,
+      "true_peak_dbfs": -1.9
+    },
+    "stems_sum_exactly_to_pcm_mix": true
+  },
+  "verification": {
+    "local_tests_passed": 70,
+    "orchestra_tests": 36,
+    "symphony_tests": 34,
+    "skipped": 0,
+    "independent_asr": {
+      "expected_word_count": 87,
+      "recognized_word_count": 87,
+      "exact_word_sequence_match": true,
+      "normalization": "Lowercase words; disregard punctuation and apostrophe style",
+      "limitations": "Automated recognition of source voice takes, not human listening or proof of musical balance."
+    },
+    "hardware_rehearsal_performed": false
+  },
+  "inputs": {
+    "instrumental_sha256": "031d1b196ae002c58d559480d6119c20bb9bf7bc5fff05648d7bad10ecdbb34c",
+    "narration_manifest_sha256": "5b20c2cf9e16c4f6ad237511812a1c6337d3909a0d66030a47b69d1b2007e459",
+    "midi_sha256": "c680a703d9da7009a837d661393abe62787c378613974e7ece7b17194343039c",
+    "mixer_source_sha256": "c073e372c7b8577b09e6c7ffb2a550cf5e795804502c9e043fbfb0c96ebaa4f7"
+  },
+  "files": {
+    "christmas_symphony.wav": {
+      "sha256": "18918da9aeb0afe0fc51c19791c16426155c997b0a58508e5a1ac27812548d50",
+      "bytes": 46080044
+    },
+    "christmas_symphony_music.wav": {
+      "sha256": "68a9aa5660ad2dc9fdf036ff490131943eb92e49f972e25cbbef417a5ebe58b5",
+      "bytes": 46080044
+    },
+    "christmas_symphony_voice.wav": {
+      "sha256": "9c0273da3dbc865f06b3e2a3879e9f624dc268475c9a190f25be44ee32a020ee",
+      "bytes": 46080044
+    },
+    "christmas_symphony.mp3": {
+      "sha256": "2387295d0610ce82c64a70bdb3d6a60a4062e239cbf26ee75ac019b03189e6ca",
+      "bytes": 5761310
+    }
+  },
+  "distribution_note": "Audio binaries and original voice takes are in the accompanying narrated audio pack. Repository contains the script, mixer, tests and handoff; TTS generation is not needed at showtime."
+}

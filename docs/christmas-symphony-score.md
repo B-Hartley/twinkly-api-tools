@@ -9,7 +9,7 @@ Source events: 1857; sounding MIDI notes: 1770.
 
 This completes the instrument-and-score milestone of design issue #80. The canonical sources are the versioned instrument catalog, the original score and the offline builder. The builder emits the files listed below; audio and video are generated separately.
 
-The existing Symphony live-release guard remains in place. This milestone does not deploy or release the full show in Home Assistant. Production narration, installation-specific fixture review, hardware playback and measured wireless/audio synchronization still require completion and rehearsal.
+The existing Symphony live-release guard remains in place. This milestone does not deploy or release the full show in Home Assistant. A complete narrated soundtrack has now been produced with a separate voice stem and music stem. Installation-specific fixture review, hardware playback and measured wireless/audio synchronization still require completion and rehearsal.
 
 ## Open the score
 
@@ -21,9 +21,12 @@ The existing Symphony live-release guard remains in place. This milestone does n
 - instrument_phrases contains individual six-second demonstrations.
 - Import the file's 120 BPM tempo map; avoid automatically time-stretching it.
 
-The audio preview, when supplied, is an instrumental SoundFont mock-up.
-It contains no narration. The opening includes space for the conductor's voice.
-The final show still needs production voicing, mixing and a hardware rehearsal.
+The original The_Great_Christmas_Symphony WAV/MP3 is an instrumental SoundFont mock-up.
+The separate christmas_symphony WAV/MP3 is the complete narrated production mix,
+with 25 conductor cues and the same four-minute time origin. The orchestra still
+uses the SoundFont arrangement; it can be replaced with richer samples without
+changing the score or cue timings. See the [audio handoff](christmas-symphony-audio-handoff.md)
+for playback, editable stems and rehearsal requirements.
 
 ## Instrument library
 
@@ -83,7 +86,7 @@ A MIDI file carries notes and instructions, not recorded instrument samples.
 
 A note's visual hold/decay differs from the sound's release envelope. The cue manifest
 preserves original notes plus the actual MIDI gates so an editor can audit the conversion.
-The lossless listening WAV has digital zero throughout the blackout; MP3 compression
+Both the instrumental WAV and narrated WAV have digital zero throughout the blackout; MP3 compression
 can introduce tiny pre-echo near boundaries.
 
 SoundFont preview attribution: TimGM6mb, Tim Brechbill (2004), David Bolton (2010),
@@ -130,3 +133,35 @@ Piano mapping spans MIDI 36–96, keeping low octaves visibly distinct. Piano an
 - MIDI Association, General MIDI: https://midi.org/general-midi
 - Mido, Standard MIDI Files and timing: https://mido.readthedocs.io/en/stable/files/midi.html
 - FluidSynth, sample-clock MIDI playback: https://www.fluidsynth.org/api/settings_player.html
+
+## Narrated soundtrack milestone
+
+The complete narration adds 25 short cues (87 spoken words) using the stock
+Daniel synthetic voice. The final mix, aligned music/voice stems, subtitles,
+original voice takes and cue sheet are distributed in the narrated audio pack.
+The 240-second score and musical event times are unchanged. MIDI remains the
+editable composition; show playback uses one mixed MP3/WAV file.
+
+The WAV and MP3 both decode to exactly 240.000 seconds. The WAV measures
+-21.3 LUFS integrated and -1.5 dBTP, with 15.6 LU of loudness range. Music is
+lowered smoothly by 9 dB beneath speech. All takes fit their cue windows;
+only Five uses a pitch-preserving speed adjustment (1.15x). Estimated spoken
+onsets for the countdown align to 185, 186, 187, 188 and 189 seconds. The
+complete final spoken recording ends at 236.710 seconds, before the final
+cadence at 237 seconds. The six-second blackout is digital silence, and the
+190-222-second finale is free of narration.
+
+Seventy targeted tests passed locally at this milestone: 36 orchestra and
+34 Symphony tests, with none skipped. The audio tests cover actual synthesis,
+bounded voice fitting, cue alignment, silence, exact duration and exact PCM
+stem reconstruction. Independent speech recognition of the voice takes
+matched all 87 script words after punctuation normalization. This automated
+check does not replace listening to the mix or rehearsing on the speaker.
+CI now installs NumPy, SciPy, FFmpeg, FluidSynth and the test SoundFont and
+fails early if the audio dependencies are unavailable.
+
+See the [audio release record](christmas-symphony-audio-release.json) for
+checksums and measurements and the [audio handoff](christmas-symphony-audio-handoff.md)
+for reproduction and installation. This audio milestone does not remove the
+Symphony live-playback guard, install the audio on Home Assistant or claim a
+successful hardware rehearsal.
