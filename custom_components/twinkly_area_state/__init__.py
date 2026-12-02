@@ -562,10 +562,11 @@ def _verify_archives(state, archives):
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     from homeassistant.components import websocket_api
-    from .show_preview import websocket_preview, websocket_orchestra_audition, websocket_symphony_preview
+    from .show_preview import websocket_preview, websocket_orchestra_audition, websocket_symphony_preview, websocket_orchestra_seasons
     websocket_api.async_register_command(hass, websocket_preview)
     websocket_api.async_register_command(hass, websocket_orchestra_audition)
     websocket_api.async_register_command(hass, websocket_symphony_preview)
+    websocket_api.async_register_command(hass, websocket_orchestra_seasons)
     return True
 
 
