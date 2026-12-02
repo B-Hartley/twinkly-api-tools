@@ -7,6 +7,29 @@ from types import MappingProxyType
 import math
 from .orchestra import Note, PRESETS, normalize, render, pack_rgb, frame_time
 
+_DIGITS = {
+    1: ("010","110","010","010","111"),
+    2: ("111","001","111","100","111"),
+    3: ("111","001","111","001","111"),
+    4: ("101","101","111","001","001"),
+    5: ("111","100","111","001","111"),
+}
+
+def digit_frame(points, digit, brightness):
+    """Project a 3x5 glyph into the audience-facing mapped XY plane."""
+    xs, ys = zip(*points)
+    dx,dy=max(xs)-min(xs),max(ys)-min(ys)
+    if dx<=0 or dy<=0:
+        raise ValueError("Countdown requires a nondegenerate XY map")
+    scale=min(dx/3,dy/5)*1.001
+    cx,cy=(max(xs)+min(xs))/2,(max(ys)+min(ys))/2
+    result=bytearray()
+    for x,y in points:
+        u,v=(x-cx)/scale+1.5,(cy-y)/scale+2.5
+        on=0<=v<5 and 0<=u<3 and _DIGITS[digit][int(v)][int(u)]=="1"
+        result.extend((round(255*brightness),round(220*brightness),round(140*brightness)) if on else (0,0,0))
+    return bytes(result)
+
 @dataclass(frozen=True)
 class Controller:
     count: int
@@ -77,12 +100,18 @@ class Score:
     tracks: tuple
     blackouts: tuple = ()
     seed: int = 0
+    countdown: tuple = ()
 
     def __post_init__(self):
         object.__setattr__(self, "tracks", tuple(self.tracks))
         object.__setattr__(self, "blackouts", tuple(tuple(b) for b in self.blackouts))
         if type(self.duration_ms) is not int or self.duration_ms <= 0:
             raise ValueError("Invalid score duration")
+        object.__setattr__(self, "countdown", tuple(tuple(c) for c in self.countdown))
+        if any(type(at) is not int or not 0 <= at <= self.duration_ms-1000 or digit not in _DIGITS for at,digit in self.countdown):
+            raise ValueError("Invalid countdown")
+        if any(b[0] < a[0]+1000 for a,b in zip(self.countdown,self.countdown[1:])):
+            raise ValueError("Overlapping countdown")
         for track in self.tracks:
             if any(n.at_ms >= self.duration_ms for n in track.notes):
                 raise ValueError("Note outside score")
@@ -104,6 +133,13 @@ class PreparedScore:
             bindings.append((track, fixture))
         self.bindings = tuple(bindings)
         self.skipped = tuple(skipped)
+        self.countdown_fixture = season.fixtures.get(season.roles.get("countdown"))
+        if self.countdown_fixture:
+            if not self.countdown_fixture.reviewed:
+                raise ValueError("Unreviewed countdown fixture")
+            for _,digit in score.countdown:
+                if not any(digit_frame(self.countdown_fixture.points,digit,1)):
+                    raise ValueError("Countdown glyph has no mapped pixels")
 
     def render_at(self, time_ms, brightness=1.0):
         """Final per-controller wire bytes, also suitable for preview/export."""
@@ -121,6 +157,13 @@ class PreparedScore:
                     for channel in range(3):
                         offset = index*3+channel
                         frame[offset] = min(255, frame[offset]+rgb[i*3+channel])
+        digit = next((d for at,d in self.score.countdown if at <= time_ms < at+1000),None)
+        if digit is not None and self.countdown_fixture and not any(a <= time_ms < b for a,b in self.score.blackouts):
+            fixture = self.countdown_fixture
+            glyph = digit_frame(fixture.points,digit,brightness)
+            frames = {key: bytearray(c.count*3) for key,c in self.season.controllers.items()}
+            for i,(controller,index) in enumerate(fixture.pixels):
+                frames[controller][index*3:index*3+3] = glyph[i*3:i*3+3]
         return {key: pack_rgb(bytes(frame), self.season.controllers[key].width)
                 for key,frame in frames.items()}
 
