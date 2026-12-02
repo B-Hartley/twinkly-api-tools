@@ -173,27 +173,25 @@ class ShowLights:
                 raise HomeAssistantError("Prepared controller session expired; prepare again")
 
     async def play_orchestra(self, prepared, clock_ms, brightness=1.0):
-        """Transfer a prepared session from legacy frames to orchestral frames.
-
-        Called only by the owning show lifecycle. Always release the session
-        on exit, including cancellation, rather than resume a stale frame loop.
-        """
+        """Transfer exclusive prepared ownership to the orchestral renderer."""
         from .orchestra_transport import OrchestraTransport
-        async with self._locked():
-            self.check_ready(prepared.score.duration_ms / 1000)
-            transport = OrchestraTransport(
-                self.groups, prepared, lambda group: group in self._owned
-                and self._prepared and group.task is None and group.hold_idle)
-            tasks = [group.task for group in self.groups]
-            for group in self.groups:
-                group.task.cancel()
-                group.task = None
-            await asyncio.gather(*tasks, return_exceptions=True)
+        # Include the handoff itself in the cleanup scope. Cancellation at
+        # any await must not strand a group in real-time mode.
         try:
             async with self._locked():
+                self.check_ready(prepared.score.duration_ms / 1000)
+                transport = OrchestraTransport(
+                    self.groups, prepared, lambda group: group in self._owned
+                    and self._prepared and group.task is None and group.hold_idle)
+                tasks = [group.task for group in self.groups]
+                for group in self.groups:
+                    group.task.cancel()
+                    group.task = None
+                await asyncio.gather(*tasks, return_exceptions=True)
                 await transport.play(clock_ms, brightness)
             return {"sent": transport.sent, "skipped": transport.skipped}
         finally:
+            # The lock must be released before stop() reacquires it.
             await self.stop()
 
     @staticmethod
