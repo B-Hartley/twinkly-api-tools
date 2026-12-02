@@ -291,8 +291,6 @@ class Show:
 
     async def _start(self, call, filename=None, prepare_only=False):
         self.guard()
-        if self.ctx.get("soak"):
-            await self.ctx["soak"].stop()
         if self.task and not self.task.done():
             raise HomeAssistantError("Christmas show is already running or preparing; wait for Ready or stop it")
         kind = "countdown" if filename == "countdown_test.json" else "show"
@@ -311,6 +309,8 @@ class Show:
         build_timeline(plan)
         entities = self.resolve(plan)
         self.audio_ready(plan, options)
+        if self.ctx.get("soak"):
+            await self.ctx["soak"].stop()
         house = None
         if any(key.startswith("house:") for key in plan["targets"]):
             house = HouseLights(self.hass, plan.get("house_rooms"))
