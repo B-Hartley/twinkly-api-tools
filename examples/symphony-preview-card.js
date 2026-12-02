@@ -6,7 +6,7 @@ class SymphonyPreviewCard extends HTMLElement {
   setConfig(config){this.config=config||{};}
   set hass(hass){this._hass=hass;if(!this.shadowRoot)this.build();}
   getCardSize(){return 9;}
-  disconnectedCallback(){this.pause();}
+  disconnectedCallback(){this.pause();if(this.audioUrl){URL.revokeObjectURL(this.audioUrl);this.audioUrl=null;this.$("soundtrack").removeAttribute("src");}}
   build(){
     const root=this.attachShadow({mode:"open"});
     root.innerHTML=`<ha-card header="The Great Christmas Symphony — draft rehearsal">
@@ -15,12 +15,12 @@ class SymphonyPreviewCard extends HTMLElement {
     label{display:grid;gap:3px}select,button,input{font:inherit;min-width:0;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:6px;border-radius:5px}
     canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
     </style><div class="body">
-    <div class="muted">Silent simulation · draft choreography · countdown uses mapped LEDs when assigned</div>
+    <div class="muted">Browser-only simulation · optional soundtrack · draft choreography · countdown uses mapped LEDs when assigned</div>
     <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
     <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
     <div class="roles" id="roles"></div>
     <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
-    <label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
+    <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio><label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
     <canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas>
     <label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
     <label>Jump to scene<select id="acts"></select></label>
@@ -34,6 +34,8 @@ class SymphonyPreviewCard extends HTMLElement {
       const select=document.createElement("select");select.add(new Option("Unassigned",""));
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
+    this.$("audioFile").onchange=()=>{this.reset();const audio=this.$("soundtrack");if(this.audioUrl)URL.revokeObjectURL(this.audioUrl);const file=this.$("audioFile").files[0];this.audioUrl=file?URL.createObjectURL(file):null;if(this.audioUrl)audio.src=this.audioUrl;else audio.removeAttribute("src");audio.load();};
+    this.$("soundtrack").onended=()=>this.pause();
     this.$("load").onclick=()=>this.load();
     this.$("preflight").onclick=()=>this.preflight();
     for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
@@ -49,9 +51,9 @@ class SymphonyPreviewCard extends HTMLElement {
     this.load();
   }
   status(s){this.$("status").textContent=s;}
-  pause(){this.running=false;this.loading=false;this.generation++;cancelAnimationFrame(this.raf);}
+  pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;cancelAnimationFrame(this.raf);}
   reset(){
-    this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;
+    this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;if(this.audioUrl)this.$("soundtrack").currentTime=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
     this.$("scene").textContent="";
   }
@@ -188,7 +190,7 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   async seek(index){
     this.pause();const generation=this.generation;
-    try{await this.fetchFrame(index,generation);if(generation===this.generation){this.position=index;this.draw(index);}}
+    try{await this.fetchFrame(index,generation);if(generation===this.generation){this.position=index;if(this.audioUrl)this.$("soundtrack").currentTime=index/15;this.draw(index);}}
     catch(e){if(generation===this.generation)this.status(e.message||String(e));}
   }
   async play(){
@@ -198,6 +200,7 @@ class SymphonyPreviewCard extends HTMLElement {
     try{
       await this.fetchFrame(this.position,generation);
       if(generation!==this.generation)return;
+      if(this.audioUrl){const audio=this.$("soundtrack");if(!Number.isFinite(audio.duration)||Math.abs(audio.duration-240)>0.15)throw Error("Select the complete four-minute Symphony soundtrack");audio.currentTime=this.position/15;await audio.play();if(generation!==this.generation){audio.pause();return;}}
       this.running=true;this.epoch=performance.now()-this.position*1000/15;
       this.tick(generation);
     }catch(e){if(generation===this.generation)this.status(e.message||String(e));}
@@ -205,13 +208,13 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   async tick(generation){
     if(!this.running||generation!==this.generation)return;
-    let i=Math.floor((performance.now()-this.epoch)*15/1000);
+    let i=Math.floor(this.audioUrl?this.$("soundtrack").currentTime*15:(performance.now()-this.epoch)*15/1000);
     if(i>=3600){this.pause();return;}
     try{
       if(!this.cache.has(i)){
         await this.fetchFrame(i,generation);
         if(!this.running||generation!==this.generation)return;
-        this.epoch=performance.now()-i*1000/15;
+        if(this.audioUrl){const now=Math.floor(this.$("soundtrack").currentTime*15);if(now>=3600){this.pause();return;}if(!this.cache.has(now)){this.raf=requestAnimationFrame(()=>this.tick(generation));return;}i=now;}else this.epoch=performance.now()-i*1000/15;
       }
       this.position=i;this.draw(i);
       this.raf=requestAnimationFrame(()=>this.tick(generation));
