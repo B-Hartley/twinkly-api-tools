@@ -252,3 +252,46 @@ async def websocket_symphony_preview(hass, connection, msg):
         connection.send_result(msg["id"], result)
     except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
         connection.send_error(msg["id"], "preview_error", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/orchestra_seasons",
+    vol.Required("action"): vol.In(("list","save","review","activate")),
+    vol.Optional("name"): str,
+    vol.Optional("roles"): dict,
+    vol.Optional("revision"): vol.Any(None,vol.All(int,vol.Range(min=1))),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_orchestra_seasons(hass, connection, msg):
+    from .orchestra_seasons import SeasonLibrary
+    entries = [(key,ctx) for key,ctx in hass.data.get(DOMAIN, {}).items()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    key,ctx = entries[0]
+    if "orchestra_seasons" not in ctx:
+        ctx["orchestra_seasons"] = SeasonLibrary(hass,key)
+    library = ctx["orchestra_seasons"]
+    try:
+        action=msg["action"]
+        if action=="list":
+            result=await library.list()
+        else:
+            name=msg["name"]
+            library.validate_name(name)
+            archive=await ctx["store"].async_load() or {}
+            required=await hass.async_add_executor_job(preview_targets)
+            geometry=loaded_preview_data(ctx,archive,required)
+            if geometry is None:
+                geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
+            if action=="save":
+                result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
+            elif action=="review":
+                result=await library.review(name,geometry,msg["revision"])
+            else:
+                result=await library.activate(name,geometry,msg["revision"])
+        connection.send_result(msg["id"],result)
+    except (ValueError,KeyError,TypeError,OSError,IndexError) as exc:
+        connection.send_error(msg["id"],"season_error",str(exc))
