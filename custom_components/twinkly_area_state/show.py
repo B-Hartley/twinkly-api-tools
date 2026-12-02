@@ -811,6 +811,8 @@ class Show:
                 # active while waiting for the unshifted audio end.
                 await self.run_timeline((), duration, epoch,
                                         options.get("brightness_pct", 2), audio)
+                self.guard()
+                await self.lights.restore_orchestra_display()
             else:
                 await self.run_timeline(timeline, duration, epoch,
                                         options.get("brightness_pct", 2), audio)
