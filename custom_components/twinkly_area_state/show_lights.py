@@ -195,9 +195,55 @@ class ShowLights:
                 await asyncio.gather(*tasks, return_exceptions=True)
                 await transport.play(clock_ms, brightness)
             return {"sent": transport.sent, "skipped": transport.skipped}
-        finally:
-            # The lock must be released before stop() reacquires it.
+        except BaseException:
+            # Failed or cancelled playback must never restore a display.
             await self.stop()
+            raise
+
+    async def restore_orchestra_display(self):
+        """Restore known managed scenes only after the entire programme ends."""
+        async with self._locked():
+            try:
+                for group in tuple(self._owned):
+                    group.guard()
+                    snapshot = self._display_snapshot.get(group, {})
+                    kind = snapshot.get("kind")
+                    if kind not in ("movie", "realtime"):
+                        await self._stop_group(group)
+                        continue
+                    await self._stop_group(group)
+                    if kind == "movie":
+                        await group.refresh_movies()
+                        movie = group.resolve_movie(snapshot["movie"], group.movies)
+                        if movie is None:
+                            raise HomeAssistantError("Previous movie is no longer available")
+                        paths = {group.master["mac"]: await group.movie_current_path(group.master)}
+                        await group.native_level(round(snapshot["brightness"] * 100 / 255))
+                        await group.select_movie(paths, group.movies[movie])
+                        await group.mode("movie")
+                        group.native_effect = movie
+                        group.native_brightness = snapshot["brightness"]
+                    else:
+                        await group.validate()
+                        for key, value in snapshot["scene"].items():
+                            setattr(group, key, value)
+                        group.previous = "off"
+                        await group.native_level(100)
+                        await group.mode("rt")
+                        group.active = True
+                        group.hold_idle = False
+                        await group.send()
+                        group.task = self.hass.async_create_background_task(
+                            group.run(), "Restored Twinkly display")
+                    group.notify()
+                # Hand ownership back only after every restore succeeds.
+                self._owned.clear()
+                self._retained.clear()
+                self._display_snapshot.clear()
+                self._prepared = False
+            except BaseException:
+                await self._stop_locked(raise_errors=False)
+                raise
 
     @staticmethod
     def _detach(group):
