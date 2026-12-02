@@ -255,6 +255,13 @@ class Show:
             raise HomeAssistantError("Christmas show is already running or preparing; wait for Ready or stop it")
         kind = "countdown" if filename == "countdown_test.json" else "show"
         variant = call.data.get("variant", "original") if kind == "show" else "original"
+        options = {**DEFAULT_OPTIONS, **dict(call.data)}
+        if variant == "symphony" and kind == "show":
+            if options.get("audio", True):
+                raise HomeAssistantError("Symphony soundtrack has not been released; only explicit silent rehearsal is available")
+            # The draft variant is gated from physical use until the renderer,
+            # cancellation paths and geometry review have been tested.
+            raise HomeAssistantError("Symphony live rehearsal is not released; use the read-only Symphony preview")
         if variant not in SHOW_VARIANTS:
             raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))
         filename = filename or SHOW_VARIANTS[variant]
@@ -262,7 +269,6 @@ class Show:
             lambda: json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8")))
         build_timeline(plan)
         entities = self.resolve(plan)
-        options = {**DEFAULT_OPTIONS, **dict(call.data)}
         self.audio_ready(plan, options)
         house = None
         if any(key.startswith("house:") for key in plan["targets"]):
