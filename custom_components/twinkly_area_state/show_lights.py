@@ -172,6 +172,30 @@ class ShowLights:
                    for member in group.members):
                 raise HomeAssistantError("Prepared controller session expired; prepare again")
 
+    async def play_orchestra(self, prepared, clock_ms, brightness=1.0):
+        """Transfer a prepared session from legacy frames to orchestral frames.
+
+        Called only by the owning show lifecycle. Always release the session
+        on exit, including cancellation, rather than resume a stale frame loop.
+        """
+        from .orchestra_transport import OrchestraTransport
+        async with self._locked():
+            self.check_ready(prepared.score.duration_ms / 1000)
+            transport = OrchestraTransport(
+                self.groups, prepared, lambda group: group in self._owned
+                and self._prepared and group.task is None and group.hold_idle)
+            tasks = [group.task for group in self.groups]
+            for group in self.groups:
+                group.task.cancel()
+                group.task = None
+            await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            async with self._locked():
+                await transport.play(clock_ms, brightness)
+            return {"sent": transport.sent, "skipped": transport.skipped}
+        finally:
+            await self.stop()
+
     @staticmethod
     def _detach(group):
         group.active = False
