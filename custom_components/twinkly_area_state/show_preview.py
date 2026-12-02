@@ -299,6 +299,8 @@ async def websocket_orchestra_seasons(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/symphony_preflight",
+    vol.Optional("include_house", default=False): bool,
+    vol.Optional("include_car", default=False): bool,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -315,7 +317,27 @@ async def websocket_symphony_preflight(hass, connection, msg):
             show.guard()
             if show.task and not show.task.done():
                 raise HomeAssistantError("Stop the active show before validating")
-            plan = await show._symphony_plan()
+            include_house = msg["include_house"]
+            include_car = msg["include_car"]
+            if include_car and not include_house:
+                raise HomeAssistantError("Guest car requires house choreography")
+            plan = await show._symphony_plan(include_house=include_house)
+            from .show import build_timeline
+            from .house_lights import HouseLights
+            timeline, _ = build_timeline(plan)
+            room_counts, warnings = {}, []
+            if include_house:
+                house = HouseLights(hass)
+                room_counts = {key: len(leaves) for key, leaves in house.resolve(plan).items()}
+                warnings = list(house.warnings)
+            car_available = all(
+                (state := hass.states.get(entity)) is not None
+                and state.state not in ("unavailable", "unknown")
+                for entity in ("button.jyggy_wake", "button.jyggy_flash_lights"))
+            speaker = hass.states.get(plan["speaker"])
+            speaker_ready = bool(speaker and speaker.state in ("idle", "standby", "off", "paused")
+                                 and not speaker.attributes.get("is_volume_muted")
+                                 and len(speaker.attributes.get("group_members") or [plan["speaker"]]) <= 1)
         score = plan["_prepared_orchestra"]
         connection.send_result(msg["id"], {
             "mapping_valid": True,
@@ -324,7 +346,14 @@ async def websocket_symphony_preflight(hass, connection, msg):
             "duration_seconds": plan["soundtrack"]["duration"],
             "controllers": len(score.season.controllers),
             "leds": sum(c.count for c in score.season.controllers.values()),
-            "groups": len(plan["targets"]),
+            "groups": sum(not key.startswith("house:") for key in plan["targets"]),
+            "house_requested": include_house,
+            "house_rooms": room_counts,
+            "house_scenes": len(timeline),
+            "house_warnings": warnings,
+            "car_requested": include_car,
+            "car_available": car_available,
+            "speaker_ready": speaker_ready,
             "optional_skipped": score.skipped,
         })
     except (HomeAssistantError, ValueError, KeyError, TypeError, OSError, IndexError) as exc:
