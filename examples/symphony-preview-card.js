@@ -16,6 +16,8 @@ class SymphonyPreviewCard extends HTMLElement {
     canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
     </style><div class="body">
     <div class="muted">Silent simulation · draft choreography · countdown uses mapped LEDs when assigned</div>
+    <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
+    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button></div>
     <div class="roles" id="roles"></div>
     <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
@@ -33,6 +35,8 @@ class SymphonyPreviewCard extends HTMLElement {
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
     this.$("load").onclick=()=>this.load();
+    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
+      this.$(id).onclick=()=>this.profileAction(action);
     this.$("save").onclick=()=>this.saveBindings();
     this.$("forget").onclick=()=>this.clearBindings();
     this.$("play").onclick=()=>this.play();
@@ -49,6 +53,49 @@ class SymphonyPreviewCard extends HTMLElement {
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
     this.$("scene").textContent="";
+  }
+  async profileAction(action){
+    if(this.profileBusy)return;
+    this.profileBusy=true;
+    this.pause();
+    try{
+      const type="twinkly_area_state/orchestra_seasons";
+      const data=await this._hass.callWS({type,action:"list"});
+      const name=this.$("season").value.trim();
+      const existing=data.profiles[name];
+      if(action==="list"){
+        this.status(Object.keys(data.profiles).join(", ")+" · Active: "+(data.active||"none"));return;
+      }
+      if(!name)throw Error("Enter a season profile name");
+      if(action==="load"){
+        if(!existing)throw Error("Unknown profile");
+        this.reset();
+        for(const role of roles){
+          const value=existing.roles[role]||"";
+          this.selects[role].value=value;
+          if(value&&!this.selects[role].value)this.status("Missing fixture: "+value);
+        }
+        this.loadedProfile={name,revision:existing.revision};
+        this.status("Loaded "+name+" revision "+existing.revision+"; check all assignments.");
+        return;
+      }
+      if(existing&&(this.loadedProfile?.name!==name||this.loadedProfile.revision!==existing.revision))
+        throw Error("Load current profile first to avoid overwriting a newer revision");
+      const bindings={};
+      for(const role of roles)if(this.selects[role].value)bindings[role]=this.selects[role].value;
+      if(action!=="save"){
+        if(!existing)throw Error("Save a draft first");
+        if(roles.some(role=>(bindings[role]||"")!==(existing.roles[role]||"")))
+          throw Error("Save changed assignments before review or activation");
+        if(!window.confirm(action==="review"?"Confirm you have checked the saved map, orientation and fixture assignments.":"Activate this reviewed profile for future orchestral playback?"))return;
+      }
+      const msg={type,action,name,revision:existing?.revision??null};
+      if(action==="save")msg.roles=bindings;
+      const result=await this._hass.callWS(msg);
+      this.loadedProfile={name,revision:result.revision};
+      this.status(name+" revision "+result.revision+" · "+(action==="activate"?"active":result.reviewed?"reviewed":"draft"));
+    }catch(e){this.status(e.message||String(e));}
+    finally{this.profileBusy=false;}
   }
   storageKey(){return "twinkly.symphony.roles.v1:"+(this.config?.profile||"default");}
   savedBindings(){
