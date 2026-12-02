@@ -180,3 +180,45 @@ async def websocket_preview(hass, connection, msg):
         connection.send_error(msg["id"], "preview_error",
                               "No complete saved LED map available for this show. "
                               "Check the existing group archive; no controller contact was attempted.")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/orchestra_audition",
+    vol.Required("fixture"): str,
+    vol.Required("preset"): str,
+    vol.Optional("bpm", default=120): vol.All(int, vol.Range(min=40,max=200)),
+    vol.Optional("brightness", default=0.5): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
+    vol.Optional("start_frame", default=0): vol.All(int,vol.Range(min=0,max=599)),
+    vol.Optional("count", default=30): vol.All(int,vol.Range(min=1,max=30)),
+})
+@websocket_api.async_response
+async def websocket_orchestra_audition(hass, connection, msg):
+    from .orchestra_preview import audition
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    ctx = entries[0]
+    try:
+        archive = await ctx["store"].async_load() or {}
+        data = preview_geometry(ctx, archive)
+        key = msg["fixture"]
+        if key not in data["maps"] and key not in data["aliases"]:
+            required = await hass.async_add_executor_job(preview_targets)
+            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
+        keys = [key] if key in data["maps"] else data["aliases"].get(key, [])
+        if not keys or len(keys) != len(set(keys)):
+            raise ValueError("Unknown or ambiguous fixture")
+        maps = [data["maps"][k] for k in keys]
+        if any(m.get("source") != "2d" or not m.get("points") for m in maps):
+            raise ValueError("Audition requires saved group 2D coordinates")
+        points = [p for m in maps for p in m["points"]]
+        result = await hass.async_add_executor_job(
+            lambda: audition(points, msg["preset"], bpm=msg["bpm"],
+                             brightness=msg["brightness"], start_frame=msg["start_frame"],
+                             count=msg["count"]))
+        connection.send_result(msg["id"], {**result, "points": points,
+                                            "fixture": key, "leaves": keys})
+    except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        connection.send_error(msg["id"], "preview_error", str(exc))
