@@ -247,7 +247,7 @@ class Show:
                 raise HomeAssistantError("No programme is ready; prepare the show or countdown first")
             await self._start_prepared(call, self.prepared["kind"])
 
-    async def _symphony_plan(self):
+    async def _symphony_plan(self, include_house=False):
         """Read-only preflight; require a reviewed, current physical mapping."""
         from .show_preview import preview_geometry
         from .orchestra_live import compile_live
@@ -283,8 +283,16 @@ class Show:
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             raise HomeAssistantError("Symphony mapping preflight failed: "+str(exc)) from exc
         duration = score.score.duration_ms / 1000
+        sections = [{"duration": duration, "cues": []}]
+        if include_house:
+            house = await self.hass.async_add_executor_job(
+                lambda: json.loads(Path(__file__).with_name("symphony_house_cues.json").read_text(encoding="utf-8")))
+            if house["duration"] != duration or house["schema_version"] != 1:
+                raise HomeAssistantError("Symphony house cue duration or schema differs")
+            targets.extend(house["targets"])
+            sections = house["sections"]
         return {"name":"The Great Christmas Symphony","variant":"symphony",
-                "targets":targets,"sections":[{"duration":duration,"cues":[]}],
+                "targets":targets,"sections":sections,
                 "speaker":"media_player.sonos_move",
                 "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":False},
                 "_prepared_orchestra":score,
@@ -650,6 +658,21 @@ class Show:
                 return
             await sleep(min(0.25, remaining))
 
+    async def run_orchestra_house(self, timeline, clock_ms):
+        """Room cues describe whole-room states. Coalesce to the newest due scene."""
+        index = 0
+        while index < len(timeline):
+            now = clock_ms() / 1000
+            at, cues = timeline[index]
+            if now < at:
+                await sleep(min(0.1, at - now))
+                continue
+            while index + 1 < len(timeline) and timeline[index + 1][0] <= now:
+                index += 1
+            _, cues = timeline[index]
+            await self.house_lights.apply(cues, self._house_brightness)
+            index += 1
+
     async def run_timeline(self, timeline, duration, epoch, brightness, audio=None):
         finale = False
         for index, (at, cues) in enumerate(timeline):
@@ -804,8 +827,18 @@ class Show:
                     if audio is not None:
                         self.check_audio(audio)
                     return (monotonic() - epoch - (self._clock_correction if audio else 0.0)) * 1000
-                await self.lights.play_orchestra(
-                    orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100)
+                operations = [asyncio.create_task(self.lights.play_orchestra(
+                    orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100))]
+                if self.house_lights is not None:
+                    operations.append(asyncio.create_task(
+                        self.run_orchestra_house(timeline, orchestra_clock)))
+                try:
+                    await asyncio.gather(*operations)
+                finally:
+                    for task in operations:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*operations, return_exceptions=True)
                 # Match the legacy timeline end contract: advancing the lights
                 # must not advance soundtrack cleanup. Keep guard/audio checks
                 # active while waiting for the unshifted audio end.
