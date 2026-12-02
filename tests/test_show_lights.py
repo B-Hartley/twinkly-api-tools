@@ -346,6 +346,76 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.group.mode.assert_not_awaited()
 
 
+    async def _orchestra_handoff(self, play):
+        """Exercise the real handoff with a controllable transport double."""
+        import sys
+        from types import ModuleType
+        from unittest.mock import patch
+
+        await self.player.prepare(plan(["light.front"], movies=False))
+        # The ordinary idle loop in this test fixture is an AsyncMock that
+        # returns immediately. Use a genuinely pending task for readiness.
+        if self.group.task:
+            self.group.task.cancel()
+            await asyncio.gather(self.group.task, return_exceptions=True)
+        self.group.task = asyncio.create_task(asyncio.Event().wait())
+        old_task = self.group.task
+        module = ModuleType("_show_handoff_tests.orchestra_transport")
+        module.OrchestraTransport = lambda *args: SimpleNamespace(
+            play=play, sent=1, skipped=0)
+        package = ModuleType("_show_handoff_tests")
+        package.__path__ = []
+        prepared = SimpleNamespace(score=SimpleNamespace(duration_ms=240000))
+        with patch.dict(sys.modules, {package.__name__: package, module.__name__: module}):
+            with patch.dict(show_ns, {"__package__": package.__name__}):
+                try:
+                    return await self.player.play_orchestra(prepared, lambda: 0)
+                finally:
+                    self.assertTrue(old_task.done())
+
+    async def test_orchestra_cancel_releases_group(self):
+        entered = asyncio.Event()
+
+        async def play(*args):
+            entered.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(self._orchestra_handoff(play))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertFalse(self.group.active)
+        self.assertFalse(self.group.hold_idle)
+        self.assertIsNone(self.group.task)
+        self.assertFalse(self.player._owned)
+        self.group.shutdown.assert_awaited_once_with("off")
+
+    async def test_orchestra_shutdown_failure_can_be_retried(self):
+        async def play(*args):
+            self.group.shutdown.side_effect = RuntimeError("controller offline")
+
+        with self.assertRaisesRegex(RuntimeError, "controller offline"):
+            await self._orchestra_handoff(play)
+        self.assertIn(self.group, self.player._owned)
+        self.assertFalse(self.group.active)
+        self.assertTrue(self.group.error)
+        self.group.shutdown.side_effect = None
+        await self.player.stop()
+        self.assertFalse(self.player._owned)
+        self.assertFalse(self.group.error)
+
+    async def test_orchestra_success_releases_group(self):
+        async def play(*args):
+            pass
+
+        result = await self._orchestra_handoff(play)
+        self.assertEqual(result, {"sent": 1, "skipped": 0})
+        self.assertFalse(self.player._owned)
+        self.group.shutdown.assert_awaited_once_with("off")
+
 
 class MovieCatalogueRefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_truncated_name_and_uuid_local_ids(self):
