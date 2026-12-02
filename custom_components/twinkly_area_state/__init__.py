@@ -968,7 +968,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_register(DOMAIN, "visitor_button", visitor.dispatch, schema=vol.Schema({}))
     show_schema=vol.Schema({
         # Omitted Start fields must inherit the prepared session, not schema defaults.
-        vol.Optional("variant"): vol.In(SHOW_VARIANTS),
+        vol.Optional("variant"): vol.In((*SHOW_VARIANTS, "symphony")),
         vol.Optional("audio"): bool,
         vol.Optional("audio_base"): str,
         vol.Optional("brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
