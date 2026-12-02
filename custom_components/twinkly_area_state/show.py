@@ -287,7 +287,19 @@ class Show:
                 "targets":targets,"sections":[{"duration":duration,"cues":[]}],
                 "speaker":"media_player.sonos_move",
                 "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":False},
-                "_prepared_orchestra":score}
+                "_prepared_orchestra":score,
+                "_season_identity":(saved["active"], profile["revision"],
+                                    profile["fingerprint"], profile["physical_fingerprint"]),
+                "_physical_groups":tuple(id(group) for group in groups)}
+
+    async def _check_prepared_symphony(self, plan):
+        """Revalidate the cached mapping without touching controllers or audio."""
+        if plan.get("variant") != "symphony":
+            return
+        current = await self._symphony_plan()
+        if (current["_season_identity"] != plan["_season_identity"]
+                or current["_physical_groups"] != plan["_physical_groups"]):
+            raise HomeAssistantError("Symphony season or group changed; prepare again")
 
     async def _start(self, call, filename=None, prepare_only=False):
         self.guard()
@@ -464,6 +476,7 @@ class Show:
                 self._require_audio_owner(plan["speaker"], url)
                 await self.call("media_player", "volume_set", plan["speaker"],
                                 volume_level=options["volume"])
+            await self._check_prepared_symphony(plan)
             self.lights.check_ready(duration)
             prepared["ready_at"] = monotonic()
             self.prepared = prepared
@@ -534,6 +547,9 @@ class Show:
         self._check_paused(prepared)
         if monotonic() - prepared["ready_at"] >= PREPARED_TTL:
             raise HomeAssistantError("Prepared show expired; prepare again")
+        await self._check_prepared_symphony(prepared["plan"])
+        self.guard()
+        self._check_paused(prepared)
         self.lights.check_ready(prepared["duration"])
         await self._cancel_ready_watch()
         self.prepared = None
