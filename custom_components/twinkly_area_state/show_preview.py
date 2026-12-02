@@ -222,3 +222,33 @@ async def websocket_orchestra_audition(hass, connection, msg):
                                             "fixture": key, "leaves": keys})
     except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
         connection.send_error(msg["id"], "preview_error", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/symphony_preview",
+    vol.Required("roles"): dict,
+    vol.Required("start_frame"): vol.All(int, vol.Range(min=0,max=3599)),
+    vol.Optional("count", default=15): vol.All(int,vol.Range(min=1,max=15)),
+    vol.Optional("brightness", default=0.5): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
+})
+@websocket_api.async_response
+async def websocket_symphony_preview(hass, connection, msg):
+    from .symphony_preview import preview_chunk
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    ctx = entries[0]
+    try:
+        archive = await ctx["store"].async_load() or {}
+        required = await hass.async_add_executor_job(preview_targets)
+        data = loaded_preview_data(ctx, archive, required)
+        if data is None:
+            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
+        result = await hass.async_add_executor_job(
+            lambda: preview_chunk(data, msg["roles"], msg["start_frame"],
+                                  msg["count"], msg["brightness"]))
+        connection.send_result(msg["id"], result)
+    except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        connection.send_error(msg["id"], "preview_error", str(exc))
