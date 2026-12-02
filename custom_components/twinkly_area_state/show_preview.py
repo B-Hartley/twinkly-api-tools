@@ -272,7 +272,7 @@ async def websocket_orchestra_seasons(hass, connection, msg):
         return
     key,ctx = entries[0]
     if "orchestra_seasons" not in ctx:
-        ctx["orchestra_seasons"] = SeasonLibrary(hass,key)
+        ctx["orchestra_seasons"] = SeasonLibrary(hass,key,ctx)
     library = ctx["orchestra_seasons"]
     try:
         action=msg["action"]
