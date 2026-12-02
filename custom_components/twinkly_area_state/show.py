@@ -258,7 +258,7 @@ class Show:
                              if ctx is self.ctx),None)
             if entry_id is None:
                 raise HomeAssistantError("Area Manager entry unavailable")
-            self.ctx["orchestra_seasons"] = SeasonLibrary(self.hass,entry_id)
+            self.ctx["orchestra_seasons"] = SeasonLibrary(self.hass,entry_id,self.ctx)
         library = self.ctx["orchestra_seasons"]
         saved = await library.list()
         profile = saved["profiles"].get(saved["active"])
