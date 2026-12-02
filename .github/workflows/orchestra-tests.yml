@@ -1,0 +1,30 @@
+name: Orchestra regression checks
+on:
+  pull_request:
+  push:
+    branches:
+      - feature/symphony-renderer
+permissions:
+  contents: read
+jobs:
+  orchestra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Python syntax
+        run: python -m compileall -q custom_components/twinkly_area_state
+      - name: Renderer tests
+        run: python -m unittest discover -s tests -p 'test_orchestra*.py' -v
+      - name: Symphony preview tests
+        run: python -m unittest discover -s tests -p 'test_symphony*.py' -v
+      - name: Dashboard syntax
+        run: |
+          node --check examples/orchestra-instrument-card.js
+          node --check examples/symphony-preview-card.js
