@@ -93,6 +93,7 @@ class DisplayScheduler:
     def manual(self, key, brightness=False, off=False):
         state = self.state(key)
         if off:
+            state.pop("daylight_resume", None)
             state.pop("custom", None)
             state.update(until=0, override=0, next=0, mode="off")
         elif brightness:
@@ -149,14 +150,27 @@ class DisplayScheduler:
                         await group.end_flourish(state["custom"], level, restore=not blocked)
                         state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
                         if blocked:
+                            state["daylight_resume"] = render[-1][0]
                             state["until"] = 0
                     else:
                         state["mode"] = "flourish"
                     continue
                 if blocked and group.native_effect and p.enabled:
+                    state["daylight_resume"] = group.native_effect
                     await group.native_off()
                     state.update(until=0, next=0, mode="daylight")
                     continue
+                if not p.enabled or group.active or group.native_effect:
+                    state.pop("daylight_resume", None)
+                if (not blocked and p.enabled and not group.native_effect and not group.active
+                        and not group.error and state.get("daylight_resume")):
+                    # Only resume a movie that this scheduler suspended, and only
+                    # within the normal display day. Never revive an overnight shutdown.
+                    movie = state.pop("daylight_resume")
+                    if p.morning_start <= now.strftime("%H:%M") < p.evening_end:
+                        await group.play_movie(movie, round(p.brightness(now)*255/100))
+                        state.update(mode="normal", next=clock+p.movie_seconds)
+                        continue
                 if not p.enabled or not group.native_effect or group.active or group.error:
                     state.update(until=0, next=0, mode="daylight" if blocked else "off")
                     continue
