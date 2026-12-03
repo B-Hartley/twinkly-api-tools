@@ -358,3 +358,41 @@ async def websocket_symphony_preflight(hass, connection, msg):
         })
     except (HomeAssistantError, ValueError, KeyError, TypeError, OSError, IndexError) as exc:
         connection.send_error(msg["id"], "preflight_error", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/flourish_preview",
+    vol.Required("entity_id"): str,
+    vol.Required("flourish"): str,
+    vol.Required("palette"): str,
+    vol.Required("brightness"): vol.All(int, vol.Range(min=1,max=100)),
+    vol.Required("start"): vol.All(int, vol.Range(min=0,max=299)),
+    vol.Required("count"): vol.All(int, vol.Range(min=1,max=10)),
+})
+@websocket_api.async_response
+async def websocket_flourish_preview(hass, connection, msg):
+    from types import SimpleNamespace
+    from .flourish_preview import preview_chunk
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "display_scheduler" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    ctx = entries[0]
+    try:
+        group = dict(ctx["display_scheduler"].groups()).get(msg["entity_id"])
+        if group is None:
+            raise ValueError("Display is not available")
+        # Snapshot immutable renderer inputs; no controller reads or writes.
+        snapshot = SimpleNamespace(
+            members=[dict(m) for m in group.members],
+            chase_zones=[(mac,tuple(indices)) for mac,indices in group.chase_zones],
+            house_zones=[tuple((mac,tuple(indices)) for mac,indices in zone) for zone in group.house_zones],
+            patterns={mac: dict(patterns) for mac,patterns in group.patterns.items()})
+        archive = await ctx["store"].async_load() or {}
+        result = await hass.async_add_executor_job(
+            preview_chunk, snapshot, archive, msg["flourish"], msg["palette"],
+            msg["brightness"], msg["start"], msg["count"])
+        connection.send_result(msg["id"], result)
+    except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError) as exc:
+        connection.send_error(msg["id"], "preview_error", str(exc))
