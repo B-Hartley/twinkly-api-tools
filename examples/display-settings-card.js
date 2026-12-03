@@ -17,7 +17,18 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       if (!this.dirty) this.shadowRoot.innerHTML = "<ha-card><div style='padding:16px'>Display settings unavailable. Check group entity and integration.</div></ha-card>";
       return;
     }
-    if (!this.dirty && !this.saving && JSON.stringify(display.profile) !== this.renderedProfile) this.render();
+    if (!this.dirty && !this.saving && (JSON.stringify(display.profile) !== this.renderedProfile || !this.shadowRoot.querySelector("form"))) this.render();
+    this.updateStatus();
+  }
+  updateStatus() {
+    const d=this.display, p=d?.profile;
+    const el=this.shadowRoot.querySelector(".live-status");
+    if (!el || !p) return;
+    const lux=this._hass.states[p.daylight_sensor]?.state ?? "unavailable";
+    const on=this._hass.states[this.config.entity]?.state;
+    el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (threshold ${p.daylight_lux ?? "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${p.flourish_start}–${p.flourish_end}`;
+    const note=this.shadowRoot.querySelector(".flourish-hours");
+    if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+p.flourish_start+"–"+p.flourish_end+".";
   }
   render() {
     const p = this.display.profile;
@@ -34,9 +45,10 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       select { width:100%; min-height:120px; }
       button { padding:9px 16px; margin:12px 8px 0 0; border:0; border-radius:6px; cursor:pointer; background:var(--primary-color); color:var(--text-primary-color,white); }
       button:disabled { opacity:.5; cursor:default; }
+      .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><form></form><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="flourish-hours hint"></div><form></form><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     const form = root.querySelector("form");
     const fields = {};
@@ -82,9 +94,31 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       for(const name of names) {const option=document.createElement("option"); option.value=name; option.textContent=name; option.selected=(p[key]||[]).includes(name); select.append(option);}
       label.append(select); const hint=document.createElement("span");hint.className="hint";hint.textContent="Select multiple movies; none selected uses all available movies.";label.append(hint);row.append(label);fields[key]=select;
     }
+    row=section("Custom flourish library");
+    for(const [key,title,options] of [["custom_flourishes","Enabled flourishes",this.display.available_flourishes||[]],["palettes","Colour palettes (none = all)",this.display.available_palettes||[]]]) {
+      if(!(key in p)) continue;
+      const label=document.createElement("label");label.textContent=title;
+      const select=document.createElement("select");select.multiple=true;
+      for(const name of new Set([...(p[key]||[]),...options])) {const o=document.createElement("option");o.value=name;o.textContent=name;o.selected=(p[key]||[]).includes(name);select.append(o);}
+      label.append(select);row.append(label);fields[key]=select;
+    }
+    const test=document.createElement("select");test.style.minHeight="0";
+    for(const name of ["Random flourish",...(this.display.available_flourishes||[])]) {const o=document.createElement("option");o.value=name;o.textContent=name;test.append(o);}
+    row.append(test);
+    const run=document.createElement("button");run.type="button";run.textContent="Flourish now";row.append(run);
+    run.onclick=async()=>{
+      const d=this.display;
+      if(!d.flourish_allowed_now){message.textContent="Outside flourish hours: "+d.profile.flourish_start+"–"+d.profile.flourish_end;return;}
+      run.disabled=true;
+      try{const data={entity_id:this.config.entity};if(test.value!=="Random flourish")data.flourish=test.value;
+        await this._hass.callService("twinkly_area_state","display_flourish",data);
+        message.textContent="Flourish requested. Watch live status above.";
+      }catch(e){message.textContent="Flourish refused: "+(e.message||String(e));}finally{run.disabled=false;}
+    };
     const save=document.createElement("button");save.type="submit";save.textContent="Save settings";save.disabled=true;form.append(save);
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Discard changes";cancel.disabled=true;form.append(cancel);
     const message=root.querySelector(".message");
+    this.updateStatus();
     form.addEventListener("input",()=>{this.dirty=true;save.disabled=false;cancel.disabled=false;message.textContent="Unsaved changes";});
     form.addEventListener("change",()=>{this.dirty=true;save.disabled=false;cancel.disabled=false;});
     cancel.onclick=()=>{this.dirty=false;this.render();};
