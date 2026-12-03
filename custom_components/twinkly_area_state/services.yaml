@@ -428,11 +428,25 @@ configure_display:
         object: {}
 display_flourish:
   name: Start display flourish
-  description: Temporarily brighten and rotate stored movies on enabled displays that are already playing, during their configured flourish hours.
+  description: Run mapped custom flourishes on enabled displays that are already playing, during their configured flourish hours.
   fields:
     entity_id:
       name: Display
       description: Omit to request a flourish on all eligible displays.
+      selector:
+        entity:
+          domain: light
+    flourish:
+      name: Specific flourish
+      description: Omit for random selection from enabled mapped flourishes.
+      selector:
+        text: {}
+stop_display_flourish:
+  name: Stop display flourish
+  description: End the selected flourish period and return to normal playback.
+  fields:
+    entity_id:
+      name: Display
       selector:
         entity:
           domain: light
