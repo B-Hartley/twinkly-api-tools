@@ -38,7 +38,7 @@ class DisplayProfile:
     override_minutes: int = 60
     movies: tuple = ()
     flourish_movies: tuple = ()
-    custom_flourishes: tuple = ("Window pane chase", "Bush chase", "Grand illumination", "Candy cane", "Christmas magic")
+    custom_flourishes: tuple = ("Window pane chase", "Bush chase", "Grand illumination", "Candy cane", "Christmas magic", "Countdown")
     palettes: tuple = ()
 
     def __post_init__(self):
