@@ -392,10 +392,29 @@ async def websocket_flourish_preview(hass, connection, msg):
             chase_zones=[(mac,tuple(indices)) for mac,indices in group.chase_zones],
             house_zones=[tuple((mac,tuple(indices)) for mac,indices in zone) for zone in group.house_zones],
             patterns={mac: dict(patterns) for mac,patterns in group.patterns.items()})
+        # Pixel indices in the flattened RGB frame, keyed by existing preview leaves.
+        offsets = {}
+        offset = 0
+        for member in snapshot.members:
+            offsets[member["mac"]] = offset
+            offset += member["led_count"]
+        leaves = {}
+        for entity in group.entities:
+            member = getattr(entity, "member", None)
+            if member is None:
+                continue
+            mac = member["mac"]
+            index = getattr(entity, "index", None)
+            partitions = group.pane_maps.get(mac, [])
+            if index is None and partitions:
+                continue
+            indices = partitions[index] if index is not None else range(member["led_count"])
+            leaves[entity.show_key] = [offsets[mac] + i for i in indices]
         archive = await ctx["store"].async_load() or {}
         result = await hass.async_add_executor_job(
             preview_chunk, snapshot, archive, msg["flourish"], msg["palette"],
             msg["brightness"], msg["start"], msg["count"])
+        result["leaf_indices"] = leaves
         connection.send_result(msg["id"], result)
     except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError) as exc:
         connection.send_error(msg["id"], "preview_error", str(exc))
