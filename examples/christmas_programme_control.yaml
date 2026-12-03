@@ -1,6 +1,7 @@
 # Standalone UI script: set entity ID to script.christmas_programme_control.
 # Create or reuse input_select.christmas_show_programme with V1, V2, V3, Countdown, Symphony.
-# Install the complete V3 MP3 and Twinkly Area Manager 0.3.36 before using V3 audio.
+# Install the released Symphony MP3 and current main integration before using Symphony.
+# Symphony performance is a 5% rehearsal; quiet/silent use 2%.
 alias: Christmas programme control
 description: Prepare the selected show at the current Sonos volume, or rehearse its audio without operating
   lights or Jyggy.
@@ -65,7 +66,7 @@ sequence:
         Symphony: christmas_symphony.mp3
       audio_base: https://home-assistant.example/local/christmas_lights_on/christmas_audio
       v3_audio_available: true
-      symphony_audio_available: false
+      symphony_audio_available: true
   - choose:
       - conditions: '{{ command == ''stop_audio'' }}'
         sequence:
@@ -100,13 +101,7 @@ sequence:
       show_volume: '{{ state_attr(''media_player.sonos_move'', ''volume_level'') | float(0.05) }}'
   - if:
       - condition: template
-        value_template: '{{ selected_programme == ''symphony'' and command == ''prepare'' }}'
-    then:
-      - stop: Symphony lighting is not released. Use audio-only rehearsal or the simulator.
-        error: true
-  - if:
-      - condition: template
-        value_template: '{{ selected_programme == ''symphony'' and not symphony_audio_available }}'
+        value_template: '{{ selected_programme == ''symphony'' and use_audio and not symphony_audio_available }}'
     then:
       - stop: Install and verify christmas_symphony.mp3 before enabling symphony_audio_available.
         error: true
@@ -160,8 +155,7 @@ sequence:
       - stop: Turn off the Twinkly maintenance kill switch before preparing lights.
         error: true
   - variables:
-      light_brightness: '{{ 100 if selected_preset == ''performance'' else (20 if selected_programme ==
-        ''countdown'' else 2) }}'
+      light_brightness: '{{ (5 if selected_preset == ''performance'' else 2) if selected_programme == ''symphony'' else (100 if selected_preset == ''performance'' else (20 if selected_programme == ''countdown'' else 2)) }}'
       prepared_volume: '{{ 0.05 if selected_preset == ''quiet'' else show_volume }}'
   - choose:
       - conditions: '{{ selected_programme == ''countdown'' }}'
@@ -179,6 +173,8 @@ sequence:
           variant: '{{ selected_programme }}'
           audio: '{{ use_audio }}'
           brightness_pct: '{{ light_brightness }}'
+          symphony_house: false
+          symphony_car: false
           house_brightness_pct: 100
           offset_ms: 0
           audio_base: '{{ audio_base }}'
