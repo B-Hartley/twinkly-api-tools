@@ -75,6 +75,20 @@ class PreviewTests(unittest.TestCase):
         self.assertLessEqual(quiet[0]["brightness"], 50)
         self.assertTrue(all(not c.get("off") for c in scene_at(190)))
 
+    def test_kitchen_disco_is_independent_of_hall_and_exterior(self):
+        def scene_at(time):
+            cues = next(cues for at, cues in reversed(house_timeline()) if at <= time)
+            return {key: cue for cue in cues for key in cue["targets"]}
+        scene = scene_at(16)
+        self.assertFalse(scene["house:kitchen_disco"].get("off"))
+        self.assertTrue(scene["house:hall"]["off"])
+        self.assertTrue(scene["house:front_door"]["off"])
+        scene = scene_at(154)
+        self.assertNotEqual(scene["house:kitchen_disco"]["rgb"], scene["house:hall"]["rgb"])
+        for at, rgb in ((198, [220,40,35]), (206, [35,200,85])):
+            self.assertEqual(scene_at(at)["house:kitchen_disco"]["rgb"], rgb)
+        self.assertTrue(scene_at(239.9)["house:kitchen_disco"]["off"])
+
     def test_preview_exposes_canonical_house_timeline(self):
         data, roles = layout()
         result = preview_chunk(data, roles, 0, 1, 1)
