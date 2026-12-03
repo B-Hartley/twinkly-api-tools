@@ -301,3 +301,9 @@ views:
             grid_options:
               columns: 12
               rows: auto
+
+  - title: Symphony Readiness
+    path: symphony-readiness
+    icon: mdi:clipboard-check-outline
+    cards:
+      - type: custom:symphony-readiness-card

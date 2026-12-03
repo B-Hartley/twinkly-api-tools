@@ -1,0 +1,1009 @@
+{
+  "schema_version": 1,
+  "score_version": "christmas-symphony/1.0.0",
+  "duration": 240,
+  "enabled_by_default": false,
+  "targets": [
+    "house:drive",
+    "house:front_door",
+    "house:lounge",
+    "house:hall",
+    "house:downstairs_loo",
+    "house:bar",
+    "house:office",
+    "house:landing",
+    "house:master_bedroom"
+  ],
+  "sections": [
+    {
+      "duration": 240,
+      "cues": [
+        {
+          "at": 0,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 5,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 5,
+          "targets": [
+            "house:landing"
+          ],
+          "rgb": [
+            255,
+            190,
+            90
+          ],
+          "brightness": 80
+        },
+        {
+          "at": 10,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 10,
+          "targets": [
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            150,
+            50
+          ],
+          "brightness": 100
+        },
+        {
+          "at": 13,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 13,
+          "targets": [
+            "house:downstairs_loo"
+          ],
+          "rgb": [
+            255,
+            235,
+            200
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 16,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 16,
+          "targets": [
+            "house:bar"
+          ],
+          "rgb": [
+            70,
+            140,
+            255
+          ],
+          "brightness": 100
+        },
+        {
+          "at": 19,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 19,
+          "targets": [
+            "house:lounge"
+          ],
+          "rgb": [
+            150,
+            70,
+            255
+          ],
+          "brightness": 100
+        },
+        {
+          "at": 22,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 22,
+          "targets": [
+            "house:office"
+          ],
+          "rgb": [
+            255,
+            190,
+            50
+          ],
+          "brightness": 110
+        },
+        {
+          "at": 25,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing"
+          ],
+          "off": true
+        },
+        {
+          "at": 25,
+          "targets": [
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            140,
+            210,
+            255
+          ],
+          "brightness": 90
+        },
+        {
+          "at": 28,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 30,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing"
+          ],
+          "off": true
+        },
+        {
+          "at": 30,
+          "targets": [
+            "house:lounge",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            130,
+            190,
+            255
+          ],
+          "brightness": 80
+        },
+        {
+          "at": 38,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 38,
+          "targets": [
+            "house:bar",
+            "house:office"
+          ],
+          "rgb": [
+            190,
+            150,
+            255
+          ],
+          "brightness": 90
+        },
+        {
+          "at": 46,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 46,
+          "targets": [
+            "house:office",
+            "house:bar"
+          ],
+          "rgb": [
+            255,
+            155,
+            40
+          ],
+          "brightness": 130
+        },
+        {
+          "at": 54,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 54,
+          "targets": [
+            "house:lounge"
+          ],
+          "rgb": [
+            255,
+            215,
+            180
+          ],
+          "brightness": 65
+        },
+        {
+          "at": 62,
+          "targets": [
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 62,
+          "targets": [
+            "house:drive"
+          ],
+          "rgb": [
+            255,
+            180,
+            50
+          ],
+          "brightness": 110
+        },
+        {
+          "at": 65,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 68,
+          "targets": [
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 68,
+          "targets": [
+            "house:drive"
+          ],
+          "rgb": [
+            255,
+            180,
+            50
+          ],
+          "brightness": 100
+        },
+        {
+          "at": 70,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 73,
+          "targets": [
+            "house:drive",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 73,
+          "targets": [
+            "house:front_door"
+          ],
+          "rgb": [
+            255,
+            180,
+            50
+          ],
+          "brightness": 90
+        },
+        {
+          "at": 74,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 74,
+          "targets": [
+            "house:lounge",
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            130,
+            50
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 78,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 78,
+          "targets": [
+            "house:bar",
+            "house:landing"
+          ],
+          "rgb": [
+            120,
+            170,
+            255
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 82,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 82,
+          "targets": [
+            "house:office",
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            130,
+            50
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 86,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office"
+          ],
+          "off": true
+        },
+        {
+          "at": 86,
+          "targets": [
+            "house:master_bedroom",
+            "house:landing"
+          ],
+          "rgb": [
+            120,
+            170,
+            255
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 90,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 90,
+          "targets": [
+            "house:lounge",
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            130,
+            50
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 94,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 94,
+          "targets": [
+            "house:bar",
+            "house:landing"
+          ],
+          "rgb": [
+            120,
+            170,
+            255
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 98,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 98,
+          "targets": [
+            "house:office",
+            "house:hall"
+          ],
+          "rgb": [
+            255,
+            130,
+            50
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 102,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office"
+          ],
+          "off": true
+        },
+        {
+          "at": 102,
+          "targets": [
+            "house:master_bedroom",
+            "house:landing"
+          ],
+          "rgb": [
+            120,
+            170,
+            255
+          ],
+          "brightness": 120
+        },
+        {
+          "at": 106,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 112,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 112,
+          "targets": [
+            "house:lounge"
+          ],
+          "rgb": [
+            255,
+            200,
+            150
+          ],
+          "brightness": 35
+        },
+        {
+          "at": 126,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 126,
+          "targets": [
+            "house:lounge",
+            "house:landing"
+          ],
+          "rgb": [
+            255,
+            210,
+            170
+          ],
+          "brightness": 50
+        },
+        {
+          "at": 142,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:landing"
+          ],
+          "off": true
+        },
+        {
+          "at": 142,
+          "targets": [
+            "house:lounge",
+            "house:bar",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            190,
+            100
+          ],
+          "brightness": 80
+        },
+        {
+          "at": 154,
+          "targets": [
+            "house:drive",
+            "house:lounge",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 154,
+          "targets": [
+            "house:hall",
+            "house:landing",
+            "house:front_door"
+          ],
+          "rgb": [
+            150,
+            210,
+            255
+          ],
+          "brightness": 100
+        },
+        {
+          "at": 166,
+          "targets": [
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 166,
+          "targets": [
+            "house:front_door",
+            "house:drive"
+          ],
+          "rgb": [
+            255,
+            210,
+            140
+          ],
+          "brightness": 110
+        },
+        {
+          "at": 180,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 180,
+          "targets": [
+            "house:landing"
+          ],
+          "rgb": [
+            255,
+            190,
+            70
+          ],
+          "brightness": 110
+        },
+        {
+          "at": 185,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 190,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            215,
+            155
+          ],
+          "brightness": 160
+        },
+        {
+          "at": 198,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            220,
+            40,
+            35
+          ],
+          "brightness": 145
+        },
+        {
+          "at": 206,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            35,
+            200,
+            85
+          ],
+          "brightness": 145
+        },
+        {
+          "at": 214,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            215,
+            155
+          ],
+          "brightness": 180
+        },
+        {
+          "at": 222,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:landing"
+          ],
+          "off": true
+        },
+        {
+          "at": 222,
+          "targets": [
+            "house:lounge",
+            "house:bar",
+            "house:office",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            200,
+            130
+          ],
+          "brightness": 90
+        },
+        {
+          "at": 232,
+          "targets": [
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        },
+        {
+          "at": 232,
+          "targets": [
+            "house:drive",
+            "house:front_door"
+          ],
+          "rgb": [
+            255,
+            190,
+            80
+          ],
+          "brightness": 100
+        },
+        {
+          "at": 237,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            220,
+            160
+          ],
+          "brightness": 130
+        },
+        {
+          "at": 239.8,
+          "targets": [
+            "house:drive",
+            "house:front_door",
+            "house:lounge",
+            "house:hall",
+            "house:downstairs_loo",
+            "house:bar",
+            "house:office",
+            "house:landing",
+            "house:master_bedroom"
+          ],
+          "off": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+/* Generic browser adapter. Never calls services or physical devices. */
+(function(global){
+  "use strict";
+  class SymphonyFrameAdapter {
+    constructor(hass, roles, brightness=1){
+      if(!hass || typeof hass.callWS!=="function")throw Error("Home Assistant preview connection required");
+      if(!Number.isFinite(brightness)||brightness<0||brightness>1)throw Error("Invalid brightness");
+      this.hass=hass;this.roles={...roles};this.brightness=brightness;
+      this.cache=new Map();this.pending=new Map();this.generation=0;
+    }
+    clear(){this.generation++;this.cache.clear();this.pending.clear();}
+    async frame(seconds){
+      if(!Number.isFinite(seconds))throw Error("Invalid preview time");
+      if(seconds<0||seconds>=240)return {};
+      const index=Math.floor(seconds*15),start=Math.floor(index/15)*15;
+      const generation=this.generation;
+      if(!this.cache.has(start)){
+        let pending=this.pending.get(start);
+        if(!pending){
+          pending=this.fetch(start,generation);
+          this.pending.set(start,pending);
+        }
+        try{await pending;}finally{
+          if(this.pending.get(start)===pending)this.pending.delete(start);
+        }
+      }
+      if(generation!==this.generation)return null;
+      return this.cache.get(start)?.[index-start]||null;
+    }
+    async fetch(start,generation){
+      const data=await this.hass.callWS({type:"twinkly_area_state/symphony_preview",
+        roles:this.roles,start_frame:start,count:15,brightness:this.brightness});
+      if(generation!==this.generation)return;
+      if(data.start_frame!==start||data.fps!==15||data.format!=="RGB"||
+         !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
+      if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
+      this.houseTimeline=data.house_timeline;
+      const names=new Set();let total=0;
+      for(const leaf of data.leaves){
+        if(typeof leaf.key!=="string"||names.has(leaf.key)||!Number.isInteger(leaf.count)||leaf.count<1)
+          throw Error("Invalid fixture span");
+        names.add(leaf.key);total+=leaf.count;
+      }
+      if(total>6000||total!==data.points?.length)throw Error("Invalid LED footprint");
+      const frames=data.frames.map(encoded=>{
+        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+        if(bytes.length!==total*3)throw Error("Invalid RGB frame length");
+        const out=Object.create(null);let offset=0;
+        for(const {key,count} of data.leaves){
+          const rgb=bytes.subarray(offset,offset+count*3);offset+=count*3;
+          out[key]={state:rgb.some(Boolean)?"on":"off",attributes:{effect:"Symphony RGB",
+            brightness:255,symphony_rgb:rgb}};
+        }
+        return out;
+      });
+      this.cache.set(start,frames);
+      while(this.cache.size>4)this.cache.delete(this.cache.keys().next().value);
+    }
+    static ledColor(state,index){
+      const rgb=state?.attributes?.symphony_rgb;
+      if(!rgb)return undefined; // use ordinary card effect renderer
+      if(!Number.isInteger(index)||index<0||index*3+2>=rgb.length)return null;
+      const i=index*3,r=rgb[i],g=rgb[i+1],b=rgb[i+2];
+      return r||g||b?"rgb("+r+","+g+","+b+")":null;
+    }
+  }
+  global.SymphonyFrameAdapter=SymphonyFrameAdapter;
+})(globalThis);

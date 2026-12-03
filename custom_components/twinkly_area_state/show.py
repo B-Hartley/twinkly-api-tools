@@ -29,6 +29,7 @@ SHOW_VARIANTS = {
     "elf_chase_v3": "christmas_show_elf_chase_v3.json",
 }
 DEFAULT_OPTIONS = {"audio": True, "audio_base": "", "brightness_pct": 2,
+                   "symphony_house": False, "symphony_car": False,
                    "house_brightness_pct": 100, "volume": 0.05, "offset_ms": 0}
 
 
@@ -247,23 +248,98 @@ class Show:
                 raise HomeAssistantError("No programme is ready; prepare the show or countdown first")
             await self._start_prepared(call, self.prepared["kind"])
 
+    async def _symphony_plan(self, include_house=False):
+        """Read-only preflight; require a reviewed, current physical mapping."""
+        from .show_preview import preview_geometry
+        from .orchestra_live import compile_live
+        from .orchestra_seasons import SeasonLibrary
+        from .const import DOMAIN
+        if "orchestra_seasons" not in self.ctx:
+            entry_id = next((key for key,ctx in self.hass.data.get(DOMAIN,{}).items()
+                             if ctx is self.ctx),None)
+            if entry_id is None:
+                raise HomeAssistantError("Area Manager entry unavailable")
+            self.ctx["orchestra_seasons"] = SeasonLibrary(self.hass,entry_id,self.ctx)
+        library = self.ctx["orchestra_seasons"]
+        saved = await library.list()
+        profile = saved["profiles"].get(saved["active"])
+        if not profile or not profile.get("reviewed"):
+            raise HomeAssistantError("Activate a reviewed Symphony season first")
+        archive = await self.ctx["store"].async_load() or {}
+        try:
+            geometry = preview_geometry(self.ctx,archive)
+            score, groups = compile_live(self.ctx,geometry,profile)
+            targets = []
+            for group in groups:
+                candidates = [entity.show_key for entity in group.entities
+                              if getattr(entity,"group",None) is group
+                              and getattr(entity,"member",None) is None
+                              and getattr(entity,"show_key",None)
+                              and getattr(entity,"entity_id",None)]
+                if len(candidates)!=1:
+                    raise ValueError("Cannot resolve an unambiguous physical group")
+                targets.append(candidates[0])
+            if not targets:
+                raise ValueError("No participating groups")
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise HomeAssistantError("Symphony mapping preflight failed: "+str(exc)) from exc
+        duration = score.score.duration_ms / 1000
+        sections = [{"duration": duration, "cues": []}]
+        if include_house:
+            house = await self.hass.async_add_executor_job(
+                lambda: json.loads(Path(__file__).with_name("symphony_house_cues.json").read_text(encoding="utf-8")))
+            if house["duration"] != duration or house["schema_version"] != 1:
+                raise HomeAssistantError("Symphony house cue duration or schema differs")
+            targets.extend(house["targets"])
+            sections = house["sections"]
+        return {"name":"The Great Christmas Symphony","variant":"symphony",
+                "targets":targets,"sections":sections,
+                "speaker":"media_player.sonos_move",
+                "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":False},
+                "_prepared_orchestra":score,
+                "_season_identity":(saved["active"], profile["revision"],
+                                    profile["fingerprint"], profile["physical_fingerprint"]),
+                "_physical_groups":tuple(id(group) for group in groups)}
+
+    async def _check_prepared_symphony(self, plan):
+        """Revalidate the cached mapping without touching controllers or audio."""
+        if plan.get("variant") != "symphony":
+            return
+        current = await self._symphony_plan()
+        if (current["_season_identity"] != plan["_season_identity"]
+                or current["_physical_groups"] != plan["_physical_groups"]):
+            raise HomeAssistantError("Symphony season or group changed; prepare again")
+
     async def _start(self, call, filename=None, prepare_only=False):
         self.guard()
-        if self.ctx.get("soak"):
-            await self.ctx["soak"].stop()
         if self.task and not self.task.done():
             raise HomeAssistantError("Christmas show is already running or preparing; wait for Ready or stop it")
         kind = "countdown" if filename == "countdown_test.json" else "show"
         variant = call.data.get("variant", "original") if kind == "show" else "original"
-        if variant not in SHOW_VARIANTS:
-            raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))
-        filename = filename or SHOW_VARIANTS[variant]
-        plan = await self.hass.async_add_executor_job(
-            lambda: json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8")))
+        options = {**DEFAULT_OPTIONS, **dict(call.data)}
+        if options["symphony_car"] and not options["symphony_house"]:
+            raise HomeAssistantError("Symphony car participation requires house choreography")
+        if variant != "symphony" and (options["symphony_house"] or options["symphony_car"]):
+            raise HomeAssistantError("Symphony options require the Symphony programme")
+        if variant == "symphony" and kind == "show":
+            plan = await self._symphony_plan(include_house=options["symphony_house"])
+            plan["symphony_car"] = options["symphony_car"]
+            build_timeline(plan)
+            if options["symphony_house"]:
+                HouseLights(self.hass).resolve(plan)
+            # Preflight is implemented, but physical playback is not released.
+            raise HomeAssistantError("Symphony mapping validated; live playback is not released")
+        else:
+            if variant not in SHOW_VARIANTS:
+                raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))
+            filename = filename or SHOW_VARIANTS[variant]
+            plan = await self.hass.async_add_executor_job(
+                lambda: json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8")))
         build_timeline(plan)
         entities = self.resolve(plan)
-        options = {**DEFAULT_OPTIONS, **dict(call.data)}
         self.audio_ready(plan, options)
+        if self.ctx.get("soak"):
+            await self.ctx["soak"].stop()
         house = None
         if any(key.startswith("house:") for key in plan["targets"]):
             house = HouseLights(self.hass, plan.get("house_rooms"))
@@ -417,6 +493,7 @@ class Show:
                 self._require_audio_owner(plan["speaker"], url)
                 await self.call("media_player", "volume_set", plan["speaker"],
                                 volume_level=options["volume"])
+            await self._check_prepared_symphony(plan)
             self.lights.check_ready(duration)
             prepared["ready_at"] = monotonic()
             self.prepared = prepared
@@ -481,12 +558,15 @@ class Show:
         # Inherit prepared settings. Changing them requires an explicit re-prepare,
         # so Start never performs a hidden reload or expensive controller work.
         for key in DEFAULT_OPTIONS:
-            if key in call.data and call.data[key] != prepared["options"][key]:
+            if key in call.data and call.data[key] != prepared["options"].get(key, DEFAULT_OPTIONS[key]):
                 raise HomeAssistantError("Prepared settings changed (" + key + "); prepare again")
         self.guard()
         self._check_paused(prepared)
         if monotonic() - prepared["ready_at"] >= PREPARED_TTL:
             raise HomeAssistantError("Prepared show expired; prepare again")
+        await self._check_prepared_symphony(prepared["plan"])
+        self.guard()
+        self._check_paused(prepared)
         self.lights.check_ready(prepared["duration"])
         await self._cancel_ready_watch()
         self.prepared = None
@@ -586,6 +666,36 @@ class Show:
             if remaining <= 0:
                 return
             await sleep(min(0.25, remaining))
+
+    async def run_orchestra_guest(self, clock_ms):
+        """Optional vehicle actions have short deadlines and no retry queue."""
+        for at, action, tolerance in (
+                (32.0, "wake", 2.0),
+                (62.0, "guest", 0.35),
+                (207.0, "farewell_wake", 2.0),
+                (237.0, "farewell", 0.35)):
+            while True:
+                now = clock_ms() / 1000
+                if now >= at:
+                    break
+                await sleep(min(0.05, at - now))
+            if now - at <= tolerance:
+                self.house_lights.symphony_guest(action, self._house_brightness)
+
+    async def run_orchestra_house(self, timeline, clock_ms):
+        """Room cues describe whole-room states. Coalesce to the newest due scene."""
+        index = 0
+        while index < len(timeline):
+            now = clock_ms() / 1000
+            at, cues = timeline[index]
+            if now < at:
+                await sleep(min(0.1, at - now))
+                continue
+            while index + 1 < len(timeline) and timeline[index + 1][0] <= now:
+                index += 1
+            _, cues = timeline[index]
+            await self.house_lights.apply(cues, self._house_brightness)
+            index += 1
 
     async def run_timeline(self, timeline, duration, epoch, brightness, audio=None):
         finale = False
@@ -734,9 +844,39 @@ class Show:
                     await self.house_lights.blackout()
                 epoch = monotonic()
             self.set_status("running")
-            await self.run_timeline(timeline, duration, epoch,
-                                    options.get("brightness_pct", 2), audio)
-            await self.lights.finish(keep_movie=True)
+            orchestral = plan.get("_prepared_orchestra")
+            if orchestral is not None:
+                def orchestra_clock():
+                    self.guard()
+                    if audio is not None:
+                        self.check_audio(audio)
+                    return (monotonic() - epoch - (self._clock_correction if audio else 0.0)) * 1000
+                operations = [asyncio.create_task(self.lights.play_orchestra(
+                    orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100))]
+                if self.house_lights is not None:
+                    operations.append(asyncio.create_task(
+                        self.run_orchestra_house(timeline, orchestra_clock)))
+                    if plan.get("symphony_car") is True:
+                        operations.append(asyncio.create_task(
+                            self.run_orchestra_guest(orchestra_clock)))
+                try:
+                    await asyncio.gather(*operations)
+                finally:
+                    for task in operations:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*operations, return_exceptions=True)
+                # Match the legacy timeline end contract: advancing the lights
+                # must not advance soundtrack cleanup. Keep guard/audio checks
+                # active while waiting for the unshifted audio end.
+                await self.run_timeline((), duration, epoch,
+                                        options.get("brightness_pct", 2), audio)
+                self.guard()
+                await self.lights.restore_orchestra_display()
+            else:
+                await self.run_timeline(timeline, duration, epoch,
+                                        options.get("brightness_pct", 2), audio)
+                await self.lights.finish(keep_movie=True)
             completed = True
         except asyncio.CancelledError:
             cancelled = True

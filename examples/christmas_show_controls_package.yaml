@@ -10,6 +10,7 @@ input_select:
       - V2
       - V3
       - Countdown
+      - Symphony
 script:
   christmas_programme_control:
     alias: Christmas programme control
@@ -67,13 +68,16 @@ script:
             V2: house_chase
             V3: elf_chase_v3
             Countdown: countdown
+            Symphony: symphony
           soundtrack_map:
             V1: christmas_show_v2.mp3
             V2: christmas_show_house_chase_v1.mp3
             V3: christmas_show_elf_chase_v3.mp3
             Countdown: landing_countdown_british_v1.mp3
+            Symphony: christmas_symphony.mp3
           audio_base: https://home-assistant.example/local/christmas_lights_on/christmas_audio
           v3_audio_available: true
+          symphony_audio_available: false
       - choose:
           - conditions: '{{ command == ''stop_audio'' }}'
             sequence:
@@ -81,7 +85,7 @@ script:
                   - condition: template
                     value_template: '{{ state_attr(''media_player.sonos_move'', ''media_content_id'')
                       not in [audio_base ~ ''/'' ~ soundtrack_map[''V1''], audio_base ~ ''/'' ~ soundtrack_map[''V2''],
-                      audio_base ~ ''/'' ~ soundtrack_map[''V3''], audio_base ~ ''/'' ~ soundtrack_map[''Countdown'']]
+                      audio_base ~ ''/'' ~ soundtrack_map[''V3''], audio_base ~ ''/'' ~ soundtrack_map[''Countdown''], audio_base ~ ''/'' ~ soundtrack_map[''Symphony'']]
                       }}'
                 then:
                   - stop: Sonos is not playing a Christmas rehearsal soundtrack; its current audio was
@@ -94,7 +98,7 @@ script:
           - condition: template
             value_template: '{{ selected_label not in programme_map }}'
         then:
-          - stop: Choose V1, V2, V3 or Countdown in the Christmas programme dropdown.
+          - stop: Choose V1, V2, V3, Countdown or Symphony in the Christmas programme dropdown.
             error: true
       - if:
           - condition: template
@@ -106,6 +110,18 @@ script:
           selected_programme: '{{ programme_map[selected_label] }}'
           use_audio: '{{ command == ''audio_rehearsal'' or selected_preset != ''silent'' }}'
           show_volume: '{{ state_attr(''media_player.sonos_move'', ''volume_level'') | float(0.05) }}'
+      - if:
+          - condition: template
+            value_template: '{{ selected_programme == ''symphony'' and command == ''prepare'' }}'
+        then:
+          - stop: Symphony lighting is not released. Use audio-only rehearsal or the simulator.
+            error: true
+      - if:
+          - condition: template
+            value_template: '{{ selected_programme == ''symphony'' and not symphony_audio_available }}'
+        then:
+          - stop: Install and verify christmas_symphony.mp3 before enabling symphony_audio_available.
+            error: true
       - if:
           - condition: template
             value_template: '{{ selected_programme == ''elf_chase_v3'' and use_audio and not v3_audio_available

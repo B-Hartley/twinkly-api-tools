@@ -40,6 +40,7 @@ class ShowLights:
         self._movies = {}
         self._paths = {}
         self._prepared = False
+        self._display_snapshot = {}
 
     @staticmethod
     def _bindings(entity):
@@ -126,6 +127,10 @@ class ShowLights:
                     ])
                 # From this point cancellation must turn off every group whose
                 # mode or brightness we may have touched, even partial failures.
+                if plan.get("variant") == "symphony":
+                    self._display_snapshot = {
+                        group: self._snapshot_display(group) for group in self.groups
+                    }
                 self._owned.update(self.groups)
                 for group in self.groups:
                     self._detach(group)
@@ -172,6 +177,74 @@ class ShowLights:
                    for member in group.members):
                 raise HomeAssistantError("Prepared controller session expired; prepare again")
 
+    async def play_orchestra(self, prepared, clock_ms, brightness=1.0):
+        """Transfer exclusive prepared ownership to the orchestral renderer."""
+        from .orchestra_transport import OrchestraTransport
+        # Include the handoff itself in the cleanup scope. Cancellation at
+        # any await must not strand a group in real-time mode.
+        try:
+            async with self._locked():
+                self.check_ready(prepared.score.duration_ms / 1000)
+                transport = OrchestraTransport(
+                    self.groups, prepared, lambda group: group in self._owned
+                    and self._prepared and group.task is None and group.hold_idle)
+                tasks = [group.task for group in self.groups]
+                for group in self.groups:
+                    group.task.cancel()
+                    group.task = None
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await transport.play(clock_ms, brightness)
+            return {"sent": transport.sent, "skipped": transport.skipped}
+        except BaseException:
+            # Failed or cancelled playback must never restore a display.
+            await self.stop()
+            raise
+
+    async def restore_orchestra_display(self):
+        """Restore known managed scenes only after the entire programme ends."""
+        async with self._locked():
+            try:
+                for group in tuple(self._owned):
+                    group.guard()
+                    snapshot = self._display_snapshot.get(group, {})
+                    kind = snapshot.get("kind")
+                    if kind not in ("movie", "realtime"):
+                        await self._stop_group(group)
+                        continue
+                    await self._stop_group(group)
+                    if kind == "movie":
+                        await group.refresh_movies()
+                        movie = group.resolve_movie(snapshot["movie"], group.movies)
+                        if movie is None:
+                            raise HomeAssistantError("Previous movie is no longer available")
+                        paths = {group.master["mac"]: await group.movie_current_path(group.master)}
+                        await group.native_level(round(snapshot["brightness"] * 100 / 255))
+                        await group.select_movie(paths, group.movies[movie])
+                        await group.mode("movie")
+                        group.native_effect = movie
+                        group.native_brightness = snapshot["brightness"]
+                    else:
+                        await group.validate()
+                        for key, value in snapshot["scene"].items():
+                            setattr(group, key, value)
+                        group.previous = "off"
+                        await group.native_level(100)
+                        await group.mode("rt")
+                        group.active = True
+                        group.hold_idle = False
+                        await group.send()
+                        group.task = self.hass.async_create_background_task(
+                            group.run(), "Restored Twinkly display")
+                    group.notify()
+                # Hand ownership back only after every restore succeeds.
+                self._owned.clear()
+                self._retained.clear()
+                self._display_snapshot.clear()
+                self._prepared = False
+            except BaseException:
+                await self._stop_locked(raise_errors=False)
+                raise
+
     @staticmethod
     def _detach(group):
         group.active = False
@@ -185,6 +258,27 @@ class ShowLights:
         group.pane_overrides.clear()
         group.pane_states.clear()
         group.combined_selected.clear()
+
+    @classmethod
+    def _snapshot_display(cls, group):
+        """Copy managed display state before preparation extinguishes it.
+
+        Unknown native scenes are not restorable from cached HA state.
+        Capture only; replay requires a separately validated ownership handoff.
+        """
+        mode = group.previous
+        if group.error:
+            kind = "unknown"
+        elif mode == "rt" and group.active and group.task and not group.task.done():
+            kind = "realtime"
+        elif mode == "movie" and group.native_effect and not group.active:
+            kind = "movie"
+        elif mode == "off" and not group.active and not group.native_effect:
+            kind = "off"
+        else:
+            kind = "unknown"
+        return {"kind": kind, "mode": mode, "scene": cls._draft(group),
+                "movie": group.native_effect, "brightness": group.native_brightness}
 
     @staticmethod
     def _draft(group):
@@ -436,6 +530,7 @@ class ShowLights:
     async def _stop_locked(self, raise_errors=False):
         groups = list(self._owned)
         self._retained.clear()
+        self._display_snapshot.clear()
         self._prepared = False
         results = await asyncio.gather(*(self._stop_group(group) for group in groups), return_exceptions=True)
         errors = []

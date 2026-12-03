@@ -562,8 +562,12 @@ def _verify_archives(state, archives):
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     from homeassistant.components import websocket_api
-    from .show_preview import websocket_preview
+    from .show_preview import websocket_preview, websocket_orchestra_audition, websocket_symphony_preview, websocket_orchestra_seasons, websocket_symphony_preflight
     websocket_api.async_register_command(hass, websocket_preview)
+    websocket_api.async_register_command(hass, websocket_orchestra_audition)
+    websocket_api.async_register_command(hass, websocket_symphony_preview)
+    websocket_api.async_register_command(hass, websocket_orchestra_seasons)
+    websocket_api.async_register_command(hass, websocket_symphony_preflight)
     return True
 
 
@@ -971,10 +975,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_register(DOMAIN, "visitor_button", visitor.dispatch, schema=vol.Schema({}))
     show_schema=vol.Schema({
         # Omitted Start fields must inherit the prepared session, not schema defaults.
-        vol.Optional("variant"): vol.In(SHOW_VARIANTS),
+        vol.Optional("variant"): vol.In((*SHOW_VARIANTS, "symphony")),
         vol.Optional("audio"): bool,
         vol.Optional("audio_base"): str,
         vol.Optional("brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
+        vol.Optional("symphony_house"): bool,
+        vol.Optional("symphony_car"): bool,
         vol.Optional("house_brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
         vol.Optional("volume"): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
         vol.Optional("offset_ms"): vol.All(vol.Coerce(int),vol.Range(min=-2000,max=2000)),

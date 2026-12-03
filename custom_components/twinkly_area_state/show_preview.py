@@ -180,3 +180,181 @@ async def websocket_preview(hass, connection, msg):
         connection.send_error(msg["id"], "preview_error",
                               "No complete saved LED map available for this show. "
                               "Check the existing group archive; no controller contact was attempted.")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/orchestra_audition",
+    vol.Required("fixture"): str,
+    vol.Required("preset"): str,
+    vol.Optional("bpm", default=120): vol.All(int, vol.Range(min=40,max=200)),
+    vol.Optional("brightness", default=0.5): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
+    vol.Optional("start_frame", default=0): vol.All(int,vol.Range(min=0,max=599)),
+    vol.Optional("count", default=30): vol.All(int,vol.Range(min=1,max=30)),
+})
+@websocket_api.async_response
+async def websocket_orchestra_audition(hass, connection, msg):
+    from .orchestra_preview import audition
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    ctx = entries[0]
+    try:
+        archive = await ctx["store"].async_load() or {}
+        data = preview_geometry(ctx, archive)
+        key = msg["fixture"]
+        if key not in data["maps"] and key not in data["aliases"]:
+            required = await hass.async_add_executor_job(preview_targets)
+            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
+        keys = [key] if key in data["maps"] else data["aliases"].get(key, [])
+        if not keys or len(keys) != len(set(keys)):
+            raise ValueError("Unknown or ambiguous fixture")
+        maps = [data["maps"][k] for k in keys]
+        if any(m.get("source") != "2d" or not m.get("points") for m in maps):
+            raise ValueError("Audition requires saved group 2D coordinates")
+        points = [p for m in maps for p in m["points"]]
+        result = await hass.async_add_executor_job(
+            lambda: audition(points, msg["preset"], bpm=msg["bpm"],
+                             brightness=msg["brightness"], start_frame=msg["start_frame"],
+                             count=msg["count"]))
+        connection.send_result(msg["id"], {**result, "points": points,
+                                            "fixture": key, "leaves": keys})
+    except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        connection.send_error(msg["id"], "preview_error", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/symphony_preview",
+    vol.Required("roles"): dict,
+    vol.Required("start_frame"): vol.All(int, vol.Range(min=0,max=3599)),
+    vol.Optional("count", default=15): vol.All(int,vol.Range(min=1,max=15)),
+    vol.Optional("brightness", default=0.5): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
+})
+@websocket_api.async_response
+async def websocket_symphony_preview(hass, connection, msg):
+    from .symphony_preview import preview_chunk
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    ctx = entries[0]
+    try:
+        archive = await ctx["store"].async_load() or {}
+        required = await hass.async_add_executor_job(preview_targets)
+        data = loaded_preview_data(ctx, archive, required)
+        if data is None:
+            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
+        result = await hass.async_add_executor_job(
+            lambda: preview_chunk(data, msg["roles"], msg["start_frame"],
+                                  msg["count"], msg["brightness"]))
+        connection.send_result(msg["id"], result)
+    except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        connection.send_error(msg["id"], "preview_error", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/orchestra_seasons",
+    vol.Required("action"): vol.In(("list","save","review","activate")),
+    vol.Optional("name"): str,
+    vol.Optional("roles"): dict,
+    vol.Optional("revision"): vol.Any(None,vol.All(int,vol.Range(min=1))),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_orchestra_seasons(hass, connection, msg):
+    from .orchestra_seasons import SeasonLibrary
+    entries = [(key,ctx) for key,ctx in hass.data.get(DOMAIN, {}).items()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    key,ctx = entries[0]
+    if "orchestra_seasons" not in ctx:
+        ctx["orchestra_seasons"] = SeasonLibrary(hass,key,ctx)
+    library = ctx["orchestra_seasons"]
+    try:
+        action=msg["action"]
+        if action=="list":
+            result=await library.list()
+        else:
+            name=msg["name"]
+            library.validate_name(name)
+            archive=await ctx["store"].async_load() or {}
+            required=await hass.async_add_executor_job(preview_targets)
+            geometry=loaded_preview_data(ctx,archive,required)
+            if geometry is None:
+                geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
+            if action=="save":
+                result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
+            elif action=="review":
+                result=await library.review(name,geometry,msg["revision"])
+            else:
+                result=await library.activate(name,geometry,msg["revision"])
+        connection.send_result(msg["id"],result)
+    except (ValueError,KeyError,TypeError,OSError,IndexError) as exc:
+        connection.send_error(msg["id"],"season_error",str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/symphony_preflight",
+    vol.Optional("include_house", default=False): bool,
+    vol.Optional("include_car", default=False): bool,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_symphony_preflight(hass, connection, msg):
+    from homeassistant.exceptions import HomeAssistantError
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "show" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    show = entries[0]["show"]
+    try:
+        async with show._lifecycle_lock:
+            show.guard()
+            if show.task and not show.task.done():
+                raise HomeAssistantError("Stop the active show before validating")
+            include_house = msg["include_house"]
+            include_car = msg["include_car"]
+            if include_car and not include_house:
+                raise HomeAssistantError("Guest car requires house choreography")
+            plan = await show._symphony_plan(include_house=include_house)
+            from .show import build_timeline
+            from .house_lights import HouseLights
+            timeline, _ = build_timeline(plan)
+            room_counts, warnings = {}, []
+            if include_house:
+                house = HouseLights(hass)
+                room_counts = {key: len(leaves) for key, leaves in house.resolve(plan).items()}
+                warnings = list(house.warnings)
+            car_available = all(
+                (state := hass.states.get(entity)) is not None
+                and state.state not in ("unavailable", "unknown")
+                for entity in ("button.jyggy_wake", "button.jyggy_flash_lights"))
+            speaker = hass.states.get(plan["speaker"])
+            speaker_ready = bool(speaker and speaker.state in ("idle", "standby", "off", "paused")
+                                 and not speaker.attributes.get("is_volume_muted")
+                                 and len(speaker.attributes.get("group_members") or [plan["speaker"]]) <= 1)
+        score = plan["_prepared_orchestra"]
+        connection.send_result(msg["id"], {
+            "mapping_valid": True,
+            "live_released": False,
+            "audio_available": plan["soundtrack"]["available"],
+            "duration_seconds": plan["soundtrack"]["duration"],
+            "controllers": len(score.season.controllers),
+            "leds": sum(c.count for c in score.season.controllers.values()),
+            "groups": sum(not key.startswith("house:") for key in plan["targets"]),
+            "house_requested": include_house,
+            "house_rooms": room_counts,
+            "house_scenes": len(timeline),
+            "house_warnings": warnings,
+            "car_requested": include_car,
+            "car_available": car_available,
+            "speaker_ready": speaker_ready,
+            "optional_skipped": score.skipped,
+        })
+    except (HomeAssistantError, ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        connection.send_error(msg["id"], "preflight_error", str(exc))
