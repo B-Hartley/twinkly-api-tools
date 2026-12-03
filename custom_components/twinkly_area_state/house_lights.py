@@ -31,6 +31,7 @@ DEFAULT_HOUSE_ROOMS = {
     "house:front_door": ("light.front_door_lights",),
     "house:lounge": ("light.lounge",),
     "house:hall": ("light.hall", "light.hall_stairs_lightstrip"),
+    "house:kitchen_disco": ("light.kitchen_hue_ceiling",),
     "house:downstairs_loo": ("light.downstairs_toilet",),
     "house:bar": ("light.bar",),
     "house:office": ("light.office",),
