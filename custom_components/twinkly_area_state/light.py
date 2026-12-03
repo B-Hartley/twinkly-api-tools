@@ -313,6 +313,7 @@ class Group:
 
     async def finish_idle(self):
         """Called under lock after committing the last off request."""
+        self.flourish_render=None
         self.active=False
         if self.task:
             self.task.cancel()
@@ -380,6 +381,44 @@ class Group:
             self.close_udp()
             raise
 
+    async def begin_flourish(self, expected, name, zones, palette, duration, brightness):
+        """Own the existing RT stream only while the expected movie is playing."""
+        async with self.lock:
+            if self.native_effect != expected or not expected or self.active or self.error:
+                return None
+            self.guard()
+            token = object()
+            previous = (expected, self.native_brightness)
+            try:
+                await self.prepare_start()
+                self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
+                self.state = {k: (True, brightness, (255,255,255,0)) for k in self.state}
+                self.effects = {k: "Solid" for k in self.effects}
+                self.pane_overrides.clear()
+                await self.mode("rt")
+                await self.send()
+                self.active = True
+                self.task = self.hass.async_create_background_task(self.run(), "Twinkly flourish frames")
+                self.notify()
+                return token
+            except BaseException:
+                self.flourish_render = None
+                await self.finish_idle()
+                raise
+
+    async def end_flourish(self, token, brightness, restore=True):
+        async with self.lock:
+            render = getattr(self, "flourish_render", None)
+            if not render or render[0] is not token:
+                return False
+            self.flourish_render = None
+            previous = render[-1][0]
+            if restore and self.active and not self.error:
+                await self._play_movie_locked(previous, brightness)
+            elif self.active or self.error:
+                await self.finish_idle()
+            return True
+
     async def send_member(self,m,now):
         self.guard_wire()
         if time.monotonic()>=self.expiry.get(m["mac"],0):
@@ -417,6 +456,11 @@ class Group:
                 for k,j in enumerate(indices):
                     frame[j*m["width"]:(j+1)*m["width"]]=zone[k*m["width"]:(k+1)*m["width"]]
             frame=bytes(frame)
+        render = getattr(self, "flourish_render", None)
+        if render:
+            from .flourish_library import frame as flourish_frame
+            _, name, zones, palette, start, duration, level, _ = render
+            frame = flourish_frame(m, zones, name, palette, now-start, duration, level)
         if m["role"] != "none":
             # Return local pixels; send() transmits complete group waves.
             return frame
@@ -646,6 +690,7 @@ class Group:
 
     async def _play_movie_locked(self,effect,brightness):
         self.guard()
+        self.flourish_render=None
         await self.validate()
         await self.refresh_movies()
         effect=self.resolve_movie(effect,self.movies)
@@ -703,6 +748,7 @@ class Group:
         mac=m["mac"]
         async with self.lock:
             self.guard()
+            self.flourish_render=None
             if mac not in self.pane_maps:
                 raise HomeAssistantError("Capture a valid pane map first")
             if not on and not self.active:
@@ -809,6 +855,7 @@ async def update_together(targets,on,kwargs,combined=False):
     async with targets[0][0].lock:
         for group, _ in targets:
             group.guard()
+            group.flourish_render=None
         targets=[(g,members) for g,members in targets if on or g.active or g.error]
         if not targets:
             return
@@ -1134,7 +1181,7 @@ class PhysicalGroupLight(LightEntity):
 
     @property
     def color_mode(self):
-        return ColorMode.BRIGHTNESS if self.group.native_effect else ColorMode.RGB
+        return ColorMode.RGB
 
     @property
     def rgb_color(self):
