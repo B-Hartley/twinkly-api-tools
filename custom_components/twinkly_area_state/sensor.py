@@ -86,7 +86,7 @@ class DisplayStatus(SensorEntity):
     _attr_has_entity_name = True
     _attr_name = "Display status"
     _attr_icon = "mdi:string-lights"
-    _attr_should_poll = True
+    _attr_should_poll = False
 
     def __init__(self, entry_id, scheduler):
         self.scheduler = scheduler
@@ -94,6 +94,14 @@ class DisplayStatus(SensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry_id)}, name="Twinkly Area Manager",
             manufacturer="Community", model="Area capture and verification")
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.scheduler.status_callback = self.async_write_ha_state
+
+    async def async_will_remove_from_hass(self):
+        self.scheduler.status_callback = None
+        await super().async_will_remove_from_hass()
 
     @property
     def native_value(self):
@@ -105,11 +113,18 @@ class DisplayStatus(SensorEntity):
         from time import monotonic
         scheduler = self.scheduler
         now, clock = scheduler.now(), monotonic()
+        from .flourish_library import DURATIONS, PALETTES, zones_for
         return {"displays": {
             key: {
                 "mode": scheduler.state(key)["mode"],
                 "movie": group.native_effect,
-                "brightness_pct": round(group.native_brightness * 100 / 255) if group.native_effect else None,
+                "active_flourish": scheduler.state(key).get("last_flourish") if getattr(group, "flourish_render", None) else None,
+                "active_palette": scheduler.state(key).get("last_palette") if getattr(group, "flourish_render", None) else None,
+                "available_flourishes": [name for name in DURATIONS if zones_for(group, name)],
+                "available_palettes": list(PALETTES),
+                "daylight_blocked": scheduler.state(key).get("daylight_block", scheduler.state(key).get("daylight_candidate", False)),
+                "flourish_allowed_now": scheduler.profile(key).permits_flourish(now),
+                "brightness_pct": round(group.native_brightness * 100 / 255) if group.native_effect else (scheduler.profile(key).flourish_brightness if getattr(group, "flourish_render", None) else None),
                 "scheduled_brightness_pct": scheduler.profile(key).brightness(now),
                 "next_movie_seconds": max(0, round(scheduler.state(key)["next"] - clock)),
                 "flourish_remaining_seconds": max(0, round(scheduler.state(key)["until"] - clock)),
