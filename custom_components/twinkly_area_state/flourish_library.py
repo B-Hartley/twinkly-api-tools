@@ -12,7 +12,7 @@ PALETTES = {
                 (40, 220, 70), (40, 120, 255), (160, 50, 255)),
 }
 DURATIONS = {"Window pane chase": 20, "Bush chase": 15,
-             "Grand illumination": 30, "Candy cane": 20, "Christmas magic": 25}
+             "Grand illumination": 30, "Candy cane": 20, "Christmas magic": 25, "Countdown": 15}
 
 
 def choose(options, previous=None, rng=random):
@@ -24,6 +24,14 @@ def zones_for(group, name):
     windows = [((mac, tuple(indices)),) for mac, indices in group.chase_zones]
     whole = [((m["mac"], tuple(range(m["led_count"]))),) for m in group.members]
     bush = [z for m, z in zip(group.members, whole) if "bush" in m["name"].lower()]
+    if name == "Countdown":
+        landing = next((m for m in group.members if m["name"].strip().lower() == "landing"), None)
+        if landing is None:
+            return []
+        patterns = group.patterns.get(landing["mac"], {})
+        if not all("Countdown "+str(n) in patterns for n in range(1,6)):
+            return []
+        return [((landing["mac"], tuple(range(landing["led_count"]))),)]
     if name == "Window pane chase":
         return windows
     if name == "Bush chase":
