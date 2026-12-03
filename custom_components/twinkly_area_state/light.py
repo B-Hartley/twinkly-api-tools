@@ -460,7 +460,17 @@ class Group:
         if render:
             from .flourish_library import frame as flourish_frame
             _, name, zones, palette, start, duration, level, _ = render
-            frame = flourish_frame(m, zones, name, palette, now-start, duration, level)
+            elapsed = max(0, now-start)
+            if name == "Countdown":
+                if elapsed < 5:
+                    digit = max(1, 5-int(elapsed))
+                    mask = self.patterns[m["mac"]].get("Countdown "+str(digit))
+                    frame = bytes(round(c*level/255) for c in mask) if mask else bytes(m["led_count"]*m["width"])
+                else:
+                    from .flourish_library import zones_for
+                    frame = flourish_frame(m, zones_for(self, "Grand illumination"), "Grand illumination", palette, elapsed-5, max(1,duration-5), level)
+            else:
+                frame = flourish_frame(m, zones, name, palette, elapsed, duration, level)
         if m["role"] != "none":
             # Return local pixels; send() transmits complete group waves.
             return frame
