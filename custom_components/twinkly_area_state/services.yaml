@@ -433,3 +433,44 @@ start_network_soak:
 stop_network_soak:
   name: Stop network soak test
   description: Stop the test and save partial results.
+
+configure_display:
+  name: Configure automatic display
+  description: Save an independent brightness and movie rotation profile for a physical Twinkly group. Unspecified settings are retained.
+  fields:
+    entity_id:
+      name: Display
+      required: true
+      selector:
+        entity:
+          domain: light
+    profile:
+      name: Display profile
+      required: true
+      description: Mapping of brightness times and percentages, movie lists, durations and flourish settings.
+      selector:
+        object: {}
+display_flourish:
+  name: Start display flourish
+  description: Run mapped custom flourishes on enabled displays that are already playing, during their configured flourish hours.
+  fields:
+    entity_id:
+      name: Display
+      description: Omit to request a flourish on all eligible displays.
+      selector:
+        entity:
+          domain: light
+    flourish:
+      name: Specific flourish
+      description: Omit for random selection from enabled mapped flourishes.
+      selector:
+        text: {}
+stop_display_flourish:
+  name: Stop display flourish
+  description: End the selected flourish period and return to normal playback.
+  fields:
+    entity_id:
+      name: Display
+      selector:
+        entity:
+          domain: light

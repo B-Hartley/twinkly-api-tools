@@ -41,6 +41,7 @@ class Group:
         self.previous=None
         self.movies={}
         self.native_effect=None
+        self.last_movie=None
         self.native_brightness=255
         self._native_level_pct=None
         self.movie_paths={}
@@ -312,6 +313,7 @@ class Group:
 
     async def finish_idle(self):
         """Called under lock after committing the last off request."""
+        self.flourish_render=None
         self.active=False
         if self.task:
             self.task.cancel()
@@ -379,6 +381,44 @@ class Group:
             self.close_udp()
             raise
 
+    async def begin_flourish(self, expected, name, zones, palette, duration, brightness):
+        """Own the existing RT stream only while the expected movie is playing."""
+        async with self.lock:
+            if self.native_effect != expected or not expected or self.active or self.error:
+                return None
+            self.guard()
+            token = object()
+            previous = (expected, self.native_brightness)
+            try:
+                await self.prepare_start()
+                self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
+                self.state = {k: (True, brightness, (255,255,255,0)) for k in self.state}
+                self.effects = {k: "Solid" for k in self.effects}
+                self.pane_overrides.clear()
+                await self.mode("rt")
+                await self.send()
+                self.active = True
+                self.task = self.hass.async_create_background_task(self.run(), "Twinkly flourish frames")
+                self.notify()
+                return token
+            except BaseException:
+                self.flourish_render = None
+                await self.finish_idle()
+                raise
+
+    async def end_flourish(self, token, brightness, restore=True):
+        async with self.lock:
+            render = getattr(self, "flourish_render", None)
+            if not render or render[0] is not token:
+                return False
+            self.flourish_render = None
+            previous = render[-1][0]
+            if restore and self.active and not self.error:
+                await self._play_movie_locked(previous, brightness)
+            elif self.active or self.error:
+                await self.finish_idle()
+            return True
+
     async def send_member(self,m,now):
         self.guard_wire()
         if time.monotonic()>=self.expiry.get(m["mac"],0):
@@ -416,6 +456,21 @@ class Group:
                 for k,j in enumerate(indices):
                     frame[j*m["width"]:(j+1)*m["width"]]=zone[k*m["width"]:(k+1)*m["width"]]
             frame=bytes(frame)
+        render = getattr(self, "flourish_render", None)
+        if render:
+            from .flourish_library import frame as flourish_frame
+            _, name, zones, palette, start, duration, level, _ = render
+            elapsed = max(0, now-start)
+            if name == "Countdown":
+                if elapsed < 5:
+                    digit = max(1, 5-int(elapsed))
+                    mask = self.patterns[m["mac"]].get("Countdown "+str(digit))
+                    frame = bytes(round(c*level/255) for c in mask) if mask else bytes(m["led_count"]*m["width"])
+                else:
+                    from .flourish_library import zones_for
+                    frame = flourish_frame(m, zones_for(self, "Grand illumination"), "Grand illumination", palette, elapsed-5, max(1,duration-5), level)
+            else:
+                frame = flourish_frame(m, zones, name, palette, elapsed, duration, level)
         if m["role"] != "none":
             # Return local pixels; send() transmits complete group waves.
             return frame
@@ -626,33 +681,53 @@ class Group:
 
     async def play_movie(self,effect,brightness):
         async with self.lock:
+            await self._play_movie_locked(effect,brightness)
+
+    async def scheduled_movie(self,expected,effect,brightness):
+        """Never revive an off group or overwrite a changed playback mode."""
+        async with self.lock:
+            if not self.native_effect or self.native_effect!=expected or self.active or self.error:
+                return False
             self.guard()
-            await self.validate()
-            await self.refresh_movies()
-            effect=self.resolve_movie(effect,self.movies)
-            if effect is None:
-                raise HomeAssistantError("Movie not present on every physical group member")
-            mac=self.master["mac"]
-            paths={mac:await self.movie_current_path(self.master)}
-            already_movie=bool(self.native_effect) and not self.active and not self.error
-            if self.active or self.error:
-                await self.finish_idle()
-            try:
-                await self.native_level(round(brightness*100/255))
-                if not already_movie or self.native_effect!=effect:
-                    await self.select_movie(paths,self.movies[effect])
-                if not already_movie:
-                    await self.mode("movie")
-            except BaseException:
-                self.native_effect=None
-                try:
-                    await self.mode("off")
-                finally:
+            if effect==expected:
+                if round(brightness*100/255)!=round(self.native_brightness*100/255):
+                    await self.native_level(round(brightness*100/255))
+                    self.native_brightness=brightness
                     self.notify_registered()
-                raise
-            self.native_effect=effect
-            self.native_brightness=brightness
-            self.notify_registered()
+            else:
+                await self._play_movie_locked(effect,brightness)
+            return True
+
+    async def _play_movie_locked(self,effect,brightness):
+        self.guard()
+        self.flourish_render=None
+        await self.validate()
+        await self.refresh_movies()
+        effect=self.resolve_movie(effect,self.movies)
+        if effect is None:
+            raise HomeAssistantError("Movie not present on every physical group member")
+        mac=self.master["mac"]
+        paths={mac:await self.movie_current_path(self.master)}
+        already_movie=bool(self.native_effect) and not self.active and not self.error
+        if self.active or self.error:
+            await self.finish_idle()
+        try:
+            await self.native_level(round(brightness*100/255))
+            if not already_movie or self.native_effect!=effect:
+                await self.select_movie(paths,self.movies[effect])
+            if not already_movie:
+                await self.mode("movie")
+        except BaseException:
+            self.native_effect=None
+            try:
+                await self.mode("off")
+            finally:
+                self.notify_registered()
+            raise
+        self.native_effect=effect
+        self.last_movie=effect
+        self.native_brightness=brightness
+        self.notify_registered()
 
     async def native_off(self):
         async with self.lock:
@@ -683,6 +758,7 @@ class Group:
         mac=m["mac"]
         async with self.lock:
             self.guard()
+            self.flourish_render=None
             if mac not in self.pane_maps:
                 raise HomeAssistantError("Capture a valid pane map first")
             if not on and not self.active:
@@ -789,6 +865,7 @@ async def update_together(targets,on,kwargs,combined=False):
     async with targets[0][0].lock:
         for group, _ in targets:
             group.guard()
+            group.flourish_render=None
         targets=[(g,members) for g,members in targets if on or g.active or g.error]
         if not targets:
             return
@@ -998,11 +1075,13 @@ class VirtualLight(LightEntity):
         return self.rgbw_color[:3]
     async def async_turn_on(self,**kwargs):
         if self.member["role"]=="none":
-            effect=kwargs.get("effect",self.group.native_effect if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) else None)
+            effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) and not self.group.active else None)
             if effect and effect.startswith("Movie: "):
                 await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
                 return
         await self.group.update(self.member,True,kwargs)
+        if self.member["role"]=="none" and any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
+            self.group.last_movie=None
     async def async_turn_off(self,**kwargs):
         if self.member["role"]=="none" and self.group.native_effect:
             await self.group.native_off()
@@ -1080,6 +1159,7 @@ class PhysicalGroupLight(LightEntity):
 
     def __init__(self,group,name):
         self.group=group
+        self.display_scheduler=None
         self._attr_unique_id="physical_group_"+group.master["uid"]
         self.entity_id="light.twinkly_"+slugify(name)
         self.show_key=self.entity_id
@@ -1110,19 +1190,41 @@ class PhysicalGroupLight(LightEntity):
         return self.group.native_brightness if self.group.native_effect else round(sum(s[1] for s in self.group.state.values())/len(self.group.members))
 
     @property
+    def color_mode(self):
+        return ColorMode.RGB
+
+    @property
     def rgb_color(self):
+        if self.group.native_effect:
+            return None
         return self.group.state[self.group.master["mac"]][2][:3]
 
     async def async_turn_on(self,**kwargs):
-        effect=kwargs.get("effect",self.group.native_effect if "rgb_color" not in kwargs else None)
+        _LOGGER.info("Twinkly command entity=%s context=%s turn_on=%s", self.entity_id, getattr(getattr(self,"_context",None),"id",None), kwargs)
+        scheduler=getattr(self,"display_scheduler",None)
+        if scheduler and not self.is_on and scheduler.idle() and scheduler.daylight_blocked(self.entity_id):
+            raise HomeAssistantError("Display blocked by outdoor daylight; adjust Display Settings to override")
+        if scheduler:
+            scheduler.manual(self.entity_id,brightness="brightness" in kwargs)
+        effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)
+        if not effect and not kwargs and not self.group.active and self.group.movies and scheduler and scheduler.profile(self.entity_id).enabled:
+            effect=scheduler.profile(self.entity_id).next_movie(self.group.movies,None)
+        if scheduler and effect and effect.startswith("Movie: ") and not self.group.native_effect and "brightness" not in kwargs and scheduler.profile(self.entity_id).enabled:
+            kwargs["brightness"]=round(scheduler.profile(self.entity_id).brightness(scheduler.now())*255/100)
         if effect and effect.startswith("Movie: "):
-            await self.group.play_movie(effect,kwargs.get("brightness",self.brightness))
+            await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
         else:
             if effect in CHASE_EFFECTS and not self.group.chase_geometry(effect):
                 raise HomeAssistantError("Window Chase requires all six mapped windows")
             await update_together([(self.group,self.group.members)],True,kwargs)
+            if any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
+                self.group.last_movie=None
 
     async def async_turn_off(self,**kwargs):
+        _LOGGER.info("Twinkly command entity=%s context=%s turn_off", self.entity_id, getattr(getattr(self,"_context",None),"id",None))
+        scheduler=getattr(self,"display_scheduler",None)
+        if scheduler:
+            scheduler.manual(self.entity_id,off=True)
         if self.group.native_effect:
             await self.group.native_off()
         else:
@@ -1184,7 +1286,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 group.entities.extend(PaneLight(group,m,i) for m in members for i in range(DEFAULTS.get(" ".join(m["name"].casefold().split()),0)))
                 if len(members)>1:
                     name=items[0][2].get("name") or ("Front" if len(members)==15 else "Group "+uid[:8])
-                    group.entities.append(PhysicalGroupLight(group,name))
+                    entity=PhysicalGroupLight(group,name)
+                    entity.display_scheduler=ctx.get("display_scheduler")
+                    group.entities.append(entity)
                 try:
                     await group.refresh_movies()
                 except (HomeAssistantError,ValueError,KeyError,TypeError) as exc:

@@ -1,0 +1,38 @@
+title: Display Settings
+path: display-settings
+icon: mdi:string-lights
+type: sections
+max_columns: 2
+sections:
+  - type: grid
+    cards:
+      - type: heading
+        heading: Front display
+        heading_style: title
+      - type: tile
+        entity: light.twinkly_front
+        color: amber
+        features:
+          - type: light-brightness
+      - type: custom:twinkly-display-settings-card
+        entity: light.twinkly_front
+        title: Front configuration
+        grid_options:
+          columns: 12
+          rows: auto
+  - type: grid
+    cards:
+      - type: heading
+        heading: Conservatory display
+        heading_style: title
+      - type: tile
+        entity: light.twinkly_conservatory
+        color: amber
+        features:
+          - type: light-brightness
+      - type: custom:twinkly-display-settings-card
+        entity: light.twinkly_conservatory
+        title: Conservatory configuration
+        grid_options:
+          columns: 12
+          rows: auto
