@@ -1,0 +1,85 @@
+"""Pure display scheduling policy; times are local wall-clock minutes."""
+from dataclasses import dataclass
+from math import isfinite
+
+
+def minute(value):
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+        raise ValueError("Expected HH:MM")
+    h, m = value.split(":")
+    if not (h.isdigit() and m.isdigit() and 0 <= int(h) < 24 and 0 <= int(m) < 60):
+        raise ValueError("Invalid time")
+    return int(h) * 60 + int(m)
+
+
+@dataclass(frozen=True)
+class DisplayProfile:
+    enabled: bool = True
+    morning_start: str = "05:30"
+    morning_peak: str = "07:30"
+    evening_start: str = "16:00"
+    evening_end: str = "22:00"
+    morning_min: int = 25
+    morning_max: int = 100
+    evening_max: int = 100
+    evening_min: int = 25
+    movie_seconds: int = 60
+    flourish_seconds: int = 120
+    flourish_movie_seconds: int = 5
+    flourish_brightness: int = 100
+    hourly_flourish: bool = False
+    hourly_seconds: int = 300
+    flourish_start: str = "16:00"
+    flourish_end: str = "21:00"
+    override_minutes: int = 60
+    movies: tuple = ()
+    flourish_movies: tuple = ()
+
+    def __post_init__(self):
+        points = [minute(t) for t in (self.morning_start, self.morning_peak,
+                                     self.evening_start, self.evening_end)]
+        if points != sorted(set(points)):
+            raise ValueError("Brightness times must be strictly increasing")
+        if minute(self.flourish_start) >= minute(self.flourish_end):
+            raise ValueError("Invalid flourish window")
+        for v in (self.morning_min, self.morning_max, self.evening_max,
+                  self.evening_min, self.flourish_brightness):
+            if type(v) is not int or not 1 <= v <= 100:
+                raise ValueError("Brightness must be 1–100")
+        for v in (self.movie_seconds, self.flourish_seconds, self.flourish_movie_seconds,
+                  self.hourly_seconds):
+            if type(v) is not int or not 5 <= v <= 3600:
+                raise ValueError("Duration must be 5–3600 seconds")
+        if type(self.override_minutes) is not int or not 0 <= self.override_minutes <= 1440:
+            raise ValueError("Invalid manual override duration")
+        for names in (self.movies, self.flourish_movies):
+            if not isinstance(names, (list, tuple)) or any(
+                    not isinstance(n, str) or not n.startswith("Movie: ") for n in names):
+                raise ValueError("Expected stored movie names")
+        if type(self.enabled) is not bool or type(self.hourly_flourish) is not bool:
+            raise ValueError("Expected boolean")
+
+    def brightness(self, now):
+        t = now.hour * 60 + now.minute
+        points = [(minute(self.morning_start), self.morning_min),
+                  (minute(self.morning_peak), self.morning_max),
+                  (minute(self.evening_start), self.evening_max),
+                  (minute(self.evening_end), self.evening_min)]
+        if t <= points[0][0]:
+            return points[0][1]
+        for (a, x), (b, y) in zip(points, points[1:]):
+            if t <= b:
+                return round(x + (y - x) * (t - a) / (b - a))
+        return points[-1][1]
+
+    def permits_flourish(self, now):
+        return minute(self.flourish_start) <= now.hour * 60 + now.minute < minute(self.flourish_end)
+
+    def next_movie(self, catalogue, previous, flourish=False):
+        configured = self.flourish_movies if flourish else self.movies
+        choices = list(dict.fromkeys(n for n in (configured or sorted(catalogue)) if n in catalogue))
+        if not choices:
+            return None
+        if previous in choices:
+            return choices[(choices.index(previous) + 1) % len(choices)]
+        return choices[0]
