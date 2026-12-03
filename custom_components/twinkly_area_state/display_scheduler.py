@@ -55,14 +55,18 @@ class DisplayScheduler:
     def daylight_blocked(self, key):
         p = self.profile(key)
         if not p.daylight_enabled or self.hass is None:
+            self.state(key).pop("daylight_block", None)
+            self.state(key).pop("daylight_candidate", None)
             return False
         sensor = self.hass.states.get(p.daylight_sensor)
         try:
             bright = float(sensor.state) >= p.daylight_lux
         except (AttributeError, ValueError, TypeError):
-            return False
+            return self.state(key).get("daylight_block", False)
         state = self.state(key)
         clock = monotonic()
+        if "daylight_block" not in state:
+            state["daylight_block"] = bright
         if state.get("daylight_candidate") != bright:
             state.update(daylight_candidate=bright, daylight_since=clock)
         if clock - state["daylight_since"] >= p.daylight_minutes * 60:
@@ -83,6 +87,7 @@ class DisplayScheduler:
         await self.store.async_save({k: asdict(v) for k, v in updated.items()})
         self.profiles = updated
         self.state(key)["next"] = 0
+        self.state(key).pop("daylight_candidate", None)
         self.notify()
 
     def manual(self, key, brightness=False, off=False):
@@ -115,6 +120,15 @@ class DisplayScheduler:
             raise ValueError("Flourish unavailable: check operating hours, daylight, enabled setting and movie playback")
         return started
 
+    async def stop_flourish(self, call):
+        target = call.data.get("entity_id")
+        for key, group in self.groups():
+            if target is None or target == key:
+                self.state(key).update(until=0, next=0)
+                self.state(key).pop("requested_flourish", None)
+        await self.tick()
+        self.notify()
+
     async def tick(self):
         show = self.ctx["show"]
         # Serialize with preparation/start/stop, but never hold the lock across sleeps.
@@ -139,12 +153,12 @@ class DisplayScheduler:
                     else:
                         state["mode"] = "flourish"
                     continue
-                if blocked and group.native_effect:
+                if blocked and group.native_effect and p.enabled:
                     await group.native_off()
                     state.update(until=0, next=0, mode="daylight")
                     continue
                 if not p.enabled or not group.native_effect or group.active or group.error:
-                    state.update(until=0, next=0, mode="off")
+                    state.update(until=0, next=0, mode="daylight" if blocked else "off")
                     continue
                 if not self.idle():
                     return
