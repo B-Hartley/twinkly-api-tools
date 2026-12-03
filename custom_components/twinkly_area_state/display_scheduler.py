@@ -7,6 +7,7 @@ from time import monotonic
 from zoneinfo import ZoneInfo
 
 from .display_profile import DisplayProfile
+from .flourish_library import DURATIONS, PALETTES, choose, zones_for
 
 _LOGGER = logging.getLogger(__name__)
 BUSY = {"preparing", "ready", "starting", "running", "stopping"}
@@ -30,7 +31,7 @@ class DisplayScheduler:
     def groups(self):
         for group in self.ctx.get("virtual_groups", []):
             for entity in group.entities:
-                if getattr(entity, "show_key", "") == getattr(entity, "entity_id", None) and len(group.members) > 1 and entity.entity_id.startswith("light.twinkly_"):
+                if getattr(entity, "entity_id", None) and len(group.members) > 1:
                     # Only the aggregate entity, never individual windows or bushes.
                     if getattr(entity, "_attr_unique_id", "").startswith("physical_group_"):
                         yield entity.entity_id, group
@@ -51,6 +52,28 @@ class DisplayScheduler:
         return self.runtime.setdefault(key, {"next": 0, "until": 0, "override": 0,
                                              "hour": None, "mode": "off"})
 
+    def daylight_blocked(self, key):
+        p = self.profile(key)
+        if not p.daylight_enabled or self.hass is None:
+            return False
+        sensor = self.hass.states.get(p.daylight_sensor)
+        try:
+            bright = float(sensor.state) >= p.daylight_lux
+        except (AttributeError, ValueError, TypeError):
+            return False
+        state = self.state(key)
+        clock = monotonic()
+        if state.get("daylight_candidate") != bright:
+            state.update(daylight_candidate=bright, daylight_since=clock)
+        if clock - state["daylight_since"] >= p.daylight_minutes * 60:
+            state["daylight_block"] = bright
+        return state.get("daylight_block", bright)
+
+    def notify(self):
+        callback = getattr(self, "status_callback", None)
+        if callback:
+            callback()
+
     async def configure(self, call):
         key = call.data["entity_id"]
         if key not in dict(self.groups()):
@@ -60,25 +83,33 @@ class DisplayScheduler:
         await self.store.async_save({k: asdict(v) for k, v in updated.items()})
         self.profiles = updated
         self.state(key)["next"] = 0
+        self.notify()
 
     def manual(self, key, brightness=False, off=False):
         state = self.state(key)
         if off:
+            state.pop("custom", None)
             state.update(until=0, override=0, next=0, mode="off")
         elif brightness:
             state["override"] = monotonic() + self.profile(key).override_minutes * 60
 
     async def flourish(self, call=None):
         if not self.idle():
+            if call:
+                raise ValueError("Flourish unavailable during a show or maintenance")
             return False
         target = call.data.get("entity_id") if call else None
         now = self.now()
         started = False
         for key, group in self.groups():
             p = self.profile(key)
-            if (target is None or target == key) and p.enabled and p.permits_flourish(now) and group.native_effect:
+            if (target is None or target == key) and p.enabled and p.permits_flourish(now) and group.native_effect and not self.daylight_blocked(key):
                 self.state(key).update(until=monotonic() + p.flourish_seconds, next=0)
+                self.state(key)["requested_flourish"] = call.data.get("flourish") if call else None
                 started = True
+        self.notify()
+        if call and not started:
+            raise ValueError("Flourish unavailable: check operating hours, daylight, enabled setting and movie playback")
         return started
 
     async def tick(self):
@@ -90,6 +121,11 @@ class DisplayScheduler:
             now, clock = self.now(), monotonic()
             for key, group in self.groups():
                 p, state = self.profile(key), self.state(key)
+                blocked = self.daylight_blocked(key)
+                if blocked and group.native_effect:
+                    await group.native_off()
+                    state.update(until=0, next=0, mode="daylight")
+                    continue
                 if not p.enabled or not group.native_effect or group.active or group.error:
                     state.update(until=0, next=0, mode="off")
                     continue
@@ -126,6 +162,7 @@ class DisplayScheduler:
                 await self.tick()
             except Exception:
                 _LOGGER.exception("Display scheduler tick failed")
+            self.notify()
             await asyncio.sleep(5)
 
     def start(self):
