@@ -115,6 +115,8 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         message.textContent="Flourish requested. Watch live status above.";
       }catch(e){message.textContent="Flourish refused: "+(e.message||String(e));}finally{run.disabled=false;}
     };
+    const stop=document.createElement("button");stop.type="button";stop.textContent="Stop flourish";row.append(stop);
+    stop.onclick=async()=>{stop.disabled=true;try{await this._hass.callService("twinkly_area_state","stop_display_flourish",{entity_id:this.config.entity});message.textContent="Flourish stopped.";}catch(e){message.textContent="Unable to stop: "+(e.message||String(e));}finally{stop.disabled=false;}};
     const save=document.createElement("button");save.type="submit";save.textContent="Save settings";save.disabled=true;form.append(save);
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Discard changes";cancel.disabled=true;form.append(cancel);
     const message=root.querySelector(".message");
