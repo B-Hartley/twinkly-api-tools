@@ -965,6 +965,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await scheduler.load()
     hass.services.async_register(DOMAIN, "configure_display", scheduler.configure, schema=vol.Schema({vol.Required("entity_id"): str, vol.Required("profile"): dict}))
     hass.services.async_register(DOMAIN, "display_flourish", scheduler.flourish, schema=vol.Schema({vol.Optional("entity_id"): str, vol.Optional("flourish"): str}))
+    hass.services.async_register(DOMAIN, "stop_display_flourish", scheduler.stop_flourish, schema=vol.Schema({vol.Optional("entity_id"): str}))
     hass.services.async_register(DOMAIN, "match_visitor_colours", visitor.run, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, "test_visitor_speaker", visitor.test_speaker, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, "visitor_button", visitor.dispatch, schema=vol.Schema({}))
@@ -1010,7 +1011,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     "capture_groups", "replace_group_reference", "capture_3d_maps", "verify_archives",
                     "capture_layout_diagnostics", "resume_movie", "import_3d_maps", "verify_cloud_session",
                     "prepare_christmas_show", "prepare_countdown", "start_prepared_show", "start_countdown",
-                    "start_christmas_show", "stop_christmas_show", "start_countdown_test", "stop_countdown_test", "rescan_controllers", "refresh_movies", "match_visitor_colours", "test_visitor_speaker", "visitor_button", "configure_display", "display_flourish"):
+                    "start_christmas_show", "stop_christmas_show", "start_countdown_test", "stop_countdown_test", "rescan_controllers", "refresh_movies", "match_visitor_colours", "test_visitor_speaker", "visitor_button", "configure_display", "display_flourish", "stop_display_flourish"):
         hass.services.async_remove(DOMAIN, service)
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True
