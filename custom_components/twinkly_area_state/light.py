@@ -41,6 +41,7 @@ class Group:
         self.previous=None
         self.movies={}
         self.native_effect=None
+        self.last_movie=None
         self.native_brightness=255
         self._native_level_pct=None
         self.movie_paths={}
@@ -626,33 +627,52 @@ class Group:
 
     async def play_movie(self,effect,brightness):
         async with self.lock:
+            await self._play_movie_locked(effect,brightness)
+
+    async def scheduled_movie(self,expected,effect,brightness):
+        """Never revive an off group or overwrite a changed playback mode."""
+        async with self.lock:
+            if not self.native_effect or self.native_effect!=expected or self.active or self.error:
+                return False
             self.guard()
-            await self.validate()
-            await self.refresh_movies()
-            effect=self.resolve_movie(effect,self.movies)
-            if effect is None:
-                raise HomeAssistantError("Movie not present on every physical group member")
-            mac=self.master["mac"]
-            paths={mac:await self.movie_current_path(self.master)}
-            already_movie=bool(self.native_effect) and not self.active and not self.error
-            if self.active or self.error:
-                await self.finish_idle()
-            try:
-                await self.native_level(round(brightness*100/255))
-                if not already_movie or self.native_effect!=effect:
-                    await self.select_movie(paths,self.movies[effect])
-                if not already_movie:
-                    await self.mode("movie")
-            except BaseException:
-                self.native_effect=None
-                try:
-                    await self.mode("off")
-                finally:
+            if effect==expected:
+                if round(brightness*100/255)!=round(self.native_brightness*100/255):
+                    await self.native_level(round(brightness*100/255))
+                    self.native_brightness=brightness
                     self.notify_registered()
-                raise
-            self.native_effect=effect
-            self.native_brightness=brightness
-            self.notify_registered()
+            else:
+                await self._play_movie_locked(effect,brightness)
+            return True
+
+    async def _play_movie_locked(self,effect,brightness):
+        self.guard()
+        await self.validate()
+        await self.refresh_movies()
+        effect=self.resolve_movie(effect,self.movies)
+        if effect is None:
+            raise HomeAssistantError("Movie not present on every physical group member")
+        mac=self.master["mac"]
+        paths={mac:await self.movie_current_path(self.master)}
+        already_movie=bool(self.native_effect) and not self.active and not self.error
+        if self.active or self.error:
+            await self.finish_idle()
+        try:
+            await self.native_level(round(brightness*100/255))
+            if not already_movie or self.native_effect!=effect:
+                await self.select_movie(paths,self.movies[effect])
+            if not already_movie:
+                await self.mode("movie")
+        except BaseException:
+            self.native_effect=None
+            try:
+                await self.mode("off")
+            finally:
+                self.notify_registered()
+            raise
+        self.native_effect=effect
+        self.last_movie=effect
+        self.native_brightness=brightness
+        self.notify_registered()
 
     async def native_off(self):
         async with self.lock:
@@ -998,11 +1018,13 @@ class VirtualLight(LightEntity):
         return self.rgbw_color[:3]
     async def async_turn_on(self,**kwargs):
         if self.member["role"]=="none":
-            effect=kwargs.get("effect",self.group.native_effect if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) else None)
+            effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) and not self.group.active else None)
             if effect and effect.startswith("Movie: "):
                 await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
                 return
         await self.group.update(self.member,True,kwargs)
+        if self.member["role"]=="none" and any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
+            self.group.last_movie=None
     async def async_turn_off(self,**kwargs):
         if self.member["role"]=="none" and self.group.native_effect:
             await self.group.native_off()
@@ -1080,6 +1102,7 @@ class PhysicalGroupLight(LightEntity):
 
     def __init__(self,group,name):
         self.group=group
+        self.display_scheduler=None
         self._attr_unique_id="physical_group_"+group.master["uid"]
         self.entity_id="light.twinkly_"+slugify(name)
         self.show_key=self.entity_id
@@ -1114,15 +1137,29 @@ class PhysicalGroupLight(LightEntity):
         return self.group.state[self.group.master["mac"]][2][:3]
 
     async def async_turn_on(self,**kwargs):
-        effect=kwargs.get("effect",self.group.native_effect if "rgb_color" not in kwargs else None)
+        _LOGGER.info("Twinkly command entity=%s context=%s turn_on=%s", self.entity_id, getattr(getattr(self,"_context",None),"id",None), kwargs)
+        scheduler=getattr(self,"display_scheduler",None)
+        if scheduler:
+            scheduler.manual(self.entity_id,brightness="brightness" in kwargs)
+        effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)
+        if not effect and not kwargs and not self.group.active and self.group.movies and scheduler and scheduler.profile(self.entity_id).enabled:
+            effect=scheduler.profile(self.entity_id).next_movie(self.group.movies,None)
+        if scheduler and effect and effect.startswith("Movie: ") and not self.group.native_effect and "brightness" not in kwargs and scheduler.profile(self.entity_id).enabled:
+            kwargs["brightness"]=round(scheduler.profile(self.entity_id).brightness(scheduler.now())*255/100)
         if effect and effect.startswith("Movie: "):
-            await self.group.play_movie(effect,kwargs.get("brightness",self.brightness))
+            await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
         else:
             if effect in CHASE_EFFECTS and not self.group.chase_geometry(effect):
                 raise HomeAssistantError("Window Chase requires all six mapped windows")
             await update_together([(self.group,self.group.members)],True,kwargs)
+            if any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
+                self.group.last_movie=None
 
     async def async_turn_off(self,**kwargs):
+        _LOGGER.info("Twinkly command entity=%s context=%s turn_off", self.entity_id, getattr(getattr(self,"_context",None),"id",None))
+        scheduler=getattr(self,"display_scheduler",None)
+        if scheduler:
+            scheduler.manual(self.entity_id,off=True)
         if self.group.native_effect:
             await self.group.native_off()
         else:
@@ -1184,7 +1221,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 group.entities.extend(PaneLight(group,m,i) for m in members for i in range(DEFAULTS.get(" ".join(m["name"].casefold().split()),0)))
                 if len(members)>1:
                     name=items[0][2].get("name") or ("Front" if len(members)==15 else "Group "+uid[:8])
-                    group.entities.append(PhysicalGroupLight(group,name))
+                    entity=PhysicalGroupLight(group,name)
+                    entity.display_scheduler=ctx.get("display_scheduler")
+                    group.entities.append(entity)
                 try:
                     await group.refresh_movies()
                 except (HomeAssistantError,ValueError,KeyError,TypeError) as exc:

@@ -406,6 +406,11 @@ class VisitorColours:
 
     async def flourish(self):
         """Brief mapped chase, then the next shared stored movie on Front."""
+        scheduler = self.ctx.get("display_scheduler")
+        if scheduler is not None:
+            if self.permitted() and self.fallback_enabled:
+                await scheduler.flourish()
+            return
         show = self.ctx["show"]
         async with show._lifecycle_lock:
             if not self.permitted() or not self.fallback_enabled:
