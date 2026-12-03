@@ -13,15 +13,16 @@ validate = ns["validate_symphony_rehearsal"]
 
 
 class SilentRehearsalGateTests(unittest.TestCase):
-    def test_explicit_silent_low_power(self):
+    def test_silent_and_audible_low_power(self):
         for brightness in (1, 2, 10):
-            validate(dict(audio=False, brightness_pct=brightness,
-                          symphony_house=False, symphony_car=False))
+            for audio in (False, True):
+                validate(dict(audio=audio, brightness_pct=brightness,
+                              symphony_house=False, symphony_car=False))
 
     def test_reject_unsafe_or_ambiguous_settings(self):
         baseline = dict(audio=False, brightness_pct=2,
                         symphony_house=False, symphony_car=False)
-        for changes in (dict(audio=True), dict(audio=None), dict(audio=0),
+        for changes in (dict(audio=None), dict(audio=0),
                         dict(symphony_house=True), dict(symphony_car=True),
                         dict(brightness_pct=0), dict(brightness_pct=11),
                         dict(brightness_pct=True), dict(brightness_pct=2.5)):
