@@ -34,7 +34,8 @@ class SymphonyReadinessCard extends HTMLElement {
       const skipped = Array.isArray(r.optional_skipped) ? r.optional_skipped : [];
       result.textContent = [
         "Checked: " + new Date().toLocaleString(),
-        "Live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — development only"),
+        "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — audio/house/car not released"),
+        "Silent Twinkly-only rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
         "Season mapping: " + status(r.mapping_valid),
         "Controllers: " + (r.controllers ?? "Unknown") + " · LEDs: " + (r.leds ?? "Unknown") + " · Groups: " + (r.groups ?? "Unknown"),
         "Soundtrack: " + status(r.audio_available) + " · Duration: " + (r.duration_seconds ?? "Unknown") + " s",
