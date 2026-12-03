@@ -12,7 +12,8 @@
     "house:bar",
     "house:office",
     "house:landing",
-    "house:master_bedroom"
+    "house:master_bedroom",
+    "house:kitchen_disco"
   ],
   "sections": [
     {
@@ -29,7 +30,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -43,7 +45,8 @@
             "house:downstairs_loo",
             "house:bar",
             "house:office",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -69,7 +72,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -95,7 +99,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -138,6 +143,18 @@
           "brightness": 100
         },
         {
+          "at": 16,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            70,
+            140,
+            255
+          ],
+          "brightness": 70
+        },
+        {
           "at": 19,
           "targets": [
             "house:drive",
@@ -147,7 +164,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -173,7 +191,8 @@
             "house:downstairs_loo",
             "house:bar",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -199,7 +218,8 @@
             "house:downstairs_loo",
             "house:bar",
             "house:office",
-            "house:landing"
+            "house:landing",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -226,7 +246,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -239,7 +260,8 @@
             "house:downstairs_loo",
             "house:bar",
             "house:office",
-            "house:landing"
+            "house:landing",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -283,6 +305,18 @@
           "brightness": 90
         },
         {
+          "at": 38,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            190,
+            150,
+            255
+          ],
+          "brightness": 80
+        },
+        {
           "at": 46,
           "targets": [
             "house:drive",
@@ -309,6 +343,18 @@
           "brightness": 130
         },
         {
+          "at": 46,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            255,
+            155,
+            40
+          ],
+          "brightness": 80
+        },
+        {
           "at": 54,
           "targets": [
             "house:drive",
@@ -318,7 +364,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -344,7 +391,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -371,7 +419,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -385,7 +434,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -412,7 +462,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -426,7 +477,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -469,6 +521,18 @@
           "brightness": 120
         },
         {
+          "at": 74,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            255,
+            70,
+            50
+          ],
+          "brightness": 65
+        },
+        {
           "at": 78,
           "targets": [
             "house:drive",
@@ -477,7 +541,8 @@
             "house:hall",
             "house:downstairs_loo",
             "house:office",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -521,6 +586,18 @@
           "brightness": 120
         },
         {
+          "at": 82,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            255,
+            70,
+            50
+          ],
+          "brightness": 65
+        },
+        {
           "at": 86,
           "targets": [
             "house:drive",
@@ -529,7 +606,8 @@
             "house:hall",
             "house:downstairs_loo",
             "house:bar",
-            "house:office"
+            "house:office",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -573,6 +651,18 @@
           "brightness": 120
         },
         {
+          "at": 90,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            255,
+            70,
+            50
+          ],
+          "brightness": 65
+        },
+        {
           "at": 94,
           "targets": [
             "house:drive",
@@ -581,7 +671,8 @@
             "house:hall",
             "house:downstairs_loo",
             "house:office",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -625,6 +716,18 @@
           "brightness": 120
         },
         {
+          "at": 98,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            255,
+            70,
+            50
+          ],
+          "brightness": 65
+        },
+        {
           "at": 102,
           "targets": [
             "house:drive",
@@ -633,7 +736,8 @@
             "house:hall",
             "house:downstairs_loo",
             "house:bar",
-            "house:office"
+            "house:office",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -661,7 +765,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -675,7 +780,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -700,7 +806,8 @@
             "house:downstairs_loo",
             "house:bar",
             "house:office",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -724,7 +831,8 @@
             "house:front_door",
             "house:hall",
             "house:downstairs_loo",
-            "house:landing"
+            "house:landing",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -770,6 +878,18 @@
           "brightness": 100
         },
         {
+          "at": 154,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            150,
+            80,
+            255
+          ],
+          "brightness": 105
+        },
+        {
           "at": 166,
           "targets": [
             "house:lounge",
@@ -778,7 +898,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -805,7 +926,8 @@
             "house:downstairs_loo",
             "house:bar",
             "house:office",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -832,7 +954,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -848,6 +971,18 @@
             "house:office",
             "house:landing",
             "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            215,
+            155
+          ],
+          "brightness": 160
+        },
+        {
+          "at": 190,
+          "targets": [
+            "house:kitchen_disco"
           ],
           "rgb": [
             255,
@@ -877,6 +1012,18 @@
           "brightness": 145
         },
         {
+          "at": 198,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            220,
+            40,
+            35
+          ],
+          "brightness": 175
+        },
+        {
           "at": 206,
           "targets": [
             "house:drive",
@@ -897,6 +1044,18 @@
           "brightness": 145
         },
         {
+          "at": 206,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            35,
+            200,
+            85
+          ],
+          "brightness": 175
+        },
+        {
           "at": 214,
           "targets": [
             "house:drive",
@@ -908,6 +1067,18 @@
             "house:office",
             "house:landing",
             "house:master_bedroom"
+          ],
+          "rgb": [
+            255,
+            215,
+            155
+          ],
+          "brightness": 180
+        },
+        {
+          "at": 214,
+          "targets": [
+            "house:kitchen_disco"
           ],
           "rgb": [
             255,
@@ -943,6 +1114,18 @@
           "brightness": 90
         },
         {
+          "at": 222,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            150,
+            70,
+            255
+          ],
+          "brightness": 100
+        },
+        {
           "at": 232,
           "targets": [
             "house:lounge",
@@ -951,7 +1134,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         },
@@ -989,6 +1173,18 @@
           "brightness": 130
         },
         {
+          "at": 237,
+          "targets": [
+            "house:kitchen_disco"
+          ],
+          "rgb": [
+            255,
+            220,
+            160
+          ],
+          "brightness": 130
+        },
+        {
           "at": 239.8,
           "targets": [
             "house:drive",
@@ -999,7 +1195,8 @@
             "house:bar",
             "house:office",
             "house:landing",
-            "house:master_bedroom"
+            "house:master_bedroom",
+            "house:kitchen_disco"
           ],
           "off": true
         }
