@@ -41,6 +41,7 @@ class Group:
         self.previous=None
         self.movies={}
         self.native_effect=None
+        self.last_movie=None
         self.native_brightness=255
         self._native_level_pct=None
         self.movie_paths={}
@@ -651,6 +652,7 @@ class Group:
                     self.notify_registered()
                 raise
             self.native_effect=effect
+            self.last_movie=effect
             self.native_brightness=brightness
             self.notify_registered()
 
@@ -998,11 +1000,13 @@ class VirtualLight(LightEntity):
         return self.rgbw_color[:3]
     async def async_turn_on(self,**kwargs):
         if self.member["role"]=="none":
-            effect=kwargs.get("effect",self.group.native_effect if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) else None)
+            effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) and not self.group.active else None)
             if effect and effect.startswith("Movie: "):
                 await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
                 return
         await self.group.update(self.member,True,kwargs)
+        if self.member["role"]=="none" and any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
+            self.group.last_movie=None
     async def async_turn_off(self,**kwargs):
         if self.member["role"]=="none" and self.group.native_effect:
             await self.group.native_off()
@@ -1114,15 +1118,19 @@ class PhysicalGroupLight(LightEntity):
         return self.group.state[self.group.master["mac"]][2][:3]
 
     async def async_turn_on(self,**kwargs):
-        effect=kwargs.get("effect",self.group.native_effect if "rgb_color" not in kwargs else None)
+        _LOGGER.info("Twinkly command entity=%s context=%s turn_on=%s", self.entity_id, getattr(getattr(self,"_context",None),"id",None), kwargs)
+        effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)
         if effect and effect.startswith("Movie: "):
-            await self.group.play_movie(effect,kwargs.get("brightness",self.brightness))
+            await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
         else:
             if effect in CHASE_EFFECTS and not self.group.chase_geometry(effect):
                 raise HomeAssistantError("Window Chase requires all six mapped windows")
             await update_together([(self.group,self.group.members)],True,kwargs)
+            if any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
+                self.group.last_movie=None
 
     async def async_turn_off(self,**kwargs):
+        _LOGGER.info("Twinkly command entity=%s context=%s turn_off", self.entity_id, getattr(getattr(self,"_context",None),"id",None))
         if self.group.native_effect:
             await self.group.native_off()
         else:
