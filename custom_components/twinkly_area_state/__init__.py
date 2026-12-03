@@ -657,16 +657,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
 
     async def capture_groups(call: ServiceCall):
+        from .group_reference import recapture_reference
+        from homeassistant.exceptions import HomeAssistantError
+        overwrite = call.data.get("overwrite", False)
+        uid = call.data.get("group_uid")
+        uid = uid.strip().lower() if uid is not None else None
+        if overwrite and not uid:
+            raise HomeAssistantError("Overwrite requires a specific group UUID")
         async with lock:
             live = await collect("capture-groups-local")
-            records = _capture_local_groups(live, call.data.get("group_uid"))
+            records = _capture_local_groups(live, uid)
             data = await store.async_load() or {}
             archives = data.setdefault("_area_manager", {"maps_3d": {}, "groups": {}})
-            saved = archives.setdefault("groups", {})
-            for uid, record in records.items():
-                if uid in saved and digest(saved[uid]) != digest(record):
-                    raise ValueError("Existing captured group " + uid + " differs; refusing overwrite")
-                saved.setdefault(uid, record)
+            recapture_reference(archives, records, uid, overwrite, datetime.now(timezone.utc).isoformat())
             await store.async_save(data)
             ctx = hass.data[DOMAIN][entry.entry_id]
             for group in ctx.get("virtual_groups", []):
@@ -868,7 +871,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.services.async_register(DOMAIN, "capture_layout_diagnostics", capture_layout_diagnostics)
     hass.services.async_register(DOMAIN, "capture_groups", capture_groups,
-                                 schema=vol.Schema({vol.Optional("group_uid"): str}))
+                                 schema=vol.Schema({vol.Optional("group_uid"): str,
+                                                    vol.Optional("overwrite", default=False): bool}))
     hass.services.async_register(DOMAIN, "replace_group_reference", replace_group_reference,
         schema=vol.Schema({vol.Required("confirmation"): str}))
     hass.services.async_register(DOMAIN, "capture_3d_maps", capture_3d_maps)
