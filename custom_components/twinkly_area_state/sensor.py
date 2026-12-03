@@ -10,6 +10,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities = [ChristmasShowStatus(entry.entry_id, ctx["show"])]
     if "soak" in ctx:
         entities.append(NetworkSoakStatus(entry.entry_id, ctx["soak"]))
+    if "display_scheduler" in ctx:
+        entities.append(DisplayStatus(entry.entry_id, ctx["display_scheduler"]))
     async_add_entities(entities)
 
 
@@ -77,3 +79,42 @@ class NetworkSoakStatus(SensorEntity):
                 "requests": sum(r["requests"] for r in s.summary),
                 "errors": sum(r["errors"] for r in s.summary),
                 "results": s.summary, "report": s.report, "last_error": s.error}
+
+
+class DisplayStatus(SensorEntity):
+    """Expose per-group schedule, actual playback and configuration."""
+    _attr_has_entity_name = True
+    _attr_name = "Display status"
+    _attr_icon = "mdi:string-lights"
+    _attr_should_poll = True
+
+    def __init__(self, entry_id, scheduler):
+        self.scheduler = scheduler
+        self._attr_unique_id = f"{entry_id}_display_status"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry_id)}, name="Twinkly Area Manager",
+            manufacturer="Community", model="Area capture and verification")
+
+    @property
+    def native_value(self):
+        return "idle" if self.scheduler.idle() else "suspended"
+
+    @property
+    def extra_state_attributes(self):
+        from dataclasses import asdict
+        from time import monotonic
+        scheduler = self.scheduler
+        now, clock = scheduler.now(), monotonic()
+        return {"displays": {
+            key: {
+                "mode": scheduler.state(key)["mode"],
+                "movie": group.native_effect,
+                "brightness_pct": round(group.native_brightness * 100 / 255) if group.native_effect else None,
+                "scheduled_brightness_pct": scheduler.profile(key).brightness(now),
+                "next_movie_seconds": max(0, round(scheduler.state(key)["next"] - clock)),
+                "flourish_remaining_seconds": max(0, round(scheduler.state(key)["until"] - clock)),
+                "override_remaining_seconds": max(0, round(scheduler.state(key)["override"] - clock)),
+                "available_movies": sorted(group.movies),
+                "profile": asdict(scheduler.profile(key)),
+            } for key, group in scheduler.groups()
+        }}
