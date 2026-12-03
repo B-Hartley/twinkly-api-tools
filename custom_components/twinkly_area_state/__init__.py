@@ -964,7 +964,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     scheduler = ctx["display_scheduler"] = DisplayScheduler(hass, ctx, Store(hass, 1, f"{DOMAIN}.display.{entry.entry_id}"))
     await scheduler.load()
     hass.services.async_register(DOMAIN, "configure_display", scheduler.configure, schema=vol.Schema({vol.Required("entity_id"): str, vol.Required("profile"): dict}))
-    hass.services.async_register(DOMAIN, "display_flourish", scheduler.flourish, schema=vol.Schema({vol.Optional("entity_id"): str}))
+    hass.services.async_register(DOMAIN, "display_flourish", scheduler.flourish, schema=vol.Schema({vol.Optional("entity_id"): str, vol.Optional("flourish"): str}))
     hass.services.async_register(DOMAIN, "match_visitor_colours", visitor.run, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, "test_visitor_speaker", visitor.test_speaker, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, "visitor_button", visitor.dispatch, schema=vol.Schema({}))
