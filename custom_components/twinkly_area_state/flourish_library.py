@@ -73,3 +73,17 @@ def frame(member, zones, name, palette, elapsed, duration, brightness):
                 start = i * member["width"]
                 out[start:start + member["width"]] = pixel
     return bytes(out)
+
+
+def member_frame(group, member, zones, name, palette, elapsed, duration, brightness):
+    """The exact live/preview rendering path, including mapped countdown masks."""
+    elapsed = max(0, elapsed)
+    if name == "Countdown":
+        if elapsed < 5:
+            digit = max(1, 5-int(elapsed))
+            mask = group.patterns[member["mac"]].get("Countdown "+str(digit))
+            return (bytes(round(c*brightness/255) for c in mask) if mask
+                    else bytes(member["led_count"]*member["width"]))
+        return frame(member, zones_for(group, "Grand illumination"), "Grand illumination",
+                     palette, elapsed-5, max(1,duration-5), brightness)
+    return frame(member, zones, name, palette, elapsed, duration, brightness)
