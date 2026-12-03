@@ -100,12 +100,15 @@ class DisplayScheduler:
             return False
         target = call.data.get("entity_id") if call else None
         now = self.now()
+        requested = call.data.get("flourish") if call else None
+        if requested and requested not in DURATIONS:
+            raise ValueError("Unknown custom flourish")
         started = False
         for key, group in self.groups():
             p = self.profile(key)
-            if (target is None or target == key) and p.enabled and p.permits_flourish(now) and group.native_effect and not self.daylight_blocked(key):
+            if (target is None or target == key) and p.enabled and p.permits_flourish(now) and (group.native_effect or self.state(key).get("custom")) and not self.daylight_blocked(key):
                 self.state(key).update(until=monotonic() + p.flourish_seconds, next=0)
-                self.state(key)["requested_flourish"] = call.data.get("flourish") if call else None
+                self.state(key)["requested_flourish"] = requested
                 started = True
         self.notify()
         if call and not started:
@@ -153,12 +156,12 @@ class DisplayScheduler:
                 exciting = clock < state["until"] and p.permits_flourish(now)
                 mode = "flourish" if exciting else "normal"
                 if exciting and clock >= state["next"] and hasattr(group, "begin_flourish"):
-                    options = {name: zones_for(group, name) for name in DURATIONS}
+                    options = {name: zones_for(group, name) for name in p.custom_flourishes}
                     options = {name: zones for name, zones in options.items() if zones}
                     requested = state.pop("requested_flourish", None)
                     name = requested if requested in options else choose(options, state.get("last_flourish"))
                     if name:
-                        palette = choose(PALETTES, state.get("last_palette"))
+                        palette = choose(p.palettes or tuple(PALETTES), state.get("last_palette"))
                         duration = min(DURATIONS[name], state["until"]-clock)
                         previous_level = group.native_brightness
                         try:
