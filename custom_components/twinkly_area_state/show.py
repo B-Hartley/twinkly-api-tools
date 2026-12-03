@@ -34,9 +34,9 @@ DEFAULT_OPTIONS = {"audio": True, "audio_base": "", "brightness_pct": 2,
 
 
 def validate_symphony_rehearsal(options):
-    """Only explicitly silent, low-power Twinkly rehearsal is released."""
-    if options.get("audio") is not False:
-        raise HomeAssistantError("Symphony audio is not released; explicitly set audio: false")
+    """Only low-power Twinkly rehearsal with an explicit audio choice is released."""
+    if type(options.get("audio")) is not bool:
+        raise HomeAssistantError("Choose audio: true or audio: false for Symphony rehearsal")
     if options.get("symphony_house") or options.get("symphony_car"):
         raise HomeAssistantError("First Symphony rehearsals are Twinkly-only; disable house and car participation")
     brightness = options.get("brightness_pct")
@@ -306,7 +306,7 @@ class Show:
         return {"name":"The Great Christmas Symphony","variant":"symphony",
                 "targets":targets,"sections":sections,
                 "speaker":"media_player.sonos_move",
-                "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":False},
+                "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":True},
                 "_prepared_orchestra":score,
                 "_season_identity":(saved["active"], profile["revision"],
                                     profile["fingerprint"], profile["physical_fingerprint"]),
@@ -344,7 +344,13 @@ class Show:
                 lambda: json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8")))
         build_timeline(plan)
         entities = self.resolve(plan)
-        self.audio_ready(plan, options)
+        audio_url = self.audio_ready(plan, options)
+        if variant == "symphony" and audio_url:
+            from .symphony_audio_release import verify_installed_audio
+            try:
+                await self.hass.async_add_executor_job(verify_installed_audio, self.hass.config.path("www"), audio_url)
+            except (ValueError, OSError) as exc:
+                raise HomeAssistantError("Symphony soundtrack verification failed: " + str(exc)) from exc
         if self.ctx.get("soak"):
             await self.ctx["soak"].stop()
         house = None

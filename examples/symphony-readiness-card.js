@@ -34,11 +34,12 @@ class SymphonyReadinessCard extends HTMLElement {
       const skipped = Array.isArray(r.optional_skipped) ? r.optional_skipped : [];
       result.textContent = [
         "Checked: " + new Date().toLocaleString(),
-        "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — audio/house/car not released"),
+        "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — house/car not released"),
         "Silent Twinkly-only rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
         "Season mapping: " + status(r.mapping_valid),
         "Controllers: " + (r.controllers ?? "Unknown") + " · LEDs: " + (r.leds ?? "Unknown") + " · Groups: " + (r.groups ?? "Unknown"),
-        "Soundtrack: " + status(r.audio_available) + " · Duration: " + (r.duration_seconds ?? "Unknown") + " s",
+        "Audible Twinkly-only rehearsal: " + (r.audible_rehearsal_available === true ? "Available after installed MP3 checksum and Sonos checks" : "Not available with these options"),
+        "Released soundtrack: " + status(r.audio_available) + " · Duration: " + (r.duration_seconds ?? "Unknown") + " s",
         "Sonos readiness: " + status(r.speaker_ready),
         "House lights: " + (house ? (rooms.length ? rooms.map(([name,count])=>name.replace(/^house:/,"")+": "+count).join(", ") : "No resolved rooms") : "Not requested"),
         ...(house ? ["House scenes: " + (r.house_scenes ?? "Unknown"), ...warnings.map(w=>"Warning: "+String(w))] : []),

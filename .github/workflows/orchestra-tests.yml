@@ -50,4 +50,5 @@ jobs:
           node --check examples/symphony-preview-card.js
           node --check examples/symphony-frame-adapter.js
           node --check examples/display-settings-card.js
+          node --check examples/symphony-readiness-card.js
 
