@@ -33,6 +33,17 @@ DEFAULT_OPTIONS = {"audio": True, "audio_base": "", "brightness_pct": 2,
                    "house_brightness_pct": 100, "volume": 0.05, "offset_ms": 0}
 
 
+def validate_symphony_rehearsal(options):
+    """Only explicitly silent, low-power Twinkly rehearsal is released."""
+    if options.get("audio") is not False:
+        raise HomeAssistantError("Symphony audio is not released; explicitly set audio: false")
+    if options.get("symphony_house") or options.get("symphony_car"):
+        raise HomeAssistantError("First Symphony rehearsals are Twinkly-only; disable house and car participation")
+    brightness = options.get("brightness_pct")
+    if type(brightness) is not int or not 1 <= brightness <= 10:
+        raise HomeAssistantError("Symphony rehearsal brightness must be between 1 and 10 percent")
+
+
 def twinkly_plan(plan):
     """Give the native scene engine only its own targets and cues."""
     return {**plan,
@@ -322,13 +333,9 @@ class Show:
         if variant != "symphony" and (options["symphony_house"] or options["symphony_car"]):
             raise HomeAssistantError("Symphony options require the Symphony programme")
         if variant == "symphony" and kind == "show":
-            plan = await self._symphony_plan(include_house=options["symphony_house"])
-            plan["symphony_car"] = options["symphony_car"]
-            build_timeline(plan)
-            if options["symphony_house"]:
-                HouseLights(self.hass).resolve(plan)
-            # Preflight is implemented, but physical playback is not released.
-            raise HomeAssistantError("Symphony mapping validated; live playback is not released")
+            validate_symphony_rehearsal(options)
+            plan = await self._symphony_plan(include_house=False)
+            plan["symphony_car"] = False
         else:
             if variant not in SHOW_VARIANTS:
                 raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))

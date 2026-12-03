@@ -342,6 +342,8 @@ async def websocket_symphony_preflight(hass, connection, msg):
         connection.send_result(msg["id"], {
             "mapping_valid": True,
             "live_released": False,
+            "silent_rehearsal_available": not include_house and not include_car,
+            "silent_rehearsal_max_brightness_pct": 10,
             "audio_available": plan["soundtrack"]["available"],
             "duration_seconds": plan["soundtrack"]["duration"],
             "controllers": len(score.season.controllers),
