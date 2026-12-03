@@ -120,6 +120,7 @@ class DisplayStatus(SensorEntity):
                 "movie": group.native_effect,
                 "active_flourish": scheduler.state(key).get("last_flourish") if getattr(group, "flourish_render", None) else None,
                 "active_palette": scheduler.state(key).get("last_palette") if getattr(group, "flourish_render", None) else None,
+                "group_uid": (next(iter({m.get("uid") for m in group.members})) if group.members and len({m.get("uid") for m in group.members}) == 1 else None),
                 "available_flourishes": [name for name in DURATIONS if zones_for(group, name)],
                 "available_palettes": list(PALETTES),
                 "daylight_blocked": scheduler.state(key).get("daylight_block", scheduler.state(key).get("daylight_candidate", False)),

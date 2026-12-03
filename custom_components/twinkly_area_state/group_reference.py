@@ -35,3 +35,22 @@ def replace_reference(archives, uid, record, stamp):
             raise ValueError("Existing reference topology differs")
         archives.setdefault("group_replacement_backups",{}).setdefault(stamp,{})[uid]=previous
     groups[uid]=record
+
+
+def recapture_reference(archives, records, group_uid, overwrite, stamp):
+    """Commit only a validated, explicitly selected group; preserve old references."""
+    if overwrite and (not group_uid or set(records) != {group_uid}):
+        raise ValueError("Overwrite requires exactly one selected group UUID")
+    groups = archives.setdefault("groups", {})
+    for uid, record in records.items():
+        previous = groups.get(uid)
+        if previous is not None and previous != record and not overwrite:
+            raise ValueError("Existing captured group " + uid + " differs; recapture with overwrite")
+    for uid, record in records.items():
+        if overwrite:
+            previous = groups.get(uid)
+            if previous is not None and previous != record:
+                archives.setdefault("group_replacement_backups", {}).setdefault(stamp, {})[uid] = previous
+            groups[uid] = record
+        else:
+            groups.setdefault(uid, record)

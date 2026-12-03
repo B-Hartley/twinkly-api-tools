@@ -42,6 +42,18 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const d=this.display;
     const title=document.createElement("h4");title.textContent="Flourish simulator";panel.append(title);
     const hint=document.createElement("div");hint.className="hint";hint.textContent="Browser preview of the saved 2D LED map. Works outside display hours; never controls the physical lights.";panel.append(hint);
+    const recapture=document.createElement("button");recapture.type="button";recapture.textContent="Recapture / update group map";
+    recapture.disabled=!d.group_uid;panel.append(recapture);
+    const captureStatus=document.createElement("div");captureStatus.className="hint";panel.append(captureStatus);
+    recapture.onclick=async()=>{
+      if(!d.group_uid||!window.confirm("Recapture this group's current 2D map? The previous archive will be retained. Stop the show and managed lighting first."))return;
+      this.stopPreview();recapture.disabled=true;captureStatus.textContent="Capturing current group map...";
+      try{
+        await this._hass.callService("twinkly_area_state","capture_groups",{group_uid:d.group_uid,overwrite:true});
+        captureStatus.textContent="Group map updated. Try Play preview.";
+      }catch(e){captureStatus.textContent="Capture failed: "+(e.message||String(e));}
+      finally{recapture.disabled=false;}
+    };
     const controls=document.createElement("div");controls.className="fields";panel.append(controls);
     const select=(label,options)=>{
       const l=document.createElement("label");l.textContent=label;

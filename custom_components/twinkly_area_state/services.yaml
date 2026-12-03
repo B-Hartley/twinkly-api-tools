@@ -1,6 +1,6 @@
 capture_groups:
   name: Capture live group(s)
-  description: Save immutable local 2D group geometry and uploaded movie metadata. Requires full master/slave group and does not write to lights. Cloud Area is verified only by the separate CLI.
+  description: Save local 2D group geometry and uploaded movie metadata. Requires full master/slave group and does not write to lights. Cloud Area is verified only by the separate CLI.
   fields:
     group_uid:
       name: Group UUID
@@ -380,6 +380,12 @@ start_countdown_test:
 stop_countdown_test:
   name: Stop countdown test
   description: Stop the shared show session, its audio and lights.
+    overwrite:
+      name: Update existing selected group map
+      description: Requires a specific group UUID. Retains the old reference as a backup before replacing it with a complete validated live capture.
+      default: false
+      selector:
+        boolean:
 
 replace_group_reference:
   name: Replace verified 2D group reference
