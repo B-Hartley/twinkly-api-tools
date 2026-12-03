@@ -30,7 +30,91 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const note=this.shadowRoot.querySelector(".flourish-hours");
     if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+p.flourish_start+"–"+p.flourish_end+".";
   }
+  stopPreview() {
+    this.previewGeneration=(this.previewGeneration||0)+1;
+    clearTimeout(this.previewTimer);
+    this.previewTimer=null;
+  }
+  disconnectedCallback(){this.stopPreview();}
+  buildPreview() {
+    const panel=this.shadowRoot.querySelector(".preview");
+    if(!panel)return;
+    const d=this.display;
+    const title=document.createElement("h4");title.textContent="Flourish simulator";panel.append(title);
+    const hint=document.createElement("div");hint.className="hint";hint.textContent="Browser preview of the saved 2D LED map. Works outside display hours; never controls the physical lights.";panel.append(hint);
+    const controls=document.createElement("div");controls.className="fields";panel.append(controls);
+    const select=(label,options)=>{
+      const l=document.createElement("label");l.textContent=label;
+      const el=document.createElement("select");el.style.minHeight="0";
+      for(const name of options){const o=document.createElement("option");o.textContent=name;o.value=name;el.append(o);}
+      l.append(el);controls.append(l);return el;
+    };
+    const names=d.available_flourishes||[],palettes=d.available_palettes||[];
+    const effect=select("Preview flourish",["Random",...names]);
+    const palette=select("Preview palette",["Random",...palettes]);
+    const levelLabel=document.createElement("label");levelLabel.textContent="Preview brightness (%)";
+    const level=document.createElement("input");level.type="number";level.min="1";level.max="100";level.value=d.profile.flourish_brightness||100;levelLabel.append(level);controls.append(levelLabel);
+    const play=document.createElement("button");play.type="button";play.textContent="Play preview";panel.append(play);
+    const stop=document.createElement("button");stop.type="button";stop.textContent="Stop preview";panel.append(stop);
+    const canvas=document.createElement("canvas");canvas.width=800;canvas.height=400;canvas.style.cssText="width:100%;height:auto;background:#090d17;border-radius:8px;display:block;margin-top:10px";panel.append(canvas);
+    const status=document.createElement("div");status.className="hint";status.setAttribute("role","status");panel.append(status);
+    const context=canvas.getContext("2d");
+    const clear=()=>{context.fillStyle="#090d17";context.fillRect(0,0,canvas.width,canvas.height);};
+    clear();
+    const pick=(options,previous)=>{const eligible=options.filter(x=>x!==previous);const list=eligible.length?eligible:options;return list[Math.floor(Math.random()*list.length)];};
+    stop.onclick=()=>{this.stopPreview();clear();status.textContent="Preview stopped.";play.disabled=!names.length||!palettes.length;};
+    play.disabled=!names.length||!palettes.length;
+    play.onclick=async()=>{
+      this.stopPreview();clear();
+      const generation=this.previewGeneration;
+      const name=effect.value==="Random"?pick(names,this.lastPreviewName):effect.value;
+      const color=palette.value==="Random"?pick(palettes,this.lastPreviewPalette):palette.value;
+      const brightness=Number(level.value);
+      if(!Number.isInteger(brightness)||brightness<1||brightness>100){status.textContent="Enter brightness from 1 to 100.";return;}
+      this.lastPreviewName=name;this.lastPreviewPalette=color;
+      play.disabled=true;
+      let start=0, duration=0, projected=null;
+      const next=async()=>{
+        if(generation!==this.previewGeneration||!this.isConnected)return;
+        try{
+          status.textContent=name+" · "+color+" · loading frames…";
+          const data=await this._hass.callWS({type:"twinkly_area_state/flourish_preview",entity_id:this.config.entity,flourish:name,palette:color,brightness,start,count:10});
+          if(generation!==this.previewGeneration||!this.isConnected)return;
+          if(data.format!=="RGB"||data.fps!==10||data.start!==start||data.frames?.length!==10||!Array.isArray(data.points)||!data.points.length||data.points.length>6000||!data.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))||!Number.isInteger(data.duration)||data.duration<1||data.duration>30)throw Error("Invalid mapped preview response");
+          duration=data.duration;
+          if(!projected){
+            const xs=data.points.map(p=>p[0]),ys=data.points.map(p=>p[1]);
+            const left=Math.min(...xs),bottom=Math.min(...ys),right=Math.max(...xs),top=Math.max(...ys);
+            const scale=Math.min((canvas.width-30)/Math.max(right-left,1e-6),(canvas.height-30)/Math.max(top-bottom,1e-6));
+            projected=data.points.map(([x,y])=>[(canvas.width-(right-left)*scale)/2+(x-left)*scale,(canvas.height-(top-bottom)*scale)/2+(top-y)*scale]);
+          }
+          const frames=data.frames.map(encoded=>Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)));
+          if(frames.some(f=>f.length!==projected.length*3))throw Error("Invalid preview RGB frame");
+          let i=0;
+          const draw=()=>{
+            if(generation!==this.previewGeneration||!this.isConnected)return;
+            clear();
+            const f=frames[i];
+            for(let k=0;k<projected.length;k++){
+              const [x,y]=projected[k],r=f[k*3],g=f[k*3+1],b=f[k*3+2];
+              context.fillStyle=r||g||b?"rgb("+r+","+g+","+b+")":"#202635";
+              context.fillRect(x-1.5,y-1.5,3,3);
+            }
+            status.textContent=name+" · "+color+" · "+((start+i)/10).toFixed(1)+" / "+duration+" s";
+            i++;
+            if(i<frames.length){this.previewTimer=setTimeout(draw,100);return;}
+            start+=frames.length;
+            if(start<duration*10)this.previewTimer=setTimeout(next,100);
+            else{status.textContent=name+" · "+color+" · preview complete";play.disabled=false;}
+          };
+          draw();
+        }catch(e){if(generation===this.previewGeneration){status.textContent="Preview unavailable: "+(e.message||String(e));play.disabled=false;}}
+      };
+      await next();
+    };
+  }
   render() {
+    this.stopPreview();
     const p = this.display.profile;
     this.renderedProfile = JSON.stringify(p);
     const root = this.shadowRoot;
@@ -48,7 +132,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="flourish-hours hint"></div><form></form><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     const form = root.querySelector("form");
     const fields = {};
@@ -121,6 +205,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Discard changes";cancel.disabled=true;form.append(cancel);
     const message=root.querySelector(".message");
     this.updateStatus();
+    this.buildPreview();
     form.addEventListener("input",()=>{this.dirty=true;save.disabled=false;cancel.disabled=false;message.textContent="Unsaved changes";});
     form.addEventListener("change",()=>{this.dirty=true;save.disabled=false;cancel.disabled=false;});
     cancel.onclick=()=>{this.dirty=false;this.render();};
