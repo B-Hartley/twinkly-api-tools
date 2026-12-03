@@ -122,6 +122,20 @@ class DisplayScheduler:
             for key, group in self.groups():
                 p, state = self.profile(key), self.state(key)
                 blocked = self.daylight_blocked(key)
+                render = getattr(group, "flourish_render", None)
+                if state.get("custom") is not None:
+                    if not render or render[0] is not state["custom"]:
+                        state.update(custom=None, until=0, next=0)
+                        continue
+                    if blocked or not p.enabled or not p.permits_flourish(now) or clock >= min(state["custom_end"], state["until"]):
+                        level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
+                        await group.end_flourish(state["custom"], level, restore=not blocked)
+                        state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
+                        if blocked:
+                            state["until"] = 0
+                    else:
+                        state["mode"] = "flourish"
+                    continue
                 if blocked and group.native_effect:
                     await group.native_off()
                     state.update(until=0, next=0, mode="daylight")
@@ -138,6 +152,26 @@ class DisplayScheduler:
                         state.update(until=clock + p.hourly_seconds, next=0)
                 exciting = clock < state["until"] and p.permits_flourish(now)
                 mode = "flourish" if exciting else "normal"
+                if exciting and clock >= state["next"] and hasattr(group, "begin_flourish"):
+                    options = {name: zones_for(group, name) for name in DURATIONS}
+                    options = {name: zones for name, zones in options.items() if zones}
+                    requested = state.pop("requested_flourish", None)
+                    name = requested if requested in options else choose(options, state.get("last_flourish"))
+                    if name:
+                        palette = choose(PALETTES, state.get("last_palette"))
+                        duration = min(DURATIONS[name], state["until"]-clock)
+                        previous_level = group.native_brightness
+                        try:
+                            token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100))
+                        except Exception:
+                            _LOGGER.exception("Custom flourish failed for %s", key)
+                            state.update(until=0, next=clock+60)
+                            continue
+                        if token is not None:
+                            state.update(custom=token, custom_end=clock+duration,
+                                         custom_previous_level=previous_level,
+                                         last_flourish=name, last_palette=palette, mode="flourish")
+                            continue
                 changed = mode != state["mode"]
                 current = group.native_effect
                 effect = current
