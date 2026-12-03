@@ -313,6 +313,7 @@ class Group:
 
     async def finish_idle(self):
         """Called under lock after committing the last off request."""
+        self.flourish_render=None
         self.active=False
         if self.task:
             self.task.cancel()
@@ -380,6 +381,44 @@ class Group:
             self.close_udp()
             raise
 
+    async def begin_flourish(self, expected, name, zones, palette, duration, brightness):
+        """Own the existing RT stream only while the expected movie is playing."""
+        async with self.lock:
+            if self.native_effect != expected or not expected or self.active or self.error:
+                return None
+            self.guard()
+            token = object()
+            previous = (expected, self.native_brightness)
+            try:
+                await self.prepare_start()
+                self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
+                self.state = {k: (True, brightness, (255,255,255,0)) for k in self.state}
+                self.effects = {k: "Solid" for k in self.effects}
+                self.pane_overrides.clear()
+                await self.mode("rt")
+                await self.send()
+                self.active = True
+                self.task = self.hass.async_create_background_task(self.run(), "Twinkly flourish frames")
+                self.notify()
+                return token
+            except BaseException:
+                self.flourish_render = None
+                await self.finish_idle()
+                raise
+
+    async def end_flourish(self, token, brightness, restore=True):
+        async with self.lock:
+            render = getattr(self, "flourish_render", None)
+            if not render or render[0] is not token:
+                return False
+            self.flourish_render = None
+            previous = render[-1][0]
+            if restore and self.active and not self.error:
+                await self._play_movie_locked(previous, brightness)
+            elif self.active or self.error:
+                await self.finish_idle()
+            return True
+
     async def send_member(self,m,now):
         self.guard_wire()
         if time.monotonic()>=self.expiry.get(m["mac"],0):
@@ -417,6 +456,21 @@ class Group:
                 for k,j in enumerate(indices):
                     frame[j*m["width"]:(j+1)*m["width"]]=zone[k*m["width"]:(k+1)*m["width"]]
             frame=bytes(frame)
+        render = getattr(self, "flourish_render", None)
+        if render:
+            from .flourish_library import frame as flourish_frame
+            _, name, zones, palette, start, duration, level, _ = render
+            elapsed = max(0, now-start)
+            if name == "Countdown":
+                if elapsed < 5:
+                    digit = max(1, 5-int(elapsed))
+                    mask = self.patterns[m["mac"]].get("Countdown "+str(digit))
+                    frame = bytes(round(c*level/255) for c in mask) if mask else bytes(m["led_count"]*m["width"])
+                else:
+                    from .flourish_library import zones_for
+                    frame = flourish_frame(m, zones_for(self, "Grand illumination"), "Grand illumination", palette, elapsed-5, max(1,duration-5), level)
+            else:
+                frame = flourish_frame(m, zones, name, palette, elapsed, duration, level)
         if m["role"] != "none":
             # Return local pixels; send() transmits complete group waves.
             return frame
@@ -646,6 +700,7 @@ class Group:
 
     async def _play_movie_locked(self,effect,brightness):
         self.guard()
+        self.flourish_render=None
         await self.validate()
         await self.refresh_movies()
         effect=self.resolve_movie(effect,self.movies)
@@ -703,6 +758,7 @@ class Group:
         mac=m["mac"]
         async with self.lock:
             self.guard()
+            self.flourish_render=None
             if mac not in self.pane_maps:
                 raise HomeAssistantError("Capture a valid pane map first")
             if not on and not self.active:
@@ -809,6 +865,7 @@ async def update_together(targets,on,kwargs,combined=False):
     async with targets[0][0].lock:
         for group, _ in targets:
             group.guard()
+            group.flourish_render=None
         targets=[(g,members) for g,members in targets if on or g.active or g.error]
         if not targets:
             return
@@ -1133,12 +1190,20 @@ class PhysicalGroupLight(LightEntity):
         return self.group.native_brightness if self.group.native_effect else round(sum(s[1] for s in self.group.state.values())/len(self.group.members))
 
     @property
+    def color_mode(self):
+        return ColorMode.RGB
+
+    @property
     def rgb_color(self):
+        if self.group.native_effect:
+            return None
         return self.group.state[self.group.master["mac"]][2][:3]
 
     async def async_turn_on(self,**kwargs):
         _LOGGER.info("Twinkly command entity=%s context=%s turn_on=%s", self.entity_id, getattr(getattr(self,"_context",None),"id",None), kwargs)
         scheduler=getattr(self,"display_scheduler",None)
+        if scheduler and not self.is_on and scheduler.idle() and scheduler.daylight_blocked(self.entity_id):
+            raise HomeAssistantError("Display blocked by outdoor daylight; adjust Display Settings to override")
         if scheduler:
             scheduler.manual(self.entity_id,brightness="brightness" in kwargs)
         effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)

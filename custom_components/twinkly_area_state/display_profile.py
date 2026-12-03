@@ -15,6 +15,10 @@ def minute(value):
 @dataclass(frozen=True)
 class DisplayProfile:
     enabled: bool = True
+    daylight_enabled: bool = True
+    daylight_sensor: str = "sensor.drive_illuminance"
+    daylight_lux: int = 5
+    daylight_minutes: int = 5
     morning_start: str = "05:30"
     morning_peak: str = "07:30"
     evening_start: str = "16:00"
@@ -34,8 +38,18 @@ class DisplayProfile:
     override_minutes: int = 60
     movies: tuple = ()
     flourish_movies: tuple = ()
+    custom_flourishes: tuple = ("Window pane chase", "Bush chase", "Grand illumination", "Candy cane", "Christmas magic", "Countdown")
+    palettes: tuple = ()
 
     def __post_init__(self):
+        if type(self.daylight_enabled) is not bool or not isinstance(self.daylight_sensor, str) or not self.daylight_sensor.startswith("sensor."):
+            raise ValueError("Invalid daylight sensor or enable setting")
+        if type(self.daylight_lux) is not int or not 1 <= self.daylight_lux <= 100000 or type(self.daylight_minutes) is not int or not 1 <= self.daylight_minutes <= 60:
+            raise ValueError("Invalid daylight threshold or delay")
+        from .flourish_library import DURATIONS, PALETTES
+        for values, allowed in ((self.custom_flourishes, DURATIONS), (self.palettes, PALETTES)):
+            if not isinstance(values, (tuple, list)) or any(not isinstance(v, str) or v not in allowed for v in values):
+                raise ValueError("Invalid custom flourish or palette")
         points = [minute(t) for t in (self.morning_start, self.morning_peak,
                                      self.evening_start, self.evening_end)]
         if points != sorted(set(points)):

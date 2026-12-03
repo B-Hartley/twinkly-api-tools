@@ -2,10 +2,14 @@ import importlib.util
 import pathlib
 import sys
 import unittest
+import types
 from datetime import datetime
 
 path = pathlib.Path(__file__).resolve().parents[1] / "custom_components/twinkly_area_state/display_profile.py"
-spec = importlib.util.spec_from_file_location("display_profile_test_module", path)
+package = types.ModuleType("_display_profile_test")
+package.__path__ = [str(path.parent)]
+sys.modules[package.__name__] = package
+spec = importlib.util.spec_from_file_location("_display_profile_test.display_profile", path)
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
