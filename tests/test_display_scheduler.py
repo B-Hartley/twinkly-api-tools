@@ -84,3 +84,34 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191)
         self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128)
+
+    async def test_daylight_resume_and_manual_off(self):
+        async def off():
+            self.front.native_effect = None
+        async def play(movie, level):
+            self.front.native_effect = movie
+        self.front.native_off = AsyncMock(side_effect=off)
+        self.front.play_movie = AsyncMock(side_effect=play)
+        with patch.object(self.scheduler, "daylight_blocked", return_value=True):
+            await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once()
+        self.assertIsNone(self.front.native_effect)
+        with patch.object(self.scheduler, "daylight_blocked", return_value=False):
+            await self.scheduler.tick()
+        self.front.play_movie.assert_awaited_once_with("Movie: A", 191)
+        with patch.object(self.scheduler, "daylight_blocked", return_value=True):
+            await self.scheduler.tick()
+        self.scheduler.manual(self.key, off=True)
+        self.front.play_movie.reset_mock()
+        with patch.object(self.scheduler, "daylight_blocked", return_value=False):
+            await self.scheduler.tick()
+        self.front.play_movie.assert_not_awaited()
+
+    async def test_daylight_does_not_resume_after_hours(self):
+        self.front.native_effect = None
+        self.front.play_movie = AsyncMock()
+        self.scheduler.state(self.key)["daylight_resume"] = "Movie: A"
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 23)
+        await self.scheduler.tick()
+        self.front.play_movie.assert_not_awaited()
+        self.assertNotIn("daylight_resume", self.scheduler.state(self.key))
