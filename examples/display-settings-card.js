@@ -26,7 +26,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     if (!el || !p) return;
     const lux=this._hass.states[p.daylight_sensor]?.state ?? "unavailable";
     const on=this._hass.states[this.config.entity]?.state;
-    el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (threshold ${p.daylight_lux ?? "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${p.flourish_start}–${p.flourish_end}`;
+    el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (on below ${p.daylight_lux ?? "—"} / off at ${p.daylight_off_lux || p.daylight_lux || "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${p.flourish_start}–${p.flourish_end}`;
     const note=this.shadowRoot.querySelector(".flourish-hours");
     if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+p.flourish_start+"–"+p.flourish_end+".";
   }
@@ -189,7 +189,8 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     row=section("Daylight protection");
     input(row,"daylight_enabled","Daylight protection enabled","checkbox");
     input(row,"daylight_sensor","Outdoor illuminance sensor","text");
-    input(row,"daylight_lux","Daylight threshold (lux)","number",1,100000);
+    input(row,"daylight_lux","Switch on below (lux)","number",1,100000);
+    input(row,"daylight_off_lux","Switch off at (lux; 0 = same as on)","number",0,100000);
     input(row,"daylight_minutes","Sustained daylight/darkness (minutes)","number",1,60);
     row=section("Stored movie playlists");
     for(const [key,title] of [["movies","Normal movies"],["flourish_movies","Flourish movies"]]) {
