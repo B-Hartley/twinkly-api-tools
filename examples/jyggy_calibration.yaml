@@ -1,4 +1,4 @@
-# Standalone Home Assistant UI script. Run only with Jyggy safely parked
+# Install as script.jyggy_headlight_calibration together with the cleanup automation. Run only with Jyggy safely parked
 # and a clear camera view. Do not run alongside a Christmas show or another
 # automation that controls the two driveway lights.
 alias: Jyggy headlight calibration
@@ -29,6 +29,8 @@ sequence:
         - condition: state
           entity_id: sensor.twinkly_christmas_show_status
           state: idle
+        - condition: template
+          value_template: "{{ is_state('light.drive_1','off') and is_state('light.drive_2','off') }}"
         - action: light.turn_on
           target:
             entity_id: light.drive_1
