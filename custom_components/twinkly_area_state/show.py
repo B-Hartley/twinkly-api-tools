@@ -364,6 +364,9 @@ class Show:
         # Advertise preparation before those awaits, not only after cleanup.
         self.set_status("preparing")
         try:
+            scheduler = self.ctx.get("display_scheduler")
+            if scheduler is not None:
+                await scheduler.stop_house_flourish()
             await self._release_prepared()
             if self._pending_audio_cleanup is not None:
                 if not await self.cleanup_audio(**self._pending_audio_cleanup):

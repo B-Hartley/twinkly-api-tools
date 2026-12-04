@@ -19,6 +19,9 @@ class DisplayScheduler:
         self.profiles = {}
         self.runtime = {}
         self.task = None
+        self.house_task = None
+        self.house_controller = None
+        self.house_stop = None
 
     async def load(self):
         data = await self.store.async_load() or {}
@@ -130,11 +133,78 @@ class DisplayScheduler:
         await self.tick()
         self.notify()
 
+    async def stop_house_flourish(self):
+        """Signal the worker, await restoration, and retain failed cleanup for retry."""
+        if self.house_stop is not None:
+            self.house_stop.set()
+        if self.house_task is not None:
+            await self.house_task
+            self.house_task = None
+        if self.house_controller is not None:
+            await self.house_controller.stop()
+            self.house_controller = None
+
+    def start_house_flourish(self, key, group, token, name, palette, duration):
+        from .house_flourish import permitted
+        if (key != "light.twinkly_front" or name == "Bush chase"
+                or self.house_task is not None or self.house_controller is not None
+                or not permitted(self.profile(key).house_participation, self.hass.states)):
+            return
+        self.house_stop = asyncio.Event()
+        self.house_task = self.hass.async_create_background_task(
+            self.run_house_flourish(key, group, token, name, palette, duration, self.house_stop),
+            "Twinkly house flourish")
+
+    async def run_house_flourish(self, key, group, token, name, palette, duration, stop):
+        from .house_flourish import permitted, room_cues, ROOMS
+        from .house_lights import HouseLights
+        start = monotonic()
+        def allowed():
+            render = getattr(group, "flourish_render", None)
+            p = self.profile(key)
+            return (not stop.is_set() and self.idle() and p.enabled
+                    and p.permits_flourish(self.now()) and not self.daylight_blocked(key)
+                    and render and render[0] is token
+                    and self.state(key).get("custom") is token
+                    and monotonic() < min(start + duration, self.state(key)["until"])
+                    and permitted(p.house_participation, self.hass.states))
+        try:
+            if not allowed():
+                return
+            house = self.house_controller = HouseLights(self.hass)
+            await house.prepare({"variant": "flourish", "targets": list(ROOMS), "sections": []},
+                                brightness_pct=50, dark=False)
+            if not allowed():
+                return
+            await house.blackout()
+            previous = None
+            while allowed():
+                cues = room_cues(name, PALETTES[palette], monotonic()-start, duration)
+                if cues != previous:
+                    await house.apply(cues, brightness_pct=50)
+                    previous = cues
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    pass
+        except Exception:
+            _LOGGER.exception("Optional house flourish failed")
+        finally:
+            if self.house_controller is not None:
+                try:
+                    await self.house_controller.stop()
+                    self.house_controller = None
+                except Exception:
+                    _LOGGER.exception("House flourish restoration needs retry")
+
     async def tick(self):
         show = self.ctx["show"]
         # Serialize with preparation/start/stop, but never hold the lock across sleeps.
         async with show._lifecycle_lock:
+            if self.house_task is not None and self.house_task.done():
+                await self.stop_house_flourish()
             if not self.idle():
+                await self.stop_house_flourish()
                 return
             now, clock = self.now(), monotonic()
             for key, group in self.groups():
@@ -147,6 +217,8 @@ class DisplayScheduler:
                         continue
                     if blocked or not p.enabled or not p.permits_flourish(now) or clock >= min(state["custom_end"], state["until"]):
                         level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
+                        if key == "light.twinkly_front":
+                            await self.stop_house_flourish()
                         await group.end_flourish(state["custom"], level, restore=not blocked)
                         state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
                         if blocked:
@@ -202,6 +274,7 @@ class DisplayScheduler:
                             state.update(custom=token, custom_end=clock+duration,
                                          custom_previous_level=previous_level,
                                          last_flourish=name, last_palette=palette, mode="flourish")
+                            self.start_house_flourish(key, group, token, name, palette, duration)
                             continue
                 changed = mode != state["mode"]
                 current = group.native_effect
@@ -238,3 +311,4 @@ class DisplayScheduler:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
+        await self.stop_house_flourish()

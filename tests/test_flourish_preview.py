@@ -9,7 +9,7 @@ package = types.ModuleType("_flourish_preview_test")
 package.__path__ = [str(ROOT)]
 sys.modules[package.__name__] = package
 from _flourish_preview_test.flourish_library import member_frame, zones_for, PALETTES, DURATIONS
-from _flourish_preview_test.flourish_preview import preview_chunk
+from _flourish_preview_test.flourish_preview import preview_chunk, preview_house_frames
 
 
 class FlourishPreviewTests(unittest.TestCase):
@@ -65,3 +65,12 @@ class FlourishPreviewTests(unittest.TestCase):
         self.group.patterns["a"].clear()
         with self.assertRaises(ValueError):
             preview_chunk(self.group,self.archive,"Countdown","Winter",100,0,10)
+
+    def test_house_preview_is_opt_in_and_matches_planner(self):
+        from _flourish_preview_test.house_flourish import room_cues
+        self.assertEqual(preview_house_frames("Christmas magic","Royal",20,10,25,False), [])
+        self.assertEqual(preview_house_frames("Bush chase","Royal",20,10,15,True), [])
+        frames = preview_house_frames("Christmas magic","Royal",20,10,25,True)
+        self.assertEqual(len(frames),10)
+        for i, cues in enumerate(frames):
+            self.assertEqual(cues, room_cues("Christmas magic",PALETTES["Royal"],(20+i)/10,25))

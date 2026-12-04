@@ -115,3 +115,47 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.front.play_movie.assert_not_awaited()
         self.assertNotIn("daylight_resume", self.scheduler.state(self.key))
+
+
+    async def test_house_cleanup_waits_for_worker_before_releasing_controller(self):
+        self.scheduler.house_stop = asyncio.Event()
+        restored = []
+        async def worker():
+            await self.scheduler.house_stop.wait()
+            restored.append("worker")
+        self.scheduler.house_task = asyncio.create_task(worker())
+        self.scheduler.house_controller = types.SimpleNamespace(
+            stop=AsyncMock(side_effect=lambda: restored.append("controller")))
+        await self.scheduler.stop_house_flourish()
+        self.assertEqual(restored, ["worker", "controller"])
+        self.assertIsNone(self.scheduler.house_task)
+        self.assertIsNone(self.scheduler.house_controller)
+
+    async def test_house_cleanup_failure_retains_controller_for_retry(self):
+        controller = types.SimpleNamespace(stop=AsyncMock(side_effect=[RuntimeError("offline"), None]))
+        self.scheduler.house_controller = controller
+        with self.assertRaisesRegex(RuntimeError, "offline"):
+            await self.scheduler.stop_house_flourish()
+        self.assertIs(self.scheduler.house_controller, controller)
+        await self.scheduler.stop_house_flourish()
+        self.assertIsNone(self.scheduler.house_controller)
+
+    async def test_occupied_and_conservatory_do_not_start_house_worker(self):
+        from _display_scheduler_test.house_flourish import HOUSEHOLD
+        states = {key: types.SimpleNamespace(state="home") for key in HOUSEHOLD}
+        states["zone.home"] = types.SimpleNamespace(state="4")
+        self.scheduler.hass = types.SimpleNamespace(states=states)
+        self.scheduler.start_house_flourish(self.key, self.front, object(), "Grand illumination", "Royal", 30)
+        self.assertIsNone(self.scheduler.house_task)
+        self.scheduler.start_house_flourish("light.twinkly_conservatory", self.back, object(), "Grand illumination", "Royal", 30)
+        self.assertIsNone(self.scheduler.house_task)
+
+    async def test_maintenance_tick_restores_house_worker(self):
+        self.scheduler.house_stop = asyncio.Event()
+        self.scheduler.house_task = asyncio.create_task(self.scheduler.house_stop.wait())
+        controller = types.SimpleNamespace(stop=AsyncMock())
+        self.scheduler.house_controller = controller
+        self.maintenance.enabled = True
+        await self.scheduler.tick()
+        controller.stop.assert_awaited_once()
+        self.assertIsNone(self.scheduler.house_task)
