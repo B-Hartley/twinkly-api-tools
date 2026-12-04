@@ -32,3 +32,14 @@ class SilentRehearsalGateTests(unittest.TestCase):
     def test_missing_audio_is_not_silent(self):
         with self.assertRaises(RuntimeError):
             validate(dict(brightness_pct=2))
+
+    def test_explicit_house_rehearsal_has_separate_cap(self):
+        baseline = dict(audio=False, brightness_pct=5, symphony_house=True,
+                        symphony_car=False)
+        for level in (1, 10, 25):
+            validate(dict(baseline, house_brightness_pct=level))
+        for level in (None, 0, 26, 100, True, 2.5):
+            with self.subTest(level=level), self.assertRaises(RuntimeError):
+                validate(dict(baseline, house_brightness_pct=level))
+        with self.assertRaises(RuntimeError):
+            validate(dict(baseline, house_brightness_pct=10, symphony_car=True))
