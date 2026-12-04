@@ -30,6 +30,7 @@ SHOW_VARIANTS = {
 }
 DEFAULT_OPTIONS = {"audio": True, "audio_base": "", "brightness_pct": 2,
                    "symphony_house": False, "symphony_car": False,
+                   "guest_advance_ms": 0, "farewell_advance_ms": 0,
                    "house_brightness_pct": 100, "volume": 0.05, "offset_ms": 0}
 
 
@@ -39,6 +40,10 @@ def validate_symphony_rehearsal(options):
         raise HomeAssistantError("Choose audio: true or audio: false for Symphony rehearsal")
     if type(options.get("symphony_house", False)) is not bool or type(options.get("symphony_car", False)) is not bool:
         raise HomeAssistantError("Symphony house and car choices must be boolean")
+    for key in ("guest_advance_ms", "farewell_advance_ms"):
+        value = options.get(key, 0)
+        if type(value) is not int or not 0 <= value <= 3000:
+            raise HomeAssistantError("Headlight advance must be an integer from 0 to 3000 ms")
     if options.get("symphony_car"):
         raise HomeAssistantError("Symphony car participation is not yet released")
     if options.get("symphony_house"):
@@ -336,12 +341,15 @@ class Show:
         options = {**DEFAULT_OPTIONS, **dict(call.data)}
         if options["symphony_car"] and not options["symphony_house"]:
             raise HomeAssistantError("Symphony car participation requires house choreography")
-        if variant != "symphony" and (options["symphony_house"] or options["symphony_car"]):
+        if variant != "symphony" and (options["symphony_house"] or options["symphony_car"] or
+                options["guest_advance_ms"] or options["farewell_advance_ms"]):
             raise HomeAssistantError("Symphony options require the Symphony programme")
         if variant == "symphony" and kind == "show":
             validate_symphony_rehearsal(options)
             plan = await self._symphony_plan(include_house=options["symphony_house"])
             plan["symphony_car"] = False
+            plan["guest_advance_ms"] = options["guest_advance_ms"]
+            plan["farewell_advance_ms"] = options["farewell_advance_ms"]
         else:
             if variant not in SHOW_VARIANTS:
                 raise HomeAssistantError("Unknown Christmas show variant: " + str(variant))
@@ -689,13 +697,13 @@ class Show:
                 return
             await sleep(min(0.25, remaining))
 
-    async def run_orchestra_guest(self, clock_ms):
+    async def run_orchestra_guest(self, clock_ms, guest_advance_ms=0, farewell_advance_ms=0):
         """Optional vehicle actions have short deadlines and no retry queue."""
         for at, action, tolerance in (
                 (32.0, "wake", 2.0),
-                (62.0, "guest", 0.35),
+                (62.0 - guest_advance_ms / 1000, "guest", 0.35),
                 (207.0, "farewell_wake", 2.0),
-                (237.0, "farewell", 0.35)):
+                (237.0 - farewell_advance_ms / 1000, "farewell", 0.35)):
             while True:
                 now = clock_ms() / 1000
                 if now >= at:
@@ -880,7 +888,8 @@ class Show:
                         self.run_orchestra_house(timeline, orchestra_clock)))
                     if plan.get("symphony_car") is True:
                         operations.append(asyncio.create_task(
-                            self.run_orchestra_guest(orchestra_clock)))
+                            self.run_orchestra_guest(orchestra_clock,
+                                plan.get("guest_advance_ms", 0), plan.get("farewell_advance_ms", 0))))
                 try:
                     await asyncio.gather(*operations)
                 finally:
