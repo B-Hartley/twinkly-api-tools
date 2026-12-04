@@ -34,15 +34,15 @@ class SymphonyReadinessCard extends HTMLElement {
       const skipped = Array.isArray(r.optional_skipped) ? r.optional_skipped : [];
       result.textContent = [
         "Checked: " + new Date().toLocaleString(),
-        "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — house/car not released"),
-        "Silent Twinkly-only rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
+        "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — full power and car not released"),
+        "Silent rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
         "Season mapping: " + status(r.mapping_valid),
         "Controllers: " + (r.controllers ?? "Unknown") + " · LEDs: " + (r.leds ?? "Unknown") + " · Groups: " + (r.groups ?? "Unknown"),
-        "Audible Twinkly-only rehearsal: " + (r.audible_rehearsal_available === true ? "Available after installed MP3 checksum and Sonos checks" : "Not available with these options"),
+        "Audible rehearsal: " + (r.audible_rehearsal_available === true ? "Available after installed MP3 checksum and Sonos checks" : "Not available with these options"),
         "Released soundtrack: " + status(r.audio_available) + " · Duration: " + (r.duration_seconds ?? "Unknown") + " s",
         "Sonos readiness: " + status(r.speaker_ready),
         "House lights: " + (house ? (rooms.length ? rooms.map(([name,count])=>name.replace(/^house:/,"")+": "+count).join(", ") : "No resolved rooms") : "Not requested"),
-        ...(house ? ["House scenes: " + (r.house_scenes ?? "Unknown"), ...warnings.map(w=>"Warning: "+String(w))] : []),
+        ...(house ? ["House rehearsal maximum: " + (r.house_rehearsal_max_brightness_pct ?? "Unknown") + "%", "House scenes: " + (r.house_scenes ?? "Unknown"), ...warnings.map(w=>"Warning: "+String(w))] : []),
         "Jyggy controls: " + (car ? status(r.car_available) : "Not requested"),
         "Optional instruments skipped: " + (skipped.length ? skipped.join(", ") : "None reported"),
         "Physical synchronization, emergency stop and restoration still require rehearsal."
