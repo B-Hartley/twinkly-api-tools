@@ -371,11 +371,12 @@ async def websocket_symphony_preflight(hass, connection, msg):
     vol.Required("brightness"): vol.All(int, vol.Range(min=1,max=100)),
     vol.Required("start"): vol.All(int, vol.Range(min=0,max=299)),
     vol.Required("count"): vol.All(int, vol.Range(min=1,max=10)),
+    vol.Optional("simulate_house", default=False): bool,
 })
 @websocket_api.async_response
 async def websocket_flourish_preview(hass, connection, msg):
     from types import SimpleNamespace
-    from .flourish_preview import preview_chunk
+    from .flourish_preview import preview_chunk, preview_house_frames
     entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
                if isinstance(ctx, dict) and "display_scheduler" in ctx]
     if len(entries) != 1:
@@ -415,6 +416,9 @@ async def websocket_flourish_preview(hass, connection, msg):
             preview_chunk, snapshot, archive, msg["flourish"], msg["palette"],
             msg["brightness"], msg["start"], msg["count"])
         result["leaf_indices"] = leaves
+        result["house_frames"] = preview_house_frames(msg["flourish"], msg["palette"],
+            msg["start"], msg["count"], result["duration"],
+            msg.get("simulate_house", False) and msg["entity_id"] == "light.twinkly_front")
         connection.send_result(msg["id"], result)
     except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError) as exc:
         connection.send_error(msg["id"], "preview_error", str(exc))
