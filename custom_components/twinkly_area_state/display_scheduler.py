@@ -63,10 +63,17 @@ class DisplayScheduler:
             return False
         sensor = self.hass.states.get(p.daylight_sensor)
         try:
-            bright = float(sensor.state) >= p.daylight_lux
+            lux = float(sensor.state)
+            from math import isfinite
+            if not isfinite(lux) or lux < 0:
+                raise ValueError("Invalid illuminance")
         except (AttributeError, ValueError, TypeError):
-            return self.state(key).get("daylight_block", False)
+            state = self.state(key)
+            state.pop("daylight_candidate", None)
+            return state.get("daylight_block", False)
         state = self.state(key)
+        threshold = p.daylight_lux if state.get("daylight_block", True) else (p.daylight_off_lux or p.daylight_lux)
+        bright = lux >= threshold
         clock = monotonic()
         if "daylight_block" not in state:
             state["daylight_block"] = bright
