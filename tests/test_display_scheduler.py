@@ -159,3 +159,33 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         controller.stop.assert_awaited_once()
         self.assertIsNone(self.scheduler.house_task)
+
+
+    async def test_daylight_hysteresis_and_delay(self):
+        sensor = types.SimpleNamespace(state="50")
+        self.scheduler.hass = types.SimpleNamespace(states={"sensor.drive_illuminance": sensor})
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=40)
+        def blocked(lux, clock):
+            sensor.state = str(lux)
+            with patch(PACKAGE + ".display_scheduler.monotonic", return_value=clock):
+                return self.scheduler.daylight_blocked(self.key)
+        self.assertTrue(blocked(50, 0))
+        self.assertTrue(blocked(30, 300))
+        self.assertTrue(blocked(24, 301))
+        self.assertTrue(blocked(24, 600))
+        self.assertFalse(blocked(24, 601))
+        self.assertFalse(blocked(30, 1000))
+        self.assertFalse(blocked(39, 1300))
+        self.assertFalse(blocked(40, 1301))
+        self.assertFalse(blocked(40, 1600))
+        self.assertTrue(blocked(40, 1601))
+
+    async def test_invalid_lux_interrupts_debounce(self):
+        sensor = types.SimpleNamespace(state="50")
+        self.scheduler.hass = types.SimpleNamespace(states={"sensor.drive_illuminance": sensor})
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=40)
+        for lux, clock, expected in [(50,0,True),(20,1,True),("unavailable",250,True),
+                                     (20,301,True),(20,600,True),(20,601,False)]:
+            sensor.state = str(lux)
+            with patch(PACKAGE + ".display_scheduler.monotonic", return_value=clock):
+                self.assertEqual(self.scheduler.daylight_blocked(self.key), expected)

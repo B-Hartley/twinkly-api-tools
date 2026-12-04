@@ -18,6 +18,7 @@ class DisplayProfile:
     daylight_enabled: bool = True
     daylight_sensor: str = "sensor.drive_illuminance"
     daylight_lux: int = 5
+    daylight_off_lux: int = 0  # 0 preserves the legacy single threshold
     daylight_minutes: int = 5
     morning_start: str = "05:30"
     morning_peak: str = "07:30"
@@ -47,6 +48,8 @@ class DisplayProfile:
             raise ValueError("Invalid daylight sensor or enable setting")
         if type(self.daylight_lux) is not int or not 1 <= self.daylight_lux <= 100000 or type(self.daylight_minutes) is not int or not 1 <= self.daylight_minutes <= 60:
             raise ValueError("Invalid daylight threshold or delay")
+        if type(self.daylight_off_lux) is not int or not (self.daylight_off_lux == 0 or self.daylight_lux <= self.daylight_off_lux <= 100000):
+            raise ValueError("Switch-off threshold must be zero or at least the switch-on threshold")
         from .house_flourish import POLICIES
         if self.house_participation not in POLICIES:
             raise ValueError("Invalid house participation policy")
