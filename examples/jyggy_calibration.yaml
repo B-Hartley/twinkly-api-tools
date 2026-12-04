@@ -1,0 +1,77 @@
+# Install as script.jyggy_headlight_calibration together with the cleanup automation. Run only with Jyggy safely parked
+# and a clear camera view. Do not run alongside a Christmas show or another
+# automation that controls the two driveway lights.
+alias: Jyggy headlight calibration
+description: Five warm-car timing trials using independent driveway lights.
+mode: single
+max_exceeded: silent
+fields:
+  confirmed:
+    name: Confirm parked car and clear driveway
+    required: true
+    selector:
+      boolean:
+sequence:
+  - condition: template
+    value_template: "{{ confirmed | default(false) == true }}"
+  - condition: state
+    entity_id: sensor.twinkly_christmas_show_status
+    state: idle
+  - condition: template
+    value_template: "{{ is_state('light.drive_1','off') and is_state('light.drive_2','off') and states('button.jyggy_wake') not in ['unknown','unavailable'] and states('button.jyggy_flash_lights') not in ['unknown','unavailable'] }}"
+  - action: button.press
+    target:
+      entity_id: button.jyggy_wake
+  - delay: "00:00:30"
+  - repeat:
+      count: 5
+      sequence:
+        - condition: state
+          entity_id: sensor.twinkly_christmas_show_status
+          state: idle
+        - condition: template
+          value_template: "{{ is_state('light.drive_1','off') and is_state('light.drive_2','off') }}"
+        - action: light.turn_on
+          target:
+            entity_id: light.drive_1
+          data:
+            brightness_pct: 50
+            transition: 0
+        - delay:
+            seconds: 2
+        - condition: state
+          entity_id: sensor.twinkly_christmas_show_status
+          state: idle
+        - parallel:
+            - sequence:
+                - event: jyggy_calibration_command
+                  event_data:
+                    trial: "{{ repeat.index }}"
+                    timestamp: "{{ now().isoformat() }}"
+                - action: button.press
+                  target:
+                    entity_id: button.jyggy_flash_lights
+                  continue_on_error: true
+            - sequence:
+                - delay:
+                    seconds: 5
+                - action: light.turn_on
+                  target:
+                    entity_id: light.drive_2
+                  data:
+                    brightness_pct: 50
+                    transition: 0
+        - delay:
+            seconds: 5
+        - action: light.turn_off
+          target:
+            entity_id:
+              - light.drive_1
+              - light.drive_2
+          data:
+            transition: 0
+        - delay:
+            seconds: 8
+# If manually stopped or a service fails, turn off both marker lights.
+# The initial off-state precondition avoids destroying pre-existing settings.
+# Actual flash time must be measured from footage, not button completion.

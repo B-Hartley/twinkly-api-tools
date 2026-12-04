@@ -1,0 +1,17 @@
+# Install alongside script.jyggy_headlight_calibration.
+# Calibration exclusively owns the two initially-off marker lights.
+alias: Jyggy calibration cleanup
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: script.jyggy_headlight_calibration
+    from: "on"
+    to: "off"
+actions:
+  - action: light.turn_off
+    target:
+      entity_id:
+        - light.drive_1
+        - light.drive_2
+    data:
+      transition: 0
