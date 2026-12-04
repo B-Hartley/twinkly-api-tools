@@ -27,6 +27,9 @@ def analyse(rows):
         latencies.append(latency)
     median = statistics.median(latencies) if latencies else None
     spread = max(latencies) - min(latencies) if latencies else None
+    worst = max(abs(v - median) for v in latencies) if latencies else None
+    consistent = median is not None and median <= 3 and worst <= .5
+    eligible = len(latencies) >= 5 and not missed and consistent
     return {
         "successful_trials": len(latencies),
         "missed_trials": missed,
@@ -34,7 +37,10 @@ def analyse(rows):
         "min_ms": round(min(latencies) * 1000) if latencies else None,
         "max_ms": round(max(latencies) * 1000) if latencies else None,
         "spread_ms": round(spread * 1000) if spread is not None else None,
-        "suggested_advance_ms": round(median * 1000) if median is not None and len(latencies) >= 5 and not missed else None,
+        "worst_residual_ms": round(worst * 1000) if worst is not None else None,
+        "consistent": consistent,
+        "suggested_advance_ms": round(median * 1000) if eligible else None,
+        "physical_release_authorized": False,
         "review_required": True,
     }
 
