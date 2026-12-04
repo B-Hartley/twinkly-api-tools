@@ -987,6 +987,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vol.Optional("brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
         vol.Optional("symphony_house"): bool,
         vol.Optional("symphony_car"): bool,
+        vol.Optional("guest_advance_ms"): vol.All(int, vol.Range(min=0,max=3000)),
+        vol.Optional("farewell_advance_ms"): vol.All(int, vol.Range(min=0,max=3000)),
         vol.Optional("house_brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
         vol.Optional("volume"): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
         vol.Optional("offset_ms"): vol.All(vol.Coerce(int),vol.Range(min=-2000,max=2000)),
