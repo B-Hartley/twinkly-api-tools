@@ -54,3 +54,11 @@ class DisplayProfileTests(unittest.TestCase):
         self.assertTrue(p.permits_flourish(datetime(2026, 12, 3, 16)))
         self.assertTrue(p.permits_flourish(datetime(2026, 12, 3, 20, 59)))
         self.assertFalse(p.permits_flourish(datetime(2026, 12, 3, 21)))
+
+
+    def test_daylight_threshold_validation(self):
+        self.assertEqual(DisplayProfile(daylight_lux=25).daylight_off_lux, 0)
+        self.assertEqual(DisplayProfile(daylight_lux=25, daylight_off_lux=40).daylight_off_lux, 40)
+        for value in (24, -1, True, 100001, 40.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                DisplayProfile(daylight_lux=25, daylight_off_lux=value)
