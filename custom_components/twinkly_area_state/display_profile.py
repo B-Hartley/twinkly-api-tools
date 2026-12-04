@@ -40,12 +40,16 @@ class DisplayProfile:
     flourish_movies: tuple = ()
     custom_flourishes: tuple = ("Window pane chase", "Bush chase", "Grand illumination", "Candy cane", "Christmas magic", "Countdown")
     palettes: tuple = ()
+    house_participation: str = "away"
 
     def __post_init__(self):
         if type(self.daylight_enabled) is not bool or not isinstance(self.daylight_sensor, str) or not self.daylight_sensor.startswith("sensor."):
             raise ValueError("Invalid daylight sensor or enable setting")
         if type(self.daylight_lux) is not int or not 1 <= self.daylight_lux <= 100000 or type(self.daylight_minutes) is not int or not 1 <= self.daylight_minutes <= 60:
             raise ValueError("Invalid daylight threshold or delay")
+        from .house_flourish import POLICIES
+        if self.house_participation not in POLICIES:
+            raise ValueError("Invalid house participation policy")
         from .flourish_library import DURATIONS, PALETTES
         for values, allowed in ((self.custom_flourishes, DURATIONS), (self.palettes, PALETTES)):
             if not isinstance(values, (tuple, list)) or any(not isinstance(v, str) or v not in allowed for v in values):
