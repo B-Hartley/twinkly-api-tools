@@ -34,11 +34,17 @@ DEFAULT_OPTIONS = {"audio": True, "audio_base": "", "brightness_pct": 2,
 
 
 def validate_symphony_rehearsal(options):
-    """Only low-power Twinkly rehearsal with an explicit audio choice is released."""
+    """Low-power rehearsal with optional explicitly selected house lights."""
     if type(options.get("audio")) is not bool:
         raise HomeAssistantError("Choose audio: true or audio: false for Symphony rehearsal")
-    if options.get("symphony_house") or options.get("symphony_car"):
-        raise HomeAssistantError("First Symphony rehearsals are Twinkly-only; disable house and car participation")
+    if type(options.get("symphony_house", False)) is not bool or type(options.get("symphony_car", False)) is not bool:
+        raise HomeAssistantError("Symphony house and car choices must be boolean")
+    if options.get("symphony_car"):
+        raise HomeAssistantError("Symphony car participation is not yet released")
+    if options.get("symphony_house"):
+        house_level = options.get("house_brightness_pct")
+        if type(house_level) is not int or not 1 <= house_level <= 25:
+            raise HomeAssistantError("Symphony house rehearsal brightness must be between 1 and 25 percent")
     brightness = options.get("brightness_pct")
     if type(brightness) is not int or not 1 <= brightness <= 10:
         raise HomeAssistantError("Symphony rehearsal brightness must be between 1 and 10 percent")
@@ -316,7 +322,7 @@ class Show:
         """Revalidate the cached mapping without touching controllers or audio."""
         if plan.get("variant") != "symphony":
             return
-        current = await self._symphony_plan()
+        current = await self._symphony_plan(include_house=any(key.startswith("house:") for key in plan["targets"]))
         if (current["_season_identity"] != plan["_season_identity"]
                 or current["_physical_groups"] != plan["_physical_groups"]):
             raise HomeAssistantError("Symphony season or group changed; prepare again")
@@ -334,7 +340,7 @@ class Show:
             raise HomeAssistantError("Symphony options require the Symphony programme")
         if variant == "symphony" and kind == "show":
             validate_symphony_rehearsal(options)
-            plan = await self._symphony_plan(include_house=False)
+            plan = await self._symphony_plan(include_house=options["symphony_house"])
             plan["symphony_car"] = False
         else:
             if variant not in SHOW_VARIANTS:

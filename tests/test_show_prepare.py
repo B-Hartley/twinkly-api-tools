@@ -672,5 +672,24 @@ class ReadyLightingTests(unittest.TestCase):
             self.check(self.session, 140)
 
 
+
+    async def test_symphony_house_coalesces_late_scenes_and_uses_house_cap(self):
+        house = SimpleNamespace(apply=AsyncMock())
+        self.show.house_lights = house
+        self.show._house_brightness = 20
+        cues = [[{"targets": ["house:hall"], "off": True}],
+                [{"targets": ["house:hall"], "rgb": [255, 0, 0]}],
+                [{"targets": ["house:hall"], "rgb": [0, 255, 0]}]]
+        await self.show.run_orchestra_house(list(zip((0, 1, 2), cues)), lambda: 2500)
+        house.apply.assert_awaited_once_with(cues[-1], 20)
+
+    async def test_symphony_cleanup_restores_house_even_if_twinkle_stop_fails(self):
+        self.show.lights = SimpleNamespace(stop=AsyncMock(side_effect=RuntimeError("controller offline")))
+        self.show.house_lights = SimpleNamespace(stop=AsyncMock())
+        with self.assertRaisesRegex(RuntimeError, "controller offline"):
+            await self.show._stop_lights()
+        self.show.house_lights.stop.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()

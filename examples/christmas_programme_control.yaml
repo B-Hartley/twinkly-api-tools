@@ -26,6 +26,7 @@ fields:
           - performance
           - quiet
           - silent
+          - house_rehearsal
 sequence:
   - if:
       - condition: template
@@ -91,9 +92,15 @@ sequence:
         error: true
   - if:
       - condition: template
-        value_template: '{{ selected_preset not in [''performance'', ''quiet'', ''silent''] }}'
+        value_template: '{{ selected_preset not in [''performance'', ''quiet'', ''silent'', ''house_rehearsal''] }}'
     then:
-      - stop: Choose the performance, quiet or silent preparation preset.
+      - stop: Choose performance, quiet, silent or house_rehearsal.
+        error: true
+  - if:
+      - condition: template
+        value_template: "{{ selected_preset == 'house_rehearsal' and selected_label != 'Symphony' }}"
+    then:
+      - stop: House rehearsal is only available for Symphony.
         error: true
   - variables:
       selected_programme: '{{ programme_map[selected_label] }}'
@@ -173,9 +180,9 @@ sequence:
           variant: '{{ selected_programme }}'
           audio: '{{ use_audio }}'
           brightness_pct: '{{ light_brightness }}'
-          symphony_house: false
+          symphony_house: "{{ selected_programme == 'symphony' and selected_preset == 'house_rehearsal' }}"
           symphony_car: false
-          house_brightness_pct: 100
+          house_brightness_pct: "{{ 20 if selected_programme == 'symphony' and selected_preset == 'house_rehearsal' else 100 }}"
           offset_ms: 0
           audio_base: '{{ audio_base }}'
           volume: '{{ prepared_volume }}'
