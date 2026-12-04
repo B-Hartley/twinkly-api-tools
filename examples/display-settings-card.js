@@ -177,6 +177,15 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     input(row,"flourish_movie_seconds","Flourish movie duration (seconds)","number",5,3600);
     input(row,"hourly_flourish","Hourly flourish enabled","checkbox");
     input(row,"hourly_seconds","Hourly flourish duration (seconds)","number",5,3600);
+    if(this.config.entity==="light.twinkly_front" && "house_participation" in p){
+      row=section("Internal house lighting");
+      const label=document.createElement("label");label.textContent="House participation";
+      const select=document.createElement("select");select.name="house_participation";select.style.minHeight="0";
+      for(const [value,title] of [["never","Never"],["away","Only when nobody is home"],["always","Always (including when occupied)"]]){
+        const option=document.createElement("option");option.value=value;option.textContent=title;option.selected=p.house_participation===value;select.append(option);
+      }
+      label.append(select);const note=document.createElement("span");note.className="hint";note.textContent="Internal lights are restored after each flourish. Away mode requires confirmed absence; Always may disturb occupants.";label.append(note);row.append(label);fields.house_participation=select;
+    }
     row=section("Daylight protection");
     input(row,"daylight_enabled","Daylight protection enabled","checkbox");
     input(row,"daylight_sensor","Outdoor illuminance sensor","text");
