@@ -86,7 +86,12 @@ class Group:
 
     async def call(self,m,path,**kw):
         method=kw.get("method","GET")
-        attempts=3 if method=="GET" and getattr(self,"_prepare_resilience",False) else 1
+        attempts=1
+        if method=="GET":
+            if getattr(self,"_prepare_resilience",False):
+                attempts=3
+            elif getattr(self,"_scheduled_resilience",False):
+                attempts=2
         for attempt in range(1,attempts+1):
             self.guard_wire()
             started=time.monotonic()
@@ -679,14 +684,18 @@ class Group:
             if not self.native_effect or self.native_effect!=expected or self.active or self.error:
                 return False
             self.guard()
-            if effect==expected:
-                if round(brightness*100/255)!=round(self.native_brightness*100/255):
-                    await self.native_level(round(brightness*100/255))
-                    self.native_brightness=brightness
-                    self.notify_registered()
-            else:
-                await self._play_movie_locked(effect,brightness)
-            return True
+            self._scheduled_resilience=True
+            try:
+                if effect==expected:
+                    if round(brightness*100/255)!=round(self.native_brightness*100/255):
+                        await self.native_level(round(brightness*100/255))
+                        self.native_brightness=brightness
+                        self.notify_registered()
+                else:
+                    await self._play_movie_locked(effect,brightness)
+                return True
+            finally:
+                self._scheduled_resilience=False
 
     async def _play_movie_locked(self,effect,brightness):
         self.guard()
