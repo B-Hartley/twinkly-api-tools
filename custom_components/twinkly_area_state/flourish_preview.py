@@ -56,3 +56,12 @@ def preview_chunk(group, archive, name, palette, brightness, start, count):
         frames.append(base64.b64encode(rgb).decode("ascii"))
     return {"fps":FPS, "duration":duration, "start":start, "points":points,
             "frames":frames, "format":"RGB", "name":name, "palette":palette}
+
+
+def preview_house_frames(name, palette, start, count, duration, enabled):
+    """Use the same room cue planner as physical playback, without HA writes."""
+    from .house_flourish import room_cues
+    if not enabled or name == "Bush chase":
+        return []
+    return [room_cues(name, PALETTES[palette], index / FPS, duration)
+            for index in range(start, start + count)]
