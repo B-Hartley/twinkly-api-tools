@@ -43,3 +43,15 @@ class SilentRehearsalGateTests(unittest.TestCase):
                 validate(dict(baseline, house_brightness_pct=level))
         with self.assertRaises(RuntimeError):
             validate(dict(baseline, house_brightness_pct=10, symphony_car=True))
+
+
+    def test_independent_headlight_advance_bounds(self):
+        baseline = dict(audio=False, brightness_pct=2, symphony_car=False)
+        validate(dict(baseline, guest_advance_ms=1200, farewell_advance_ms=3000))
+        for key in ("guest_advance_ms", "farewell_advance_ms"):
+            for value in (-1, 3001, True, 1.5, "1000", None):
+                with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                    validate(dict(baseline, **{key: value}))
+        with self.assertRaises(RuntimeError):
+            validate(dict(baseline, symphony_car=True, guest_advance_ms=1200))
+

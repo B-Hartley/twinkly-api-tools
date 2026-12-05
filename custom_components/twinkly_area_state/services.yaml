@@ -151,6 +151,26 @@ prepare_christmas_show:
       description: Optional room lighting; default off. Development preflight only until live release.
       selector:
         boolean: {}
+    guest_advance_ms:
+      name: Symphony guest headlight advance
+      description: Calibrated command lead time, in milliseconds. Vehicle playback remains disabled.
+      selector:
+        number:
+          min: 0
+          max: 3000
+          step: 1
+          mode: box
+          unit_of_measurement: ms
+    farewell_advance_ms:
+      name: Symphony farewell headlight advance
+      description: Independently calibrated command lead time. Vehicle playback remains disabled.
+      selector:
+        number:
+          min: 0
+          max: 3000
+          step: 1
+          mode: box
+          unit_of_measurement: ms
     symphony_car:
       name: Symphony guest car
       description: Optional vehicle participation; default off. Requires Symphony house choreography and full house brightness. Development preflight only.
@@ -229,6 +249,26 @@ start_christmas_show:
       description: Optional room lighting; default off. Development preflight only until live release.
       selector:
         boolean: {}
+    guest_advance_ms:
+      name: Symphony guest headlight advance
+      description: Calibrated command lead time, in milliseconds. Vehicle playback remains disabled.
+      selector:
+        number:
+          min: 0
+          max: 3000
+          step: 1
+          mode: box
+          unit_of_measurement: ms
+    farewell_advance_ms:
+      name: Symphony farewell headlight advance
+      description: Independently calibrated command lead time. Vehicle playback remains disabled.
+      selector:
+        number:
+          min: 0
+          max: 3000
+          step: 1
+          mode: box
+          unit_of_measurement: ms
     symphony_car:
       name: Symphony guest car
       description: Optional vehicle participation; default off. Requires Symphony house choreography and full house brightness. Development preflight only.
