@@ -188,7 +188,7 @@ class LiveHouseCard extends HTMLElement{
   if(this.shadowRoot.querySelector('.v5layout'))return;
   this.shadowRoot.innerHTML=`<style>
   .v5layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(210px,24vw,285px);gap:10px;align-items:start}.v5visual{min-width:0}.v5controls{box-sizing:border-box;background:#101925;color:#edf3fc;border:1px solid #344357;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;max-height:var(--live-house-height,calc(100dvh - 100px));overflow:auto;font:14px var(--primary-font-family,system-ui,sans-serif)}.v5controls h3{margin:0;font-size:17px}.v5controls label{display:flex;flex-direction:column;gap:4px;color:#aebed0;font-size:12px}.v5controls button,.v5controls select{box-sizing:border-box;width:100%;min-height:34px;border:1px solid #465a73;border-radius:7px;background:#23344a;color:#edf3fc;font:inherit;padding:6px 8px}.v5controls button{cursor:pointer;font-weight:600}.v5controls button:disabled,.v5controls select:disabled{opacity:.38;cursor:default}.v5controls button[data-action=go]{background:#205d42;border-color:#4aa477;font-size:18px;min-height:46px}.v5controls button[data-action=stop]{background:#722e37;border-color:#a94c55;min-height:40px}.v5controls input{width:100%;accent-color:#85b9f0;margin:3px 0}.v5controls .ctrlstate{font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#b9d6fc}.v5controls .ctrlnote{font-size:11px;color:#aebed0;line-height:1.35}.v5controls .ctrlerror{color:#ffb3a9;font-size:12px;overflow-wrap:anywhere}.v5controls .pair{display:grid;grid-template-columns:1fr 1fr;gap:5px}.v5controls hr{border:0;border-top:1px solid #344357;width:100%;margin:2px 0}.v5controls [hidden]{display:none!important}@media(max-width:650px){.v5layout{grid-template-columns:minmax(0,1fr)}.v5controls{max-height:none}.v5visual ha-card.fit{height:min(58dvh,var(--live-house-height))}}
-  </style><div class="v5layout"><div class="v5visual"></div><aside class="v5controls" aria-label="Christmas show controls"><h3>Show control</h3><label>House display<select data-preview="mode" aria-label="House display mode"><option value="true-live">True Live · real states</option><option value="live-show">Live Show · mapped playback</option><option value="simulation">Simulation · browser only</option></select></label><div data-preview="mode-note" class="ctrlnote"></div><div class="preview-controls" hidden><div class="ctrlstate">SIMULATION ONLY</div><label>Preview programme<select data-preview="programme"><option value="elf_chase_v3">V3</option><option value="house_chase">V2</option><option value="original">V1</option><option value="countdown">Countdown</option><option value="symphony">Symphony</option></select></label><button data-preview="load">Load preview</button><audio data-preview="audio" controls preload="metadata" style="width:100%"></audio><button data-preview="stop">Stop preview</button><button data-preview="export">Export show as video</button><button data-preview="export-cancel" hidden>Cancel video export</button><div data-preview="export-status" class="ctrlnote" aria-live="polite"></div><a data-preview="export-download" hidden style="color:#b9d6fc">Download video</a><hr><button data-preview="library">Load effect library</button><label>Individual effect<select data-preview="effect"></select></label><button data-preview="effectplay">Preview selected effect</button><div data-preview="library-status" class="ctrlnote"></div><hr><label>Custom flourish<select data-preview="flourish"></select></label><label>Palette<select data-preview="palette"></select></label><label>Brightness (%)<input data-preview="flourish-level" type="number" min="1" max="100" value="100"></label><label>Simulated occupancy<select data-preview="flourish-occupancy"><option value="occupied">Occupied (Twinkly only)</option><option value="away">Unoccupied (include house)</option></select></label><label>Playback<select data-preview="flourish-repeat"><option value="once">Once</option><option value="repeat">Repeat</option><option value="random">Random cycle</option></select></label><button data-preview="flourishplay">Preview flourish on house</button><div data-preview="status" class="ctrlnote" aria-live="polite">No physical devices are controlled.</div><div data-preview="caption" class="ctrlnote"></div></div><div class="live-controls" style="display:flex;flex-direction:column;gap:8px"><div class="ctrlstate" aria-live="polite"></div><label>Programme<select data-role="programme"></select></label><button data-action="performance">Prepare performance</button><div class="pair"><button data-action="quiet">Quiet prep</button><button data-action="silent">Silent prep</button></div><button data-action="go">GO</button><button data-action="stop">Stop / cancel</button><hr><label>Sonos volume <span data-role="volume-label"></span><input type="range" min="0" max="100" step="1" data-role="volume" aria-label="Sonos volume"></label><div class="pair"><button data-action="audio">Audio test</button><button data-action="stopaudio">Stop audio</button></div><div class="ctrlnote" data-role="maintenance"></div><div class="ctrlnote">Quiet / silent rehearsals still use full house lights and may flash Jyggy.</div><div class="ctrlerror" aria-live="polite"></div></div></aside></div>`;
+  </style><div class="v5layout"><div><div class="v5visual"></div><section data-preview="conservatory-panel" hidden style="padding:12px"><strong>Conservatory · mapped LEDs</strong><canvas data-preview="conservatory-canvas" width="800" height="400" style="width:100%;background:#090d17"></canvas></section></div><aside class="v5controls" aria-label="Christmas show controls"><h3>Show control</h3><label>House display<select data-preview="mode" aria-label="House display mode"><option value="true-live">True Live · real states</option><option value="live-show">Live Show · mapped playback</option><option value="simulation">Simulation · browser only</option></select></label><div data-preview="mode-note" class="ctrlnote"></div><div class="preview-controls" hidden><div class="ctrlstate">SIMULATION ONLY</div><label>Preview programme<select data-preview="programme"><option value="elf_chase_v3">V3</option><option value="house_chase">V2</option><option value="original">V1</option><option value="countdown">Countdown</option><option value="symphony">Symphony</option></select></label><button data-preview="load">Load preview</button><audio data-preview="audio" controls preload="metadata" style="width:100%"></audio><button data-preview="stop">Stop preview</button><button data-preview="export">Export show as video</button><button data-preview="export-cancel" hidden>Cancel video export</button><div data-preview="export-status" class="ctrlnote" aria-live="polite"></div><a data-preview="export-download" hidden style="color:#b9d6fc">Download video</a><hr><button data-preview="library">Load effect library</button><label>Individual effect<select data-preview="effect"></select></label><button data-preview="effectplay">Preview selected effect</button><div data-preview="library-status" class="ctrlnote"></div><hr><label>Display<select data-preview="flourish-display"><option value="front">Front</option><option value="conservatory">Conservatory</option><option value="both">Both displays</option></select></label><label>Conservatory flourish<select data-preview="conservatory-flourish"><option>Random</option><option>Grand illumination</option><option>Candy cane</option><option>Christmas magic</option></select></label><label>Custom flourish<select data-preview="flourish"></select></label><label>Palette<select data-preview="palette"></select></label><label>Brightness (%)<input data-preview="flourish-level" type="number" min="1" max="100" value="100"></label><label>Simulated occupancy<select data-preview="flourish-occupancy"><option value="occupied">Occupied (Twinkly only)</option><option value="away">Unoccupied (include house)</option></select></label><label>Playback<select data-preview="flourish-repeat"><option value="once">Once</option><option value="repeat">Repeat</option><option value="random">Random cycle</option></select></label><button data-preview="flourishplay">Preview flourish on house</button><div data-preview="status" class="ctrlnote" aria-live="polite">No physical devices are controlled.</div><div data-preview="caption" class="ctrlnote"></div></div><div class="live-controls" style="display:flex;flex-direction:column;gap:8px"><div class="ctrlstate" aria-live="polite"></div><label>Programme<select data-role="programme"></select></label><button data-action="performance">Prepare performance</button><div class="pair"><button data-action="quiet">Quiet prep</button><button data-action="silent">Silent prep</button></div><button data-action="go">GO</button><button data-action="stop">Stop / cancel</button><hr><label>Sonos volume <span data-role="volume-label"></span><input type="range" min="0" max="100" step="1" data-role="volume" aria-label="Sonos volume"></label><div class="pair"><button data-action="audio">Audio test</button><button data-action="stopaudio">Stop audio</button></div><div class="ctrlnote" data-role="maintenance"></div><div class="ctrlnote">Quiet / silent rehearsals still use full house lights and may flash Jyggy.</div><div class="ctrlerror" aria-live="polite"></div></div></aside></div>`;
   const panel=this.shadowRoot.querySelector('.v5controls');
   const q=x=>panel.querySelector('[data-preview="'+x+'"]');
   q('mode').onchange=()=>this.setMode(q('mode').value);
@@ -237,6 +237,7 @@ class LiveHouseCard extends HTMLElement{
  stopPreview(redraw=true){
   this.cancelVideoExport();
   clearTimeout(this._flourishTimer);this._flourishTimer=null;this._flourishRunning=false;
+  const panel=this.previewEl("conservatory-panel");if(panel)panel.hidden=true;
   this._previewGeneration=(this._previewGeneration||0)+1;
   cancelAnimationFrame(this._previewRAF||0);this._previewRAF=0;
   this._symphonyAdapter?.clear();this._symphonyAdapter=null;this._symphonyPending=null;
@@ -290,6 +291,7 @@ class LiveHouseCard extends HTMLElement{
  }
  async playHouseFlourish(){
   if(!this._previewMode||this._videoExport)return;
+  if(this.previewEl("flourish-display").value!=="front")return this.playCombinedFlourish();
   const choice=this.previewEl('flourish').value, palette=this.previewEl('palette').value,repeat=this.previewEl('flourish-repeat').value;
   const simulateHouse=this.previewEl('flourish-occupancy').value==='away';
   const brightness=Number(this.previewEl('flourish-level').value),status=this.previewEl('status');
@@ -335,6 +337,78 @@ class LiveHouseCard extends HTMLElement{
     }catch(e){if(valid()){this._flourishRunning=false;status.textContent='Flourish preview unavailable: '+String(e.message||e);}}
    };await chunk();
   }catch(e){if(valid()){this._flourishRunning=false;status.textContent='Flourish preview unavailable: '+String(e.message||e);}}
+ }
+ async playCombinedFlourish(){
+  if(!this._previewMode||this._videoExport)return;
+  const front=this.previewEl('flourish-display').value==='both',house=front&&this.previewEl('flourish-occupancy').value==='away';
+  const brightness=Number(this.previewEl('flourish-level').value),status=this.previewEl('status'),repeat=this.previewEl('flourish-repeat').value;
+  if(!Number.isInteger(brightness)||brightness<1||brightness>100){status.textContent='Brightness must be 1–100%';return;}
+  const pick=key=>{const el=this.previewEl(key),choices=Array.from(el.options,o=>o.value).filter(x=>x!=='Random');return el.value==='Random'?choices[Math.floor(Math.random()*choices.length)]:el.value;};
+  this.stopPreview();
+  const generation=this._previewGeneration;this._flourishRunning=true;
+  const valid=()=>this._previewMode&&this.isConnected&&generation===this._previewGeneration&&this._flourishRunning;
+  const canvas=this.previewEl('conservatory-canvas'),ctx=canvas.getContext('2d');
+  this.previewEl('conservatory-panel').hidden=false;
+  const fail=e=>{if(valid()){this._flourishRunning=false;status.textContent='Combined preview unavailable: '+String(e.message||e);}};
+  try{
+   status.textContent='Loading mapped previews…';
+   const plan=front?await this._hass.callWS({type:'twinkly_area_state/show_preview',variant:'elf_chase_v3'}):null;
+   if(!valid())return;
+   this._previewPlan={...(plan||{}),variant:'flourish'};
+   const makeStreams=()=>[...(front?[{kind:'front',name:pick('flourish'),entity:this.config?.flourish_front_entity||this.config?.entities?.[T+'front']||T+'front'}]:[]),{kind:'conservatory',name:pick('conservatory-flourish'),entity:this.config?.flourish_conservatory_entity||T+'conservatory'}];
+   let streams=makeStreams(),color=pick('palette'),start=0;
+   const fetchChunk=async stream=>{
+    if(stream.duration!=null&&start>=stream.duration*10)return null;
+    const data=await this._hass.callWS({type:'twinkly_area_state/flourish_preview',entity_id:stream.entity,flourish:stream.name,palette:color,brightness,start,count:10,simulate_house:stream.kind==='front'&&house});
+    if(data.format!=='RGB'||data.fps!==10||data.start!==start||data.frames?.length!==10||!Array.isArray(data.points)||!data.points.length||data.points.length>6000||!data.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))||!Number.isInteger(data.duration)||data.duration<1||data.duration>30)throw Error('Invalid mapped preview');
+    if(stream.duration!=null&&stream.duration!==data.duration)throw Error('Duration changed');
+    stream.duration=data.duration;
+    const frames=data.frames.map(v=>Uint8Array.from(atob(v),c=>c.charCodeAt(0)));
+    if(frames.some(f=>f.length!==data.points.length*3))throw Error('Invalid RGB frame');
+    if(stream.kind==='front'){
+     const leaves=Object.entries(data.leaf_indices||{}),expected=plan.aliases?.[T+'front']||[];
+     if(!expected.length||expected.some(k=>!Object.hasOwn(data.leaf_indices||{},k))||leaves.some(([k,ids])=>!Array.isArray(ids)||ids.length!==plan.maps?.[k]?.count||ids.some(i=>!Number.isInteger(i)||i<0||i>=data.points.length)))throw Error('Front mapping differs');
+     const used=leaves.flatMap(([,ids])=>ids);if(used.length!==data.points.length||new Set(used).size!==used.length)throw Error('Incomplete or overlapping map');
+     if(house&&stream.name!=='Bush chase'&&data.house_frames?.length!==10)throw Error('House choreography unavailable');
+     return {frames,leaves,houseFrames:data.house_frames};
+    }
+    const xs=data.points.map(p=>p[0]),ys=data.points.map(p=>p[1]),left=Math.min(...xs),right=Math.max(...xs),bottom=Math.min(...ys),top=Math.max(...ys),scale=Math.min((canvas.width-30)/Math.max(right-left,1e-6),(canvas.height-30)/Math.max(top-bottom,1e-6));
+    stream.projected=data.points.map(([x,y])=>[(canvas.width-(right-left)*scale)/2+(x-left)*scale,(canvas.height-(top-bottom)*scale)/2+(top-y)*scale]);
+    return {frames};
+   };
+   const delay=(fn,ms)=>{this._flourishTimer=setTimeout(()=>{this._flourishTimer=null;if(valid())fn();},ms);};
+   const chunk=async()=>{
+    try{
+     const chunks=await Promise.all(streams.map(fetchChunk));if(!valid())return;
+     let i=0;
+     const draw=()=>{
+      if(!valid())return;
+      try{
+       const out=Object.create(null);
+       ctx.fillStyle='#090d17';ctx.fillRect(0,0,canvas.width,canvas.height);
+       streams.forEach((stream,k)=>{
+        const data=chunks[k],frame=data?.frames[i];if(!frame)return;
+        if(stream.kind==='conservatory'){
+         stream.projected.forEach(([x,y],n)=>{const r=frame[n*3],g=frame[n*3+1],b=frame[n*3+2];ctx.fillStyle=r||g||b?'rgb('+r+','+g+','+b+')':'#202635';ctx.fillRect(x-1.5,y-1.5,3,3);});return;
+        }
+        for(const [key,ids] of data.leaves){const rgb=new Uint8Array(ids.length*3);ids.forEach((n,j)=>rgb.set(frame.subarray(n*3,n*3+3),j*3));out[key]={state:rgb.some(Boolean)?'on':'off',attributes:{effect:'Flourish RGB',brightness:255,symphony_rgb:rgb}};}
+        for(const cue of data.houseFrames?.[i]||[])for(const target of cue.targets||[]){const ids=(defaultHouse[target.slice(6)]||[]).map(id=>H+id),rgb=this.flourishRoomColor(ids,cue.rgb||[255,177,110]);for(const id of ids)out[id]=cue.off?offState:{state:'on',attributes:{rgb_color:rgb,brightness:Math.round((cue.brightness??255)*.5)}};}
+       });
+       out[STATUS]={state:'SIMULATION',attributes:{variant:'Combined flourish'}};
+       this._previewTime=(start+i)/10;this._previewFrame={out,flashing:false,movie:null};this.last='';this.render();
+       this.previewEl('caption').textContent=streams.map(s=>s.kind+': '+s.name).join(' · ')+' · '+this._previewTime.toFixed(1)+' s';
+       if(++i<10){delay(draw,100);return;}
+       start+=10;
+       if(streams.some(s=>start<s.duration*10)){delay(chunk,100);return;}
+       if(repeat==='once'){this._flourishRunning=false;status.textContent='Preview complete';return;}
+       start=0;if(repeat==='random'){streams=makeStreams();color=pick('palette');}delay(chunk,100);
+      }catch(e){fail(e);}
+     };
+     status.textContent='Mapped LEDs · shared frame clock · simulation only';draw();
+    }catch(e){fail(e);}
+   };
+   await chunk();
+  }catch(e){fail(e);}
  }
  async playLibraryEffect(){
   if(!this._previewMode)return;
