@@ -771,6 +771,11 @@ class Group:
             if not already_movie:
                 await self.mode("movie")
         except BaseException:
+            if already_movie and getattr(self, "_scheduled_read_resilience", False):
+                # A failed rotation is not an off request. The native movie may
+                # still be running; retry through the scheduler after backoff.
+                self._native_level_pct=None
+                raise
             self.native_effect=None
             try:
                 await self.mode("off")
