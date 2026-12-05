@@ -114,7 +114,8 @@ class DisplayStatus(SensorEntity):
         scheduler = self.scheduler
         now, clock = scheduler.now(), monotonic()
         from .flourish_library import DURATIONS, PALETTES, zones_for
-        return {"displays": {
+        recovery = scheduler.ctx.get("recovery")
+        return {"recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome} if recovery else {}, "displays": {
             key: {
                 "mode": scheduler.state(key)["mode"],
                 "movie": group.native_effect,
@@ -131,6 +132,9 @@ class DisplayStatus(SensorEntity):
                 "flourish_remaining_seconds": max(0, round(scheduler.state(key)["until"] - clock)),
                 "override_remaining_seconds": max(0, round(scheduler.state(key)["override"] - clock)),
                 "available_movies": sorted(group.movies),
+                "communication_failures": scheduler.state(key).get("communication_failures", 0),
+                "retry_seconds": max(0, round(scheduler.state(key).get("retry_at", 0)-clock)),
+                "transport_failure_seconds": max(0, round(clock-scheduler.state(key)["transport_failure_since"])) if "transport_failure_since" in scheduler.state(key) else 0,
                 "controller_health": group.controller_health() if hasattr(group, "controller_health") else [],
                 "profile": asdict(scheduler.profile(key)),
             } for key, group in scheduler.groups()
