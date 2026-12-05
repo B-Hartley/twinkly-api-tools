@@ -296,6 +296,8 @@ class DisplayScheduler:
                                          last_flourish=name, last_palette=palette, mode="flourish")
                             self.start_house_flourish(key, group, token, name, palette, duration)
                             continue
+                if clock < state.get("retry_at", 0):
+                    continue
                 changed = mode != state["mode"]
                 current = group.native_effect
                 effect = current
@@ -307,12 +309,15 @@ class DisplayScheduler:
                     # Group method rechecks state inside the controller lock.
                     applied = await group.scheduled_movie(current, effect, brightness)
                     if applied:
+                        state.update(retry_at=0, communication_failures=0)
                         if changed or clock >= state["next"]:
                             state["next"] = clock + (p.flourish_movie_seconds if exciting else p.movie_seconds)
                         state["mode"] = mode
                 except Exception:
                     _LOGGER.exception("Display scheduler failed for %s", key)
-                    state["next"] = clock + 60
+                    failures = state.get("communication_failures", 0) + 1
+                    state.update(communication_failures=failures,
+                                 retry_at=monotonic()+min(300, 15*2**min(failures-1, 5)))
 
     async def run(self):
         while True:
