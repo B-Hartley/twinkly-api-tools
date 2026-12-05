@@ -11,7 +11,7 @@ function fixture(mode='both') {
  set('flourish-display',mode);set('flourish-occupancy','occupied');
  set('flourish-level','100');set('flourish-repeat','once');
  set('palette','Traditional');set('flourish','Grand illumination');
- set('conservatory-flourish','Candy cane');set('status','');set('caption','');
+ set('conservatory-flourish','Candy cane');set('conservatory-palette','Winter');set('conservatory-level','35');set('status','');set('caption','');
  elements.set('conservatory-panel',{hidden:true});
  elements.set('conservatory-canvas',{width:800,height:400,getContext:()=>({fillRect(){paints++}})});
  const context={HTMLElement:class{},customElements:{get:()=>undefined,define:(name,cls)=>{Card=cls}},window:{},atob:s=>Buffer.from(s,'base64').toString('binary'),setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},console};
@@ -52,4 +52,11 @@ test('conservatory only does not request front map or house cues',async()=>{
 test('generation change cancels pending frames',async()=>{
  const f=fixture();await f.card.playCombinedFlourish();const old=f.paints;
  f.card.stopPreview();await drain(f);assert.equal(f.paints,old);
+});
+
+test('each display uses its own palette and brightness',async()=>{
+ const f=fixture();await f.card.playCombinedFlourish();
+ const a=f.calls.find(x=>x.entity_id==='light.twinkly_front'),b=f.calls.find(x=>x.entity_id==='light.twinkly_conservatory');
+ assert.equal(a.palette,'Traditional');assert.equal(a.brightness,100);
+ assert.equal(b.palette,'Winter');assert.equal(b.brightness,35);
 });
