@@ -1,5 +1,6 @@
 """Offline tests for bounded Home Assistant controller transactions."""
 import ast
+import time
 import asyncio
 import importlib.util
 from pathlib import Path
@@ -11,7 +12,7 @@ spec=importlib.util.spec_from_file_location("ha_parallel",ROOT/"parallel.py")
 parallel=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
 tree=ast.parse((ROOT/"light.py").read_text())
-ns={"asyncio":asyncio,"HomeAssistantError":RuntimeError,"_LOGGER":Mock()}
+ns={"asyncio":asyncio,"HomeAssistantError":RuntimeError,"_LOGGER":Mock(),"time":time,"communication_error":parallel.communication_error}
 exec(compile(ast.Module(body=[n for n in tree.body if getattr(n,"name","")=="Group"],type_ignores=[]),str(ROOT/"light.py"),"exec"),ns)
 Group=ns["Group"]
 
@@ -130,3 +131,30 @@ class ControllerBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(parallel.communication_error("HTTP 404"))
         self.assertTrue(parallel.communication_error("HTTP 401"))
         self.assertTrue(parallel.communication_error("ClientPayloadError"))
+
+
+    async def test_scheduled_read_retries_once_but_post_does_not(self):
+        group=self.group()
+        group.guard_wire=Mock()
+        group.session=None
+        group._scheduled_read_resilience=True
+        group.query=AsyncMock(side_effect=[
+            {"ok":False,"error":"TimeoutError"},
+            {"ok":True,"data":{"id":20}}])
+        self.assertEqual(await group.call(group.master,"/current"),{"id":20})
+        self.assertEqual(group.query.await_count,2)
+        group.query=AsyncMock(return_value={"ok":False,"error":"TimeoutError"})
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await group.call(group.master,"/current",method="POST")
+        group.query.assert_awaited_once()
+
+    async def test_scheduled_read_flag_cleared_after_failure(self):
+        group=self.group()
+        group.lock=asyncio.Lock()
+        group.native_effect="Movie: A"
+        group.active=group.error=False
+        group.guard=Mock()
+        group._play_movie_locked=AsyncMock(side_effect=RuntimeError("timeout"))
+        with self.assertRaisesRegex(RuntimeError,"timeout"):
+            await group.scheduled_movie("Movie: A","Movie: B",100)
+        self.assertFalse(group._scheduled_read_resilience)

@@ -189,3 +189,23 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             sensor.state = str(lux)
             with patch(PACKAGE + ".display_scheduler.monotonic", return_value=clock):
                 self.assertEqual(self.scheduler.daylight_blocked(self.key), expected)
+
+
+    async def test_daylight_resume_retries_without_blocking_other_display(self):
+        self.front.native_effect = None
+        self.back.native_effect = "Movie: A"
+        self.front.play_movie = AsyncMock(side_effect=[RuntimeError("timeout"), None])
+        state = self.scheduler.state(self.key)
+        state["daylight_resume"] = "Movie: A"
+        with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100):
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        self.assertEqual(state["daylight_resume"], "Movie: A")
+        self.back.scheduled_movie.assert_awaited()
+        with patch(PACKAGE + ".display_scheduler.monotonic", return_value=159):
+            await self.scheduler.tick()
+        self.assertEqual(self.front.play_movie.await_count, 1)
+        with patch(PACKAGE + ".display_scheduler.monotonic", return_value=160):
+            await self.scheduler.tick()
+        self.assertEqual(self.front.play_movie.await_count, 2)
+        self.assertNotIn("daylight_resume", state)

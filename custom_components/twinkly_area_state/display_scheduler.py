@@ -245,11 +245,20 @@ class DisplayScheduler:
                         and not group.error and state.get("daylight_resume")):
                     # Only resume a movie that this scheduler suspended, and only
                     # within the normal display day. Never revive an overnight shutdown.
-                    movie = state.pop("daylight_resume")
+                    movie = state["daylight_resume"]
                     if p.morning_start <= now.strftime("%H:%M") < p.evening_end:
-                        await group.play_movie(movie, round(p.brightness(now)*255/100))
+                        if clock < state["next"]:
+                            continue
+                        try:
+                            await group.play_movie(movie, round(p.brightness(now)*255/100))
+                        except Exception:
+                            _LOGGER.exception("Daylight movie resume failed for %s", key)
+                            state["next"] = monotonic()+60
+                            continue
+                        state.pop("daylight_resume", None)
                         state.update(mode="normal", next=clock+p.movie_seconds)
                         continue
+                    state.pop("daylight_resume", None)
                 if not p.enabled or not group.native_effect or group.active or group.error:
                     state.update(until=0, next=0, mode="daylight" if blocked else "off")
                     continue
