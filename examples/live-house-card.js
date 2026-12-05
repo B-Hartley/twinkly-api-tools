@@ -448,6 +448,8 @@ class LiveHouseCard extends HTMLElement{
   if(!roles||!Object.keys(roles).length)throw Error('Save and activate a Symphony profile or set symphony_roles in the card configuration');
   const adapter=new globalThis.SymphonyFrameAdapter(this._hass,roles,1);
   this._symphonyAdapter=adapter;
+  await adapter.prime(0);
+  if(generation!==this._previewGeneration||!this._previewMode)return;
   const initial=await adapter.frame(0);
   if(generation!==this._previewGeneration||!this._previewMode)return;
   for(const [key,state] of Object.entries(initial||{}))if(maps.maps?.[key]?.count*3!==state.attributes.symphony_rgb.length)throw Error('House map and Symphony fixture differ: '+key);
