@@ -84,6 +84,40 @@ class Group:
             "HTTP 502", "HTTP 503", "HTTP 504", "timed out",
         ))
 
+    def record_controller_health(self, member, elapsed, ok, error=None):
+        """Record transport observations, not unsupported endpoint probes or auth errors."""
+        if not ok and not self._transient_transport(error):
+            return
+        if not hasattr(self, "_controller_health"):
+            self._controller_health = {}
+        record = self._controller_health.setdefault(member["mac"], {
+            "successful_requests": 0, "transport_failures": 0,
+            "consecutive_failures": 0, "last_success": None,
+            "last_failure": None, "last_response_ms": None,
+            "average_response_ms": None})
+        stamp = time.time()
+        if ok:
+            latency = round(elapsed * 1000)
+            previous = record["average_response_ms"]
+            record.update(successful_requests=record["successful_requests"]+1,
+                          consecutive_failures=0, last_success=stamp,
+                          last_response_ms=latency,
+                          average_response_ms=latency if previous is None else round(.8*previous+.2*latency))
+        else:
+            record.update(transport_failures=record["transport_failures"]+1,
+                          consecutive_failures=record["consecutive_failures"]+1,
+                          last_failure=stamp)
+
+    def controller_health(self):
+        """Return detached, bounded snapshots; no new network requests."""
+        records = getattr(self, "_controller_health", {})
+        return [{
+            "name": m["name"], "mac": m["mac"],
+            "status": ("unobserved" if m["mac"] not in records else
+                       "degraded" if records[m["mac"]]["consecutive_failures"] else "responsive"),
+            **records.get(m["mac"], {})
+        } for m in self.members]
+
     async def call(self,m,path,**kw):
         method=kw.get("method","GET")
         attempts=(3 if getattr(self,"_prepare_resilience",False) else
@@ -92,6 +126,7 @@ class Group:
             self.guard_wire()
             started=time.monotonic()
             r=await self.query(self.session,m["ip"],path,**kw)
+            self.record_controller_health(m,time.monotonic()-started,r["ok"],r.get("error"))
             if r["ok"]:
                 if attempt>1:
                     _LOGGER.warning("%s: %s %s recovered on attempt %s/%s",

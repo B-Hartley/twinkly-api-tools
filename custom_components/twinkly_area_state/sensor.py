@@ -131,6 +131,7 @@ class DisplayStatus(SensorEntity):
                 "flourish_remaining_seconds": max(0, round(scheduler.state(key)["until"] - clock)),
                 "override_remaining_seconds": max(0, round(scheduler.state(key)["override"] - clock)),
                 "available_movies": sorted(group.movies),
+                "controller_health": group.controller_health() if hasattr(group, "controller_health") else [],
                 "profile": asdict(scheduler.profile(key)),
             } for key, group in scheduler.groups()
         }}
