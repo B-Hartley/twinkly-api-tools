@@ -48,7 +48,7 @@ class DisplayScheduler:
 
     def idle(self):
         show = self.ctx["show"]
-        return (show.status not in BUSY and not (show.task and not show.task.done())
+        return (not self.ctx.get("recovery_reloading") and show.status not in BUSY and not (show.task and not show.task.done())
                 and not self.ctx["maintenance"].enabled
                 and not getattr(self.ctx.get("mapping"), "enabled", False))
 
@@ -331,6 +331,8 @@ class DisplayScheduler:
         while True:
             try:
                 await self.tick()
+                if self.ctx.get("recovery"):
+                    self.ctx["recovery"].consider()
             except Exception:
                 _LOGGER.exception("Display scheduler tick failed")
             self.notify()
