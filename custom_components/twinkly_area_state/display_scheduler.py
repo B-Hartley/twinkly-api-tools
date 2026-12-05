@@ -60,6 +60,7 @@ class DisplayScheduler:
         if not p.daylight_enabled or self.hass is None:
             self.state(key).pop("daylight_block", None)
             self.state(key).pop("daylight_candidate", None)
+            self.state(key).pop("daylight_changed", None)
             return False
         sensor = self.hass.states.get(p.daylight_sensor)
         try:
@@ -79,8 +80,11 @@ class DisplayScheduler:
             state["daylight_block"] = bright
         if state.get("daylight_candidate") != bright:
             state.update(daylight_candidate=bright, daylight_since=clock)
-        if clock - state["daylight_since"] >= p.daylight_minutes * 60:
-            state["daylight_block"] = bright
+        delay = (p.daylight_off_minutes if bright else p.daylight_minutes) * 60
+        dwell = (p.daylight_min_off_minutes if state["daylight_block"] else p.daylight_min_on_minutes) * 60
+        if (bright != state["daylight_block"] and clock - state["daylight_since"] >= delay
+                and clock - state.get("daylight_changed", float("-inf")) >= dwell):
+            state.update(daylight_block=bright, daylight_changed=clock)
         return state.get("daylight_block", bright)
 
     def notify(self):
