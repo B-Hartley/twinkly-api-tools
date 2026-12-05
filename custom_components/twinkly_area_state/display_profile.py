@@ -20,6 +20,9 @@ class DisplayProfile:
     daylight_lux: int = 5
     daylight_off_lux: int = 0  # 0 preserves the legacy single threshold
     daylight_minutes: int = 5
+    daylight_off_minutes: int = 10
+    daylight_min_on_minutes: int = 20
+    daylight_min_off_minutes: int = 10
     morning_start: str = "05:30"
     morning_peak: str = "07:30"
     evening_start: str = "16:00"
@@ -50,6 +53,9 @@ class DisplayProfile:
             raise ValueError("Invalid daylight threshold or delay")
         if type(self.daylight_off_lux) is not int or not (self.daylight_off_lux == 0 or self.daylight_lux <= self.daylight_off_lux <= 100000):
             raise ValueError("Switch-off threshold must be zero or at least the switch-on threshold")
+        for value in (self.daylight_off_minutes, self.daylight_min_on_minutes, self.daylight_min_off_minutes):
+            if type(value) is not int or not 0 <= value <= 60:
+                raise ValueError("Invalid daylight stability interval")
         from .house_flourish import POLICIES
         if self.house_participation not in POLICIES:
             raise ValueError("Invalid house participation policy")
