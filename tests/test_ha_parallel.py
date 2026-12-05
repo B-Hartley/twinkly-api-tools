@@ -259,3 +259,39 @@ class ControllerBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(group.native_effect,"Movie: A")
         group.mode.assert_not_awaited()
         self.assertFalse(group._scheduled_read_resilience)
+
+    async def test_recovery_respects_external_off_without_writes(self):
+        group=self.group(2)
+        group.lock=asyncio.Lock()
+        group.native_effect="Movie: A"
+        group.active=group.error=False
+        group.guard=Mock()
+        group.validate=AsyncMock()
+        group.notify_registered=Mock()
+        group.call=AsyncMock(return_value={"mode":"off"})
+        group.mode=AsyncMock()
+        group._native_reconcile_required=True
+        self.assertFalse(await group.scheduled_movie("Movie: A","Movie: B",100))
+        self.assertIsNone(group.native_effect)
+        group.mode.assert_not_awaited()
+        self.assertFalse(group._native_reconcile_required)
+
+    async def test_recovery_adopts_confirmed_movie_without_replaying(self):
+        group=self.group(2)
+        group.lock=asyncio.Lock()
+        group.native_effect="Movie: A"
+        group.active=group.error=False
+        group.guard=Mock()
+        group.validate=AsyncMock()
+        group.refresh_movies=AsyncMock()
+        group.movies={"Movie: A":{"0":1,"1":1},"Movie: B":{"0":2,"1":2}}
+        group.movie_current_path=AsyncMock(return_value="/current")
+        group.call=AsyncMock(side_effect=[{"mode":"movie"},{"id":2}])
+        group.notify_registered=Mock()
+        group.select_movie=AsyncMock()
+        group.mode=AsyncMock()
+        group._native_reconcile_required=True
+        self.assertFalse(await group.scheduled_movie("Movie: A","Movie: B",100))
+        self.assertEqual(group.native_effect,"Movie: B")
+        group.mode.assert_not_awaited()
+        group.select_movie.assert_not_awaited()
