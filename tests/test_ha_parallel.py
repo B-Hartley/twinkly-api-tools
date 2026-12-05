@@ -158,3 +158,38 @@ class ControllerBatchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError,"timeout"):
             await group.scheduled_movie("Movie: A","Movie: B",100)
         self.assertFalse(group._scheduled_read_resilience)
+
+
+    async def test_passive_health_recovery_and_latency(self):
+        group=self.group(2)
+        m=group.master
+        self.assertEqual(group.controller_health()[0]["status"],"unobserved")
+        group.record_controller_health(m,.100,True)
+        group.record_controller_health(m,.200,True)
+        group.record_controller_health(m,1,False,"TimeoutError")
+        group.record_controller_health(m,1,False,"HTTP 404")
+        row=group.controller_health()[0]
+        self.assertEqual(row["status"],"degraded")
+        self.assertEqual(row["transport_failures"],1)
+        self.assertEqual(row["consecutive_failures"],1)
+        self.assertEqual(row["average_response_ms"],120)
+        self.assertEqual(row["successful_requests"],2)
+        self.assertIsNotNone(row["last_success"])
+        self.assertIsNotNone(row["last_failure"])
+        group.record_controller_health(m,.150,True)
+        row=group.controller_health()[0]
+        self.assertEqual(row["status"],"responsive")
+        self.assertEqual(row["consecutive_failures"],0)
+        self.assertEqual(row["transport_failures"],1)
+        row["transport_failures"]=999
+        self.assertEqual(group.controller_health()[0]["transport_failures"],1)
+        self.assertEqual(group.controller_health()[1]["status"],"unobserved")
+
+    async def test_health_observation_does_not_add_requests(self):
+        group=self.group(1)
+        group.guard_wire=Mock()
+        group.session=None
+        group.query=AsyncMock(return_value={"ok":True,"data":{"id":1}})
+        await group.call(group.master,"/current")
+        group.query.assert_awaited_once()
+        self.assertEqual(group.controller_health()[0]["successful_requests"],1)
