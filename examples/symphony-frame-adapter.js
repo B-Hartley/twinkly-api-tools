@@ -8,24 +8,45 @@
       this.hass=hass;this.roles={...roles};this.brightness=brightness;
       this.cache=new Map();this.pending=new Map();this.generation=0;
     }
-    clear(){this.generation++;this.cache.clear();this.pending.clear();}
+    clear(){this.generation++;this.cache.clear();this.pending.clear();this.prefetchTask=null;}
+    async load(start){
+      if(start<0||start>=3600||this.cache.has(start))return;
+      const generation=this.generation;
+      let pending=this.pending.get(start);
+      if(!pending){pending=this.fetch(start,generation);this.pending.set(start,pending);}
+      try{await pending;}finally{if(this.pending.get(start)===pending)this.pending.delete(start);}
+    }
+    async prime(seconds){
+      if(!Number.isFinite(seconds))throw Error("Invalid preview time");
+      if(seconds<0||seconds>=240)return;
+      const start=Math.floor(seconds)*15,generation=this.generation;
+      for(let offset=0;offset<45;offset+=15){
+        if(generation!==this.generation)return;
+        await this.load(start+offset);
+      }
+    }
+    prefetch(start){
+      if(this.prefetchTask)return;
+      const generation=this.generation;
+      const work=async()=>{
+        for(let offset=15;offset<=45;offset+=15){
+          if(generation!==this.generation)return;
+          await this.load(start+offset);
+        }
+      };
+      const task=work().catch(()=>{}).finally(()=>{if(this.prefetchTask===task)this.prefetchTask=null;});
+      this.prefetchTask=task;
+    }
     async frame(seconds){
       if(!Number.isFinite(seconds))throw Error("Invalid preview time");
       if(seconds<0||seconds>=240)return {};
       const index=Math.floor(seconds*15),start=Math.floor(index/15)*15;
       const generation=this.generation;
-      if(!this.cache.has(start)){
-        let pending=this.pending.get(start);
-        if(!pending){
-          pending=this.fetch(start,generation);
-          this.pending.set(start,pending);
-        }
-        try{await pending;}finally{
-          if(this.pending.get(start)===pending)this.pending.delete(start);
-        }
-      }
+      await this.load(start);
       if(generation!==this.generation)return null;
-      return this.cache.get(start)?.[index-start]||null;
+      const frame=this.cache.get(start)?.[index-start]||null;
+      this.prefetch(start);
+      return frame;
     }
     async fetch(start,generation){
       const data=await this.hass.callWS({type:"twinkly_area_state/symphony_preview",
@@ -54,7 +75,7 @@
         return out;
       });
       this.cache.set(start,frames);
-      while(this.cache.size>4)this.cache.delete(this.cache.keys().next().value);
+      while(this.cache.size>8)this.cache.delete(this.cache.keys().next().value);
     }
     static ledColor(state,index){
       const rgb=state?.attributes?.symphony_rgb;
