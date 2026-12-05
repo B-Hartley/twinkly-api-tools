@@ -27,6 +27,21 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const lux=this._hass.states[p.daylight_sensor]?.state ?? "unavailable";
     const on=this._hass.states[this.config.entity]?.state;
     el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (on below ${p.daylight_lux ?? "—"} / off at ${p.daylight_off_lux || p.daylight_lux || "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${p.flourish_start}–${p.flourish_end}`;
+    const health=this.shadowRoot.querySelector(".controller-health");
+    if(health){
+      const records=d.controller_health||[];
+      const degraded=records.filter(r=>r.status==="degraded").length;
+      const observed=records.filter(r=>r.status!=="unobserved").length;
+      health.querySelector("summary").textContent="Controller health: "+degraded+" degraded / "+observed+" observed / "+records.length+" total";
+      const body=health.querySelector(".health-rows");
+      body.replaceChildren();
+      for(const r of records){
+        const row=document.createElement("div");
+        row.textContent=r.name+" · "+r.status+(r.last_response_ms!=null?" · "+r.last_response_ms+" ms last / "+r.average_response_ms+" ms average":"")+(r.transport_failures!=null?" · "+r.transport_failures+" failures ("+r.consecutive_failures+" consecutive)":"")+(r.last_success!=null?" · last success "+new Date(r.last_success*1000).toLocaleString():"");
+        if(r.status==="degraded")row.style.color="var(--error-color)";
+        body.append(row);
+      }
+    }
     const note=this.shadowRoot.querySelector(".flourish-hours");
     if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+p.flourish_start+"–"+p.flourish_end+".";
   }
@@ -144,7 +159,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     const form = root.querySelector("form");
     const fields = {};
