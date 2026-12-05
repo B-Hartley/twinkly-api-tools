@@ -605,11 +605,12 @@ class Group:
             return catalogue
         # Only routine rotation may reuse slave catalogues. Explicit refresh,
         # manual playback and show preparation always read every member.
-        signature=tuple((m["mac"],m["ip"],m.get("uid"),m["role"],m.get("offset"),m.get("led_count"))
+        signature=tuple((m["mac"],m.get("ip"),m.get("uid"),m.get("role"),m.get("offset"),m.get("led_count"))
                         for m in self.members)
         cached=getattr(self,"_movie_catalogue_cache",None)
         self._movie_catalogue_cache=None
         if (getattr(self,"_scheduled_read_resilience",False) and cached
+                and all(m.get("ip") and m.get("role") for m in self.members)
                 and cached[0]==signature and time.monotonic()-cached[1]<300):
             master_index=self.members.index(self.master)
             master_catalogue=(await self.batch_members(read_catalogue,[self.master]))[0]
