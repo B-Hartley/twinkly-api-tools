@@ -729,27 +729,57 @@ class Group:
         async with self.lock:
             await self._play_movie_locked(effect,brightness)
 
+    async def _reconcile_native_locked(self):
+        """Read actual playback after an uncertain write; never turn lights on."""
+        await self.validate()
+        mac=self.master["mac"]
+        mode=(await self.call(self.master,MODE,token=self.tokens[mac])).get("mode")
+        if mode in ("off","playlist","color","effect","rt"):
+            self.native_effect=None
+            self._native_level_pct=None
+            self.notify_registered()
+            return False
+        if mode!="movie":
+            raise HomeAssistantError("Unknown controller mode during recovery")
+        await self.refresh_movies()
+        path=await self.movie_current_path(self.master)
+        actual=(await self.call(self.master,path,token=self.tokens[mac])).get("id")
+        matches=[name for name, ids in self.movies.items() if type(actual) is int and ids.get(mac)==actual]
+        if len(matches)!=1:
+            raise HomeAssistantError("Cannot identify current native movie during recovery")
+        self.native_effect=matches[0]
+        self.last_movie=matches[0]
+        self._native_level_pct=None
+        self.notify_registered()
+        return True
+
     async def scheduled_movie(self,expected,effect,brightness):
         """Never revive an off group or overwrite a changed playback mode."""
         async with self.lock:
             if not self.native_effect or self.native_effect!=expected or self.active or self.error:
                 return False
             self.guard()
-            if effect==expected:
-                if round(brightness*100/255)!=round(self.native_brightness*100/255):
-                    await self.native_level(round(brightness*100/255))
-                    self.native_brightness=brightness
-                    self.notify_registered()
-            else:
-                self._scheduled_read_resilience=True
-                try:
+            self._scheduled_read_resilience=True
+            try:
+                if getattr(self,"_native_reconcile_required",False):
+                    await self._reconcile_native_locked()
+                    self._native_reconcile_required=False
+                    # Defer rotation until the next tick has the reconciled state.
+                    return False
+                if effect==expected:
+                    if round(brightness*100/255)!=round(self.native_brightness*100/255) or getattr(self,"_native_level_pct",None) is None:
+                        await self.native_level(round(brightness*100/255))
+                        self.native_brightness=brightness
+                        self.notify_registered()
+                else:
                     await self._play_movie_locked(effect,brightness)
-                except BaseException:
-                    self._movie_catalogue_cache=None
-                    raise
-                finally:
-                    self._scheduled_read_resilience=False
-            return True
+                return True
+            except BaseException:
+                self._movie_catalogue_cache=None
+                self._native_reconcile_required=True
+                raise
+            finally:
+                self._scheduled_read_resilience=False
 
     async def _play_movie_locked(self,effect,brightness):
         self.guard()
