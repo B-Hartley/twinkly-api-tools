@@ -32,10 +32,17 @@ class Recovery:
                 return
             stamp = time()
             # Save before attempting reload. Failure to persist prohibits reload.
-            await self.store.async_save({"last_attempt": stamp, "outcome": "attempted"})
+            try:
+                await self.store.async_save({"last_attempt": stamp, "outcome": "attempted"})
+            except Exception:
+                self.last_attempt = stamp
+                self.outcome = "storage_failed"
+                _LOGGER.exception("Cannot persist Twinkly reload cooldown; reload suppressed")
+                return
             if not eligible(self.ctx, self.scheduler, monotonic(), time(), self.last_attempt):
                 self.last_attempt = stamp
                 self.outcome = "cancelled"
+                await self.store.async_save({"last_attempt": stamp, "outcome": self.outcome})
                 return
             self.last_attempt = stamp
             self.outcome = "attempted"
@@ -50,5 +57,13 @@ class Recovery:
         finally:
             self.ctx["recovery_reloading"] = False
             await self.store.async_save({"last_attempt": stamp, "outcome": self.outcome})
-            self.scheduler.notify()
+            from .const import DOMAIN
+            current = self.hass.data.get(DOMAIN, {}).get(self.entry_id, {})
+            recovery = current.get("recovery")
+            if recovery is not None and recovery is not self:
+                recovery.last_attempt = stamp
+                recovery.outcome = self.outcome
+                recovery.scheduler.notify()
+            else:
+                self.scheduler.notify()
 
