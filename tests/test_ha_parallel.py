@@ -239,3 +239,23 @@ class ControllerBatchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
             await group.refresh_movies()
         self.assertIsNone(group._movie_catalogue_cache)
+
+    async def test_failed_scheduled_rotation_does_not_switch_off(self):
+        group=self.group(2)
+        group.lock=asyncio.Lock()
+        group.native_effect="Movie: A"
+        group.active=group.error=False
+        group.guard=Mock()
+        group.validate=AsyncMock()
+        group.refresh_movies=AsyncMock()
+        group.movies={"Movie: A":{"0":1,"1":1},"Movie: B":{"0":2,"1":2}}
+        group.movie_current_path=AsyncMock(return_value="/current")
+        group.native_level=AsyncMock()
+        group.select_movie=AsyncMock(side_effect=RuntimeError("TimeoutError"))
+        group.mode=AsyncMock()
+        group.notify_registered=Mock()
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await group.scheduled_movie("Movie: A","Movie: B",100)
+        self.assertEqual(group.native_effect,"Movie: A")
+        group.mode.assert_not_awaited()
+        self.assertFalse(group._scheduled_read_resilience)
