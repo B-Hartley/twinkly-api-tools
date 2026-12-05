@@ -230,3 +230,13 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(blocked(20, 1602))
         self.assertTrue(blocked(20, 1902))
         self.assertFalse(blocked(20, 2201))
+
+    async def test_rotation_failure_backoff_does_not_block_other_display(self):
+        self.back.native_effect = "Movie: A"
+        self.front.scheduled_movie.side_effect = [RuntimeError("offline"), RuntimeError("offline"), True]
+        for clock, count in [(100,1),(105,1),(115,2),(140,2),(145,3)]:
+            with patch(PACKAGE + ".display_scheduler.monotonic", return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_movie.await_count,count)
+        self.assertEqual(self.scheduler.state(self.key)["communication_failures"],0)
+        self.assertEqual(self.back.scheduled_movie.await_count,5)
