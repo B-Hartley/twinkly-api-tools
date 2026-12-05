@@ -204,7 +204,7 @@ class LiveHouseCard extends HTMLElement{
   this.populateFlourishes();
   q('programme').onchange=()=>this.stopPreview();
   const audio=q('audio');
-  for(const ev of ['play','pause','seeking','seeked','ended','timeupdate'])audio.addEventListener(ev,()=>{if(this._previewMode&&this._previewPlan)this.previewTick();});
+  for(const ev of ['play','pause','seeking','seeked','ended','timeupdate'])audio.addEventListener(ev,()=>{if(!this._previewMode||!this._previewPlan)return;if(ev==='seeking'&&this._previewPlan.variant==='symphony'){this._symphonyAdapter?.clear();this._symphonyPending=null;}this.previewTick();});
   audio.addEventListener('error',()=>{if(this._previewMode&&this._previewPlan)q('status').textContent='Audio unavailable. Check soundtrack path and reload.';});
   panel.addEventListener('click',e=>{const button=e.target.closest('button[data-action]');if(button&&!button.disabled)this.controlAction(button.dataset.action);});
   panel.querySelector('[data-role=programme]').addEventListener('change',e=>this.invoke('input_select','select_option',{entity_id:'input_select.christmas_show_programme',option:e.target.value}));
@@ -473,13 +473,13 @@ class LiveHouseCard extends HTMLElement{
   const time=Math.min(240,Math.max(0,audio.currentTime||0));
   const pending=adapter.frame(time);this._symphonyPending=pending;
   pending.then(out=>{
-   if(generation!==this._previewGeneration||adapter!==this._symphonyAdapter||!this._previewMode||!out)return;
+   if(generation!==this._previewGeneration||adapter!==this._symphonyAdapter||this._symphonyPending!==pending||!this._previewMode||!out)return;
    const now=Math.min(240,Math.max(0,audio.currentTime||0));
    if(Math.floor(now*15)!==Math.floor(time*15))return;
    const frame=this.symphonyFrame(this._previewPlan,time,out);
    this._previewTime=time;this._previewFrame=frame;this.last='';this.render();
    this.previewEl('caption').textContent=time.toFixed(1)+' / 240 s · Symphony';
-  }).catch(e=>{if(generation===this._previewGeneration){audio.pause();this.previewEl('status').textContent='Symphony preview failed: '+String(e.message||e);}}).finally(()=>{
+  }).catch(e=>{if(generation===this._previewGeneration&&this._symphonyPending===pending){audio.pause();this.previewEl('status').textContent='Symphony preview failed: '+String(e.message||e);}}).finally(()=>{
    if(this._symphonyPending!==pending)return;
    this._symphonyPending=null;
    if(generation===this._previewGeneration&&this._previewMode&&(!audio.paused||Math.floor(Math.min(240,audio.currentTime||0)*15)!==Math.floor(time*15)))
