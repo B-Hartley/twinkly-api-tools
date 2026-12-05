@@ -603,7 +603,26 @@ class Group:
                 if isinstance(uid,str) and uid and type(ident) is int and ident>=0:
                     catalogue[uid]=(ident,movie.get("name") or uid)
             return catalogue
-        catalogues=await self.batch_members(read_catalogue)
+        # Only routine rotation may reuse slave catalogues. Explicit refresh,
+        # manual playback and show preparation always read every member.
+        signature=tuple((m["mac"],m.get("ip"),m.get("uid"),m.get("role"),m.get("offset"),m.get("led_count"))
+                        for m in self.members)
+        cached=getattr(self,"_movie_catalogue_cache",None)
+        self._movie_catalogue_cache=None
+        if (getattr(self,"_scheduled_read_resilience",False) and cached
+                and all(m.get("ip") and m.get("role") for m in self.members)
+                and cached[0]==signature and time.monotonic()-cached[1]<300):
+            master_index=self.members.index(self.master)
+            master_catalogue=(await self.batch_members(read_catalogue,[self.master]))[0]
+            if master_catalogue==cached[2][master_index]:
+                catalogues=cached[2]
+                cache_time=cached[1]
+            else:
+                catalogues=await self.batch_members(read_catalogue)
+                cache_time=time.monotonic()
+        else:
+            catalogues=await self.batch_members(read_catalogue)
+            cache_time=time.monotonic()
         common=set.intersection(*(set(c) for c in catalogues))
         # Firmware stores at most 15 characters; use only the verified explicit alias.
         def canonical(name):
@@ -624,6 +643,7 @@ class Group:
                 movies[key]={m["mac"]:c[uid][0] for m,c in zip(self.members,catalogues)}
         self.movies=movies
         self.movie_coverage=counts
+        self._movie_catalogue_cache=(signature,cache_time,catalogues)
         self.notify_registered()
 
     def notify_registered(self):
@@ -724,6 +744,9 @@ class Group:
                 self._scheduled_read_resilience=True
                 try:
                     await self._play_movie_locked(effect,brightness)
+                except BaseException:
+                    self._movie_catalogue_cache=None
+                    raise
                 finally:
                     self._scheduled_read_resilience=False
             return True

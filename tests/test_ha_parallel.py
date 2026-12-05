@@ -193,3 +193,49 @@ class ControllerBatchTests(unittest.IsolatedAsyncioTestCase):
         await group.call(group.master,"/current")
         group.query.assert_awaited_once()
         self.assertEqual(group.controller_health()[0]["successful_requests"],1)
+
+
+    async def test_scheduled_catalogue_cache_refreshes_master_and_expires(self):
+        group=self.group(3)
+        group.ensure_login=AsyncMock()
+        group.notify_registered=Mock()
+        catalogue={"movies":[{"unique_id":"uid-a","id":1,"name":"A"}]}
+        group.call=AsyncMock(return_value=catalogue)
+        await group.refresh_movies()
+        self.assertEqual(group.call.await_count,3)
+        group._scheduled_read_resilience=True
+        await group.refresh_movies()
+        self.assertEqual(group.call.await_count,4)
+        self.assertIs(group.call.await_args.args[0],group.master)
+        self.assertEqual(group.movies,{"Movie: A":{"0":1,"1":1,"2":1}})
+        signature,stamp,catalogues=group._movie_catalogue_cache
+        group._movie_catalogue_cache=(signature,stamp-301,catalogues)
+        await group.refresh_movies()
+        self.assertEqual(group.call.await_count,7)
+        group._scheduled_read_resilience=False
+        await group.refresh_movies()
+        self.assertEqual(group.call.await_count,10)
+
+    async def test_changed_master_catalogue_invalidates_slave_cache(self):
+        group=self.group(3)
+        group.ensure_login=AsyncMock()
+        group.notify_registered=Mock()
+        group.call=AsyncMock(return_value={"movies":[{"unique_id":"uid-a","id":1,"name":"A"}]})
+        await group.refresh_movies()
+        group._scheduled_read_resilience=True
+        group.call.return_value={"movies":[{"unique_id":"uid-b","id":2,"name":"B"}]}
+        await group.refresh_movies()
+        self.assertEqual(group.call.await_count,7)
+        self.assertEqual(group.movies,{"Movie: B":{"0":2,"1":2,"2":2}})
+
+    async def test_failed_catalogue_refresh_discards_cache(self):
+        group=self.group(2)
+        group.ensure_login=AsyncMock()
+        group.notify_registered=Mock()
+        group.call=AsyncMock(return_value={"movies":[{"unique_id":"uid-a","id":1,"name":"A"}]})
+        await group.refresh_movies()
+        group._scheduled_read_resilience=True
+        group.call.side_effect=RuntimeError("TimeoutError")
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await group.refresh_movies()
+        self.assertIsNone(group._movie_catalogue_cache)
