@@ -86,7 +86,8 @@ class Group:
 
     async def call(self,m,path,**kw):
         method=kw.get("method","GET")
-        attempts=3 if method=="GET" and getattr(self,"_prepare_resilience",False) else 1
+        attempts=(3 if getattr(self,"_prepare_resilience",False) else
+                  2 if getattr(self,"_scheduled_read_resilience",False) else 1) if method=="GET" else 1
         for attempt in range(1,attempts+1):
             self.guard_wire()
             started=time.monotonic()
@@ -685,7 +686,11 @@ class Group:
                     self.native_brightness=brightness
                     self.notify_registered()
             else:
-                await self._play_movie_locked(effect,brightness)
+                self._scheduled_read_resilience=True
+                try:
+                    await self._play_movie_locked(effect,brightness)
+                finally:
+                    self._scheduled_read_resilience=False
             return True
 
     async def _play_movie_locked(self,effect,brightness):
