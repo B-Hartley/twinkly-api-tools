@@ -7,6 +7,7 @@ from time import monotonic
 from zoneinfo import ZoneInfo
 
 from .display_profile import DisplayProfile
+from .parallel import communication_error
 from .flourish_library import DURATIONS, PALETTES, choose, zones_for
 
 _LOGGER = logging.getLogger(__name__)
@@ -109,7 +110,8 @@ class DisplayScheduler:
         if off:
             state.pop("daylight_resume", None)
             state.pop("custom", None)
-            state.update(until=0, override=0, next=0, mode="off")
+            state.pop("transport_failure_since", None)
+            state.update(until=0, override=0, next=0, mode="off", communication_failures=0, retry_at=0)
         elif brightness:
             state["override"] = monotonic() + self.profile(key).override_minutes * 60
 
@@ -308,13 +310,19 @@ class DisplayScheduler:
                 try:
                     # Group method rechecks state inside the controller lock.
                     applied = await group.scheduled_movie(current, effect, brightness)
-                    if applied:
+                    if applied or not getattr(group, "_native_reconcile_required", False):
+                        state.pop("transport_failure_since", None)
                         state.update(retry_at=0, communication_failures=0)
+                    if applied:
                         if changed or clock >= state["next"]:
                             state["next"] = clock + (p.flourish_movie_seconds if exciting else p.movie_seconds)
                         state["mode"] = mode
-                except Exception:
+                except Exception as exc:
                     _LOGGER.exception("Display scheduler failed for %s", key)
+                    if communication_error(exc) or getattr(group, "_transient_transport", lambda _: False)(exc):
+                        state.setdefault("transport_failure_since", monotonic())
+                    else:
+                        state.pop("transport_failure_since", None)
                     failures = state.get("communication_failures", 0) + 1
                     state.update(communication_failures=failures,
                                  retry_at=monotonic()+min(300, 15*2**min(failures-1, 5)))
