@@ -88,7 +88,7 @@ class SymphonyPreviewCard extends HTMLElement {
     this.load();
   }
   status(s){this.$("status").textContent=s;}
-  pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;cancelAnimationFrame(this.raf);}
+  pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;this.adapter?.clear();this.adapter=null;this.cache.clear();cancelAnimationFrame(this.raf);}
   reset(){
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;if(this.audioUrl)this.$("soundtrack").currentTime=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
@@ -189,23 +189,26 @@ class SymphonyPreviewCard extends HTMLElement {
       this.status("Assign required instruments to non-overlapping mapped performers.");
     }catch(e){if(generation===this.generation)this.status(e.message||String(e));}
   }
-  async fetchFrame(index,generation){
-    if(this.cache.has(index))return;
+  getAdapter(){
+    if(this.adapter)return this.adapter;
+    if(typeof globalThis.SymphonyFrameAdapter!=="function")throw Error("Install symphony-frame-adapter.js dashboard resource first");
     const bindings={};
     for(const role of roles){
       const value=this.selects[role].value;
       if(value)bindings[role]=value;
       else if(!optional.has(role))throw Error("Assign "+role+" before playback");
     }
-    const start=Math.floor(index/15)*15;
-    const data=await this._hass.callWS({type:"twinkly_area_state/symphony_preview",
-      roles:bindings,start_frame:start,count:Math.min(15,3600-start),brightness:Number(this.$("brightness").value)/100});
-    if(generation!==this.generation)return;
-    if(this.cache.size>=60)this.cache.clear();
-    this.points=data.points;this.acts=data.acts;this.countdown=data.countdown_markers;
-    data.frames.forEach((frame,i)=>this.cache.set(start+i,atob(frame)));
+    this.adapter=new globalThis.SymphonyFrameAdapter(this._hass,bindings,Number(this.$("brightness").value)/100);
+    return this.adapter;
+  }
+  async fetchFrame(index,generation){
+    const adapter=this.getAdapter(),frame=await adapter.frame(index/15);
+    if(generation!==this.generation||adapter!==this.adapter||!frame)return;
+    this.points=adapter.points;this.acts=adapter.acts||[];this.countdown=adapter.countdown||[];
+    this.cache.clear();
+    this.cache.set(index,adapter.leaves.map(({key})=>String.fromCharCode(...frame[key].attributes.symphony_rgb)).join(""));
     if(!this.$("acts").options.length)for(const [at,name] of this.acts)this.$("acts").add(new Option(name,at));
-    this.status(data.fidelity+" · "+this.points.length+" LEDs");
+    this.status(adapter.fidelity+" · "+this.points.length+" LEDs");
   }
   drawHouse(seconds){
     const host=this.$("housePreview");
@@ -270,6 +273,8 @@ class SymphonyPreviewCard extends HTMLElement {
     if(this.position>=3599)this.position=0;
     const generation=this.generation;this.loading=true;
     try{
+      await this.getAdapter().prime(this.position/15);
+      if(generation!==this.generation)return;
       await this.fetchFrame(this.position,generation);
       if(generation!==this.generation)return;
       if(this.audioUrl){const audio=this.$("soundtrack");if(!Number.isFinite(audio.duration)||Math.abs(audio.duration-240)>0.15)throw Error("Select the complete four-minute Symphony soundtrack");audio.currentTime=this.position/15;await audio.play();if(generation!==this.generation){audio.pause();return;}}
@@ -287,7 +292,7 @@ class SymphonyPreviewCard extends HTMLElement {
       if(!this.cache.has(i)){
         await this.fetchFrame(i,generation);
         if(!this.running||generation!==this.generation)return;
-        if(this.audioUrl){const now=Math.floor(this.$("soundtrack").currentTime*15);if(now>=3600){this.pause();return;}if(!this.cache.has(now)){this.raf=requestAnimationFrame(()=>this.tick(generation));return;}i=now;}else this.epoch=performance.now()-i*1000/15;
+        if(this.audioUrl){const now=Math.floor(this.$("soundtrack").currentTime*15);if(now>=3600){this.pause();return;}if(now!==i){this.raf=requestAnimationFrame(()=>this.tick(generation));return;}i=now;}else this.epoch=performance.now()-i*1000/15;
       }
       this.position=i;this.draw(i);
       this.raf=requestAnimationFrame(()=>this.tick(generation));

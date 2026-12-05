@@ -56,6 +56,7 @@
          !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
       if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
       this.houseTimeline=data.house_timeline;
+      this.points=data.points;this.acts=data.acts;this.countdown=data.countdown_markers;this.fidelity=data.fidelity;this.leaves=data.leaves;
       const names=new Set();let total=0;
       for(const leaf of data.leaves){
         if(typeof leaf.key!=="string"||names.has(leaf.key)||!Number.isInteger(leaf.count)||leaf.count<1)
