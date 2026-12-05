@@ -973,6 +973,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .display_scheduler import DisplayScheduler
     scheduler = ctx["display_scheduler"] = DisplayScheduler(hass, ctx, Store(hass, 1, f"{DOMAIN}.display.{entry.entry_id}"))
     await scheduler.load()
+    from .recovery import Recovery
+    recovery = ctx["recovery"] = Recovery(hass, ctx, scheduler,
+        Store(hass, 1, f"{DOMAIN}.recovery.{entry.entry_id}"), entry.entry_id)
+    await recovery.load()
     hass.services.async_register(DOMAIN, "configure_display", scheduler.configure, schema=vol.Schema({vol.Required("entity_id"): str, vol.Required("profile"): dict}))
     hass.services.async_register(DOMAIN, "display_flourish", scheduler.flourish, schema=vol.Schema({vol.Optional("entity_id"): str, vol.Optional("flourish"): str}))
     hass.services.async_register(DOMAIN, "stop_display_flourish", scheduler.stop_flourish, schema=vol.Schema({vol.Optional("entity_id"): str}))
