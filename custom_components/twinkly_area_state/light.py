@@ -65,6 +65,8 @@ class Group:
         self.state={m["mac"]:(False,255,(255,255,255,0)) for m in members}
 
     def guard(self):
+        if getattr(self, "ctx", {}).get("recovery_reloading"):
+            raise HomeAssistantError("Twinkly recovery in progress")
         if getattr(self, "maintenance", None) is not None:
             self.maintenance.guard()
 
@@ -1366,6 +1368,7 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 members=[standalone_member(*items[0])] if uid.startswith("standalone:") else basic_group_members(items)
                 group=Group(hass,members,ctx["lock"],query,batch)
                 group.maintenance=ctx["maintenance"]
+                group.ctx=ctx
                 for m in members:
                     if m["ip"] in auth:
                         group.tokens[m["mac"]],group.expiry[m["mac"]]=auth[m["ip"]]
@@ -1379,6 +1382,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
                     group.entities.append(entity)
                 try:
                     await group.refresh_movies()
+                    # Discovery is read-only; recover a playing native movie after reload.
+                    if len(members)>1 and group.movies:
+                        await group._reconcile_native_locked()
                 except (HomeAssistantError,ValueError,KeyError,TypeError) as exc:
                     _LOGGER.warning("Movie catalogue unavailable for %s: %s",uid,exc)
                 groups.append(group)
