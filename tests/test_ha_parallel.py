@@ -12,7 +12,7 @@ spec=importlib.util.spec_from_file_location("ha_parallel",ROOT/"parallel.py")
 parallel=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
 tree=ast.parse((ROOT/"light.py").read_text())
-ns={"asyncio":asyncio,"HomeAssistantError":RuntimeError,"_LOGGER":Mock(),"time":time,"communication_error":parallel.communication_error}
+ns={"MODE":"/xled/v1/led/mode","asyncio":asyncio,"HomeAssistantError":RuntimeError,"_LOGGER":Mock(),"time":time,"communication_error":parallel.communication_error}
 exec(compile(ast.Module(body=[n for n in tree.body if getattr(n,"name","")=="Group"],type_ignores=[]),str(ROOT/"light.py"),"exec"),ns)
 Group=ns["Group"]
 
