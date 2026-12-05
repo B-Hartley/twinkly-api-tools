@@ -164,7 +164,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_daylight_hysteresis_and_delay(self):
         sensor = types.SimpleNamespace(state="50")
         self.scheduler.hass = types.SimpleNamespace(states={"sensor.drive_illuminance": sensor})
-        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=40)
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=40, daylight_off_minutes=5, daylight_min_on_minutes=0, daylight_min_off_minutes=0)
         def blocked(lux, clock):
             sensor.state = str(lux)
             with patch(PACKAGE + ".display_scheduler.monotonic", return_value=clock):
@@ -183,7 +183,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_lux_interrupts_debounce(self):
         sensor = types.SimpleNamespace(state="50")
         self.scheduler.hass = types.SimpleNamespace(states={"sensor.drive_illuminance": sensor})
-        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=40)
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=40, daylight_off_minutes=5, daylight_min_on_minutes=0, daylight_min_off_minutes=0)
         for lux, clock, expected in [(50,0,True),(20,1,True),("unavailable",250,True),
                                      (20,301,True),(20,600,True),(20,601,False)]:
             sensor.state = str(lux)
@@ -209,3 +209,24 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             await self.scheduler.tick()
         self.assertEqual(self.front.play_movie.await_count, 2)
         self.assertNotIn("daylight_resume", state)
+
+    async def test_dusk_dwell_and_asymmetric_confirmation(self):
+        sensor = types.SimpleNamespace(state="50")
+        self.scheduler.hass = types.SimpleNamespace(states={"sensor.drive_illuminance": sensor})
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_lux=25, daylight_off_lux=45)
+        def blocked(lux, clock):
+            sensor.state = str(lux)
+            with patch(PACKAGE + ".display_scheduler.monotonic", return_value=clock):
+                return self.scheduler.daylight_blocked(self.key)
+        self.assertTrue(blocked(50, 0))
+        self.assertTrue(blocked(20, 1))
+        self.assertFalse(blocked(20, 301))
+        self.assertFalse(blocked(45, 302))
+        self.assertFalse(blocked(45, 902))
+        self.assertFalse(blocked("unavailable", 1000))
+        self.assertFalse(blocked(45, 1001))
+        self.assertFalse(blocked(45, 1501))
+        self.assertTrue(blocked(45, 1601))
+        self.assertTrue(blocked(20, 1602))
+        self.assertTrue(blocked(20, 1902))
+        self.assertFalse(blocked(20, 2201))
