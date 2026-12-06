@@ -153,6 +153,7 @@ class Show:
         self._house_brightness = 100
         self.last_error = None
         self.rehearsal_report = None
+        self.live_symphony = None
         self._drift_since = None
         self._clock_correction = 0.0
         self._clock_checked_at = None
@@ -322,6 +323,7 @@ class Show:
                 "speaker":"media_player.sonos_move",
                 "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":True},
                 "_prepared_orchestra":score,
+                "_preview_roles":dict(profile["roles"]),
                 "_season_identity":(saved["active"], profile["revision"],
                                     profile["fingerprint"], profile["physical_fingerprint"]),
                 "_physical_groups":tuple(id(group) for group in groups)}
@@ -439,6 +441,7 @@ class Show:
         self._disarm_car()
         async with self._lifecycle_lock:
             self._disarm_car()
+            self.live_symphony = None
             self.set_status("stopping")
             try:
                 if self.task and not self.task.done():
@@ -888,8 +891,19 @@ class Show:
                 if prepared is not None and self.house_lights is not None:
                     await self.house_lights.blackout()
                 epoch = monotonic()
-            self.set_status("running")
             orchestral = plan.get("_prepared_orchestra")
+            if orchestral is not None and "_preview_roles" in plan:
+                self.live_symphony = {
+                    "roles": plan["_preview_roles"],
+                    "season": list(plan["_season_identity"]),
+                    "brightness_pct": options.get("brightness_pct", 2),
+                    "house_enabled": self.house_lights is not None,
+                    "house_brightness_pct": self._house_brightness,
+                    "audio": audio is not None,
+                    "epoch": datetime.now(timezone.utc).timestamp() - (monotonic() - epoch),
+                    "offset_ms": options.get("offset_ms", 0),
+                }
+            self.set_status("running")
             if orchestral is not None:
                 def orchestra_clock():
                     self.guard()
