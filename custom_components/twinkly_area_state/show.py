@@ -152,6 +152,7 @@ class Show:
         self._listeners = set()
         self._house_brightness = 100
         self.last_error = None
+        self.rehearsal_report = None
         self._drift_since = None
         self._clock_correction = 0.0
         self._clock_checked_at = None
@@ -817,6 +818,18 @@ class Show:
         original_media = None
         completed = False
         cancelled = False
+        report = None
+        if plan.get("_prepared_orchestra") is not None:
+            report = self.rehearsal_report = {
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "outcome": "starting", "audio": options.get("audio", True),
+                "brightness_pct": options.get("brightness_pct", 2),
+                "house_enabled": self.house_lights is not None,
+                "frames_sent": None, "frames_skipped": None,
+                "display_restored": False, "audio_cleanup_ok": None,
+                "house_cleanup_ok": None,
+            }
+        report_start = monotonic()
         self._drift_since = None
         self._clock_correction = 0.0
         self._clock_checked_at = None
@@ -893,7 +906,13 @@ class Show:
                             self.run_orchestra_guest(orchestra_clock,
                                 plan.get("guest_advance_ms", 0), plan.get("farewell_advance_ms", 0))))
                 try:
-                    await asyncio.gather(*operations)
+                    results = await asyncio.gather(*operations)
+                    if report is not None and isinstance(results[0], dict):
+                        report["frames_sent"] = results[0].get("sent")
+                        report["frames_skipped"] = results[0].get("skipped")
+                        report["expected_frames"] = round(duration * 15)
+                        if isinstance(report["frames_sent"], int):
+                            report["effective_fps"] = round(report["frames_sent"] / duration, 2)
                 finally:
                     for task in operations:
                         if not task.done():
@@ -906,6 +925,8 @@ class Show:
                                         options.get("brightness_pct", 2), audio)
                 self.guard()
                 await self.lights.restore_orchestra_display()
+                if report is not None:
+                    report["display_restored"] = True
             else:
                 await self.run_timeline(timeline, duration, epoch,
                                         options.get("brightness_pct", 2), audio)
@@ -922,9 +943,12 @@ class Show:
             self.set_status("stopping")
             # Stop the owned soundtrack promptly, even if a controller takes
             # time to acknowledge its off command during error/cancel cleanup.
-            if await self.cleanup_audio(speaker, url, volume, volume_changed,
-                                        play_requested, original_media):
+            audio_ok = await self.cleanup_audio(speaker, url, volume, volume_changed,
+                                                play_requested, original_media)
+            if audio_ok:
                 self._pending_audio_cleanup = None
+            if report is not None:
+                report["audio_cleanup_ok"] = bool(audio_ok)
             if not completed:
                 try:
                     await self.lights.stop()
@@ -934,8 +958,18 @@ class Show:
             if self.house_lights is not None:
                 try:
                     await self.house_lights.stop()
+                    if report is not None:
+                        report["house_cleanup_ok"] = True
                 except Exception as exc:
+                    if report is not None:
+                        report["house_cleanup_ok"] = False
                     self.cleanup_error("House lights could not be restored: " + str(exc))
                     _LOGGER.exception("Christmas show house lights could not be restored")
+            if report is not None:
+                report.update(outcome="cancelled" if cancelled else ("finished" if completed and self.last_error is None else "error"),
+                              elapsed_seconds=round(monotonic()-report_start, 2),
+                              final_clock_correction_ms=round(self._clock_correction*1000),
+                              error=self.last_error,
+                              ended_at=datetime.now(timezone.utc).isoformat())
             if not cancelled:
                 self.set_status("finished" if completed and self.last_error is None else "error")
