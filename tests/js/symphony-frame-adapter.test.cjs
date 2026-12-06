@@ -63,3 +63,37 @@ test('house scene retains previous targets and handles blackout and backward see
  assert.equal(scene(timeline,106).hall,null);
  assert.equal(scene(timeline,5).bar,null);
 });
+
+test('complete four-minute preview preserves frame identity and bounded cache',async()=>{
+ const ctx=vm.createContext({atob:s=>Buffer.from(s,'base64').toString('binary')});
+ vm.runInContext(src,ctx);
+ const requests=[];
+ const adapter=new ctx.SymphonyFrameAdapter({callWS:async req=>{
+   requests.push(req.start_frame);
+   await flush();
+   return {start_frame:req.start_frame,fps:15,format:'RGB',house_timeline:[],
+     leaves:[{key:'leaf',count:1}],points:[[0,0]],
+     frames:Array.from({length:15},(_,i)=>{
+       const n=req.start_frame+i;
+       return Buffer.from([n>>8,n&255,1]).toString('base64');
+     })};
+ }},{},1);
+ await adapter.prime(0);
+ for(let i=0;i<3600;i++){
+   // Sample inside each frame interval, not on a floating-point boundary.
+   const frame=await adapter.frame((i+0.5)/15);
+   assert.equal(frame.leaf.attributes.symphony_rgb[0]*256+frame.leaf.attributes.symphony_rgb[1],i);
+   assert.ok(adapter.cache.size<=8);
+   await flush();
+ }
+ if(adapter.prefetchTask)await adapter.prefetchTask;
+ assert.equal(new Set(requests).size,240);
+ assert.equal(requests.length,240);
+ assert.equal(Math.max(...requests),3585);
+ adapter.clear();
+ await adapter.prime(106);
+ const rewind=await adapter.frame(106.01);
+ assert.equal(rewind.leaf.attributes.symphony_rgb[0]*256+rewind.leaf.attributes.symphony_rgb[1],1590);
+ assert.ok(adapter.cache.size<=8);
+ assert.deepEqual(Object.keys(await adapter.frame(240)),[]);
+});
