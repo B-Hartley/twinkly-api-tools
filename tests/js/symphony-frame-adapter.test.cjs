@@ -53,3 +53,13 @@ test('no fetch outside score duration; final prefetch never exceeds score',async
  const p=f.adapter.prime(239);await settle(f);await p;
  assert.deepEqual(f.calls.map(r=>r.start_frame),[3585]);
 });
+
+test('house scene retains previous targets and handles blackout and backward seek',()=>{
+ const {adapter}=fixture();const scene=adapter.constructor.houseScene;
+ const timeline=[[0,[{targets:['hall','bar'],off:true}]],[5,[{targets:['hall'],rgb:[1,2,3],brightness:80}]],[10,[{targets:['bar'],rgb:[4,5,6],brightness:90}]],[106,[{targets:['hall','bar'],off:true}]]];
+ assert.equal(scene(timeline,4).hall,null);
+ assert.equal(scene(timeline,12).hall.join(','),'1,2,3,80');
+ assert.equal(scene(timeline,12).bar.join(','),'4,5,6,90');
+ assert.equal(scene(timeline,106).hall,null);
+ assert.equal(scene(timeline,5).bar,null);
+});

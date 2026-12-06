@@ -78,6 +78,16 @@
       this.cache.set(start,frames);
       while(this.cache.size>8)this.cache.delete(this.cache.keys().next().value);
     }
+    static houseScene(timeline,seconds){
+      const scene=Object.create(null);
+      for(const [at,cues] of timeline){
+        if(at>seconds)break;
+        for(const cue of cues)for(const key of cue.targets){
+          scene[key]=cue.off?null:[...cue.rgb,cue.brightness??255];
+        }
+      }
+      return scene;
+    }
     static ledColor(state,index){
       const rgb=state?.attributes?.symphony_rgb;
       if(!rgb)return undefined; // use ordinary card effect renderer
