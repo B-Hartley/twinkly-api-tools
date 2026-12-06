@@ -562,10 +562,6 @@ def _verify_archives(state, archives):
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     from homeassistant.components import websocket_api
-    from homeassistant.components.http import StaticPathConfig
-    frontend = Path(__file__).with_name("frontend") / "twinkly-dashboard.js"
-    await hass.http.async_register_static_paths([StaticPathConfig(
-        "/twinkly_area_state/twinkly-dashboard.js", str(frontend), False)])
     from .show_preview import websocket_preview, websocket_orchestra_audition, websocket_symphony_preview, websocket_orchestra_seasons, websocket_symphony_preflight
     from .show_preview import websocket_flourish_preview
     websocket_api.async_register_command(hass, websocket_flourish_preview)
