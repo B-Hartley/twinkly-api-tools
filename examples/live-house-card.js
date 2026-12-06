@@ -174,7 +174,7 @@ class LiveHouseCard extends HTMLElement{
  connectedCallback(){if(!this.shadowRoot)this.attachShadow({mode:'open'});this._fit=()=>this.fitViewport();window.addEventListener('resize',this._fit);window.visualViewport?.addEventListener('resize',this._fit);if(typeof ResizeObserver!=='undefined'){this._observer=new ResizeObserver(this._fit);this._observer.observe(this);}if(this._hass)this.render();this.fitViewport();}
  fitViewport(){if(!this.isConnected||this.config?.fit_to_screen===false)return;const top=Math.max(0,this.getBoundingClientRect().top);const viewport=window.visualViewport?.height||window.innerHeight;const px=Math.max(260,Math.floor(viewport-top-12));const value=px+'px';if(this.style.getPropertyValue('--live-house-height')!==value)this.style.setProperty('--live-house-height',value);}
  
- disconnectedCallback(){this.stopPreview(false);this._liveFrame=null;this._liveHouseIds=null;if(this._exportURL){URL.revokeObjectURL(this._exportURL);this._exportURL=null;}clearTimeout(this._liveTimer);this._liveTimer=null;clearTimeout(this.timer);this.timer=null;this.last='';if(this._fit){window.removeEventListener('resize',this._fit);window.visualViewport?.removeEventListener('resize',this._fit);}this._observer?.disconnect();this._observer=null;}
+ disconnectedCallback(){this.clearLiveSymphony();if(this._livePlan?.variant==='symphony')this._livePlan=null;this.stopPreview(false);this._liveFrame=null;this._liveHouseIds=null;if(this._exportURL){URL.revokeObjectURL(this._exportURL);this._exportURL=null;}clearTimeout(this._liveTimer);this._liveTimer=null;clearTimeout(this.timer);this.timer=null;this.last='';if(this._fit){window.removeEventListener('resize',this._fit);window.visualViewport?.removeEventListener('resize',this._fit);}this._observer?.disconnect();this._observer=null;}
  set hass(h){this._hass=h;if(this.isConnected)this.render();}
  realState(id){return this._hass?.states[this.config?.entities?.[id]||id]}
  state(id){if(this._previewMode)return this._previewFrame?.out?.[id]||offState;
@@ -229,7 +229,7 @@ class LiveHouseCard extends HTMLElement{
   if(!['true-live','live-show','simulation'].includes(mode)||mode===this._mode||this._videoExport||this._pending||this._stopPending){this.previewEl('mode').value=this._mode;return;}
   if(this._previewMode)this.stopPreview(false);
   clearTimeout(this._liveTimer);this._liveTimer=null;
-  this._liveFrame=null;this._liveHouseIds=null;this._liveChase=null;this._liveClock='';
+  this.clearLiveSymphony();if(this._livePlan?.variant==='symphony')this._livePlan=null;this._liveFrame=null;this._liveHouseIds=null;this._liveChase=null;this._liveClock='';
   this._mode=mode;this._previewMode=mode==='simulation';
   this.updateModeUI();this.last='';this.render();
  }
@@ -577,13 +577,63 @@ class LiveHouseCard extends HTMLElement{
    if(this.isConnected&&this._previewMode&&generation===this._previewGeneration){this.last='';this.previewTick();}
   }
  }
- liveVariant(){const a=this.realState(STATUS)?.attributes||{};return a.programme==='countdown'?'countdown':previewVariants.some(([v])=>v===a.variant)?a.variant:'elf_chase_v3';}
+ liveSymphony(){const show=this.realState(STATUS);return show?.state==='running'&&show.attributes?.variant==='symphony'?show.attributes.live_symphony:null;}
+ clearLiveSymphony(){this._liveSymphonyAdapter?.clear();this._liveSymphonyAdapter=null;this._liveSymphonyKey=null;this._liveSymphonyPending=null;this._liveSymphonyResult=null;}
+ liveSymphonyKey(meta){return JSON.stringify([meta.epoch,meta.season,meta.roles,meta.brightness_pct,meta.house_enabled,meta.house_brightness_pct,meta.audio,meta.offset_ms]);}
+ liveSymphonyTime(meta){
+  if(!Number.isFinite(meta.epoch)||!Number.isFinite(meta.offset_ms))return null;
+  if(!meta.audio)return Math.max(0,Math.min(240,Date.now()/1000-meta.epoch));
+  const speaker=this.realState('media_player.sonos_move'),a=speaker?.attributes||{};
+  let matches=false;try{matches=decodeURIComponent(new URL(a.media_content_id||'',location.href).pathname.split('/').pop())==='christmas_symphony.mp3';}catch{}
+  const stamp=Date.parse(a.media_position_updated_at||'');
+  if(!matches||speaker.state!=='playing'||!Number.isFinite(a.media_position)||!Number.isFinite(stamp))return null;
+  return Math.max(0,Math.min(240,a.media_position+Math.max(0,(Date.now()-stamp)/1000)-meta.offset_ms/1000));
+ }
+ syncLiveSymphony(meta){
+  const key=this.liveSymphonyKey(meta),time=this.liveSymphonyTime(meta),plan=this._livePlan;
+  if(!Number.isFinite(time)||!plan||plan.variant!=='symphony'||plan.session!==key)return;
+  const adapter=this._liveSymphonyAdapter;
+  if(!adapter||this._liveSymphonyKey!==key)return;
+  const current=time>=240?{}:adapter.cachedFrame(time);
+  const result=current?{time,out:current}:this._liveSymphonyResult;
+  if(result&&Math.abs(time-result.time)<=.5){
+   const frame=previewState(plan,result.time);Object.assign(frame.out,result.out);
+   // Reconstructed house brightness uses the selected rehearsal cap.
+   for(const [id,state] of Object.entries(frame.out))if(id.startsWith('light.')&&!id.startsWith(T)&&state.state==='on')frame.out[id]={...state,attributes:{...state.attributes,brightness:Math.round((state.attributes.brightness??255)*meta.house_brightness_pct/100)}};
+   this._liveFrame=frame;this._liveTime=result.time;
+   this._liveHouseIds=new Set(plan.targets.filter(k=>k.startsWith('house:')).flatMap(k=>(defaultHouse[k.slice(6)]||[]).map(x=>H+x)));
+   this._liveClock=meta.audio?'Symphony · Sonos · intended output':'Symphony · rehearsal clock · intended output';
+  }
+  if(time<240&&!this._liveSymphonyPending){
+   const pending=adapter.frame(time);this._liveSymphonyPending=pending;
+   pending.then(out=>{if(this._liveSymphonyAdapter===adapter&&this._liveSymphonyPending===pending&&out)this._liveSymphonyResult={time,out};})
+    .catch(e=>{if(this._liveSymphonyAdapter===adapter){this._liveError=String(e.message||e);this._liveSymphonyResult=null;this._liveRetry=Date.now()+3000;}})
+    .finally(()=>{if(this._liveSymphonyPending===pending)this._liveSymphonyPending=null;});
+  }
+ }
+ liveVariant(){const a=this.realState(STATUS)?.attributes||{};return a.variant==='symphony'&&this.realState(STATUS)?.state==='running'?'symphony':a.programme==='countdown'?'countdown':previewVariants.some(([v])=>v===a.variant)?a.variant:'elf_chase_v3';}
  async loadLiveMaps(){
-  const variant=this.liveVariant();
-  if(this._mode!=='live-show'||this._liveLoading||this._livePlan?.variant===variant||!this._hass||!this.isConnected||(this._liveRetryVariant===variant&&Date.now()<(this._liveRetry||0)))return;
+  const variant=this.liveVariant(),meta=this.liveSymphony(),session=meta?this.liveSymphonyKey(meta):null;
+  if(variant!=='symphony'&&this._liveSymphonyAdapter)this.clearLiveSymphony();
+  if(variant==='symphony'&&!meta)return;
+  if(this._mode!=='live-show'||this._liveLoading||(this._livePlan?.variant===variant&&(variant!=='symphony'||this._livePlan.session===session))||!this._hass||!this.isConnected||(this._liveRetryVariant===variant&&Date.now()<(this._liveRetry||0)))return;
   this._liveLoading=true;
   try{
-   const plan=await this._hass.callWS({type:'twinkly_area_state/show_preview',variant});
+   const plan=await this._hass.callWS({type:'twinkly_area_state/show_preview',variant:variant==='symphony'?'elf_chase_v3':variant});
+   if(variant==='symphony'){
+    if(this._mode!=='live-show'||!this.liveSymphony()||this.liveSymphonyKey(this.liveSymphony())!==session)return;
+    this.clearLiveSymphony();
+    const adapter=new globalThis.SymphonyFrameAdapter(this._hass,meta.roles,meta.brightness_pct/100);
+    this._liveSymphonyAdapter=adapter;this._liveSymphonyKey=session;
+    const time=this.liveSymphonyTime(meta);await adapter.prime(Number.isFinite(time)?Math.min(239,time):0);
+    if(this._mode!=='live-show'||this._liveSymphonyAdapter!==adapter||!this.liveSymphony()||this.liveSymphonyKey(this.liveSymphony())!==session)return;
+    const out=await adapter.frame(Number.isFinite(time)?Math.min(239,time):0);
+    if(this._liveSymphonyAdapter!==adapter||this._mode!=='live-show'||!this.liveSymphony()||this.liveSymphonyKey(this.liveSymphony())!==session)return;
+    for(const [id,state] of Object.entries(out||{}))if(plan.maps?.[id]?.count*3!==state.attributes.symphony_rgb.length)throw Error('Live Symphony map differs: '+id);
+    plan.variant='symphony';plan.session=session;plan.duration=240;plan.timeline=meta.house_enabled?adapter.houseTimeline:[];
+    plan.targets=[...new Set(plan.timeline.flatMap(([,cues])=>cues.flatMap(c=>c.targets)))];
+    this._livePlan=plan;this._liveAssets=new Map();this._liveError='';return;
+   }
    plan.variant=variant;plan.carFlashDelay=this.config?.preview_car_flash_delay;
    if(!Array.isArray(plan.timeline)||!Number.isFinite(plan.duration))throw Error('Invalid show timeline');
    if(!plan.maps||!panes.every(p=>plan.maps[p.id]?.points?.length)||!(plan.aliases?.[T+'front']||[]).length)throw Error('Incomplete archived LED map');
@@ -601,6 +651,7 @@ class LiveHouseCard extends HTMLElement{
  syncLiveFrame(){
   this._liveFrame=null;this._liveHouseIds=null;this._liveClock='';
   if(this._mode!=='live-show')return;
+  if(this.liveVariant()==='symphony'){const meta=this.liveSymphony();if(meta&&Date.now()>=(this._liveRetry||0))this.syncLiveSymphony(meta);return;}
   const plan=this._livePlan,show=this.realState(STATUS);
   if(!plan||plan.variant!==this.liveVariant()||show?.state!=='running')return;
   const speaker=this.realState('media_player.sonos_move'),a=speaker?.attributes||{};
@@ -625,7 +676,7 @@ class LiveHouseCard extends HTMLElement{
    const raw=plan.house_rooms?.[k];return raw?(Array.isArray(raw)?raw:[raw]):(defaultHouse[k.slice(6)]||[]).map(x=>H+x);
   }));
  }
- mappedPlan(){return this._previewMode?this._previewPlan:this._mode==='live-show'&&this._livePlan?.variant===this.liveVariant()?this._livePlan:null;}
+ mappedPlan(){return this._previewMode?this._previewPlan:this._mode==='live-show'&&this._livePlan?.variant===this.liveVariant()&&(this.liveVariant()!=='symphony'||this._liveFrame)?this._livePlan:null;}
  mappedTime(){return this._previewMode?this._previewTime||0:this._liveFrame?this._liveTime:Date.now()/1000;}
  mappedAssets(){return this._previewMode?this._effectAssets:this._liveAssets;}
  mappedState(id){
