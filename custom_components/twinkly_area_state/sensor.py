@@ -48,6 +48,7 @@ class ChristmasShowStatus(SensorEntity):
             "ready_timeout_minutes": 15,
             "last_error": self.show.last_error,
             "rehearsal_report": getattr(self.show, "rehearsal_report", None),
+            "live_symphony": getattr(self.show, "live_symphony", None) if self.show.status == "running" else None,
             "house_light_warnings": list(self.show.house_lights.warnings) if self.show.house_lights else [],
         }
 
