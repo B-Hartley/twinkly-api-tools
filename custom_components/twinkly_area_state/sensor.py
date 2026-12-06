@@ -47,6 +47,7 @@ class ChristmasShowStatus(SensorEntity):
             "soundtrack": prepared["plan"]["soundtrack"]["file"] if prepared else None,
             "ready_timeout_minutes": 15,
             "last_error": self.show.last_error,
+            "rehearsal_report": getattr(self.show, "rehearsal_report", None),
             "house_light_warnings": list(self.show.house_lights.warnings) if self.show.house_lights else [],
         }
 
