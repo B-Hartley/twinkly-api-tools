@@ -174,7 +174,7 @@ class LiveHouseCard extends HTMLElement{
  connectedCallback(){if(!this.shadowRoot)this.attachShadow({mode:'open'});this._fit=()=>this.fitViewport();window.addEventListener('resize',this._fit);window.visualViewport?.addEventListener('resize',this._fit);if(typeof ResizeObserver!=='undefined'){this._observer=new ResizeObserver(this._fit);this._observer.observe(this);}if(this._hass)this.render();this.fitViewport();}
  fitViewport(){if(!this.isConnected||this.config?.fit_to_screen===false)return;const top=Math.max(0,this.getBoundingClientRect().top);const viewport=window.visualViewport?.height||window.innerHeight;const px=Math.max(260,Math.floor(viewport-top-12));const value=px+'px';if(this.style.getPropertyValue('--live-house-height')!==value)this.style.setProperty('--live-house-height',value);}
  
- disconnectedCallback(){this.clearLiveSymphony();this.stopPreview(false);this._liveFrame=null;this._liveHouseIds=null;if(this._exportURL){URL.revokeObjectURL(this._exportURL);this._exportURL=null;}clearTimeout(this._liveTimer);this._liveTimer=null;clearTimeout(this.timer);this.timer=null;this.last='';if(this._fit){window.removeEventListener('resize',this._fit);window.visualViewport?.removeEventListener('resize',this._fit);}this._observer?.disconnect();this._observer=null;}
+ disconnectedCallback(){this.clearLiveSymphony();if(this._livePlan?.variant==='symphony')this._livePlan=null;this.stopPreview(false);this._liveFrame=null;this._liveHouseIds=null;if(this._exportURL){URL.revokeObjectURL(this._exportURL);this._exportURL=null;}clearTimeout(this._liveTimer);this._liveTimer=null;clearTimeout(this.timer);this.timer=null;this.last='';if(this._fit){window.removeEventListener('resize',this._fit);window.visualViewport?.removeEventListener('resize',this._fit);}this._observer?.disconnect();this._observer=null;}
  set hass(h){this._hass=h;if(this.isConnected)this.render();}
  realState(id){return this._hass?.states[this.config?.entities?.[id]||id]}
  state(id){if(this._previewMode)return this._previewFrame?.out?.[id]||offState;
@@ -229,7 +229,7 @@ class LiveHouseCard extends HTMLElement{
   if(!['true-live','live-show','simulation'].includes(mode)||mode===this._mode||this._videoExport||this._pending||this._stopPending){this.previewEl('mode').value=this._mode;return;}
   if(this._previewMode)this.stopPreview(false);
   clearTimeout(this._liveTimer);this._liveTimer=null;
-  this.clearLiveSymphony();this._liveFrame=null;this._liveHouseIds=null;this._liveChase=null;this._liveClock='';
+  this.clearLiveSymphony();if(this._livePlan?.variant==='symphony')this._livePlan=null;this._liveFrame=null;this._liveHouseIds=null;this._liveChase=null;this._liveClock='';
   this._mode=mode;this._previewMode=mode==='simulation';
   this.updateModeUI();this.last='';this.render();
  }
