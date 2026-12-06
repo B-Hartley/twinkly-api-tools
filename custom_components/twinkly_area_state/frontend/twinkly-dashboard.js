@@ -40,10 +40,16 @@
       const task=work().catch(()=>{}).finally(()=>{if(this.prefetchTask===task)this.prefetchTask=null;});
       this.prefetchTask=task;
     }
+    static frameIndex(seconds){return Math.min(3599,Math.max(0,Math.floor(seconds*15+1e-9)));}
+    cachedFrame(seconds){
+      if(!Number.isFinite(seconds)||seconds<0||seconds>=240)return null;
+      const index=SymphonyFrameAdapter.frameIndex(seconds),start=Math.floor(index/15)*15;
+      return this.cache.get(start)?.[index-start]||null;
+    }
     async frame(seconds){
       if(!Number.isFinite(seconds))throw Error("Invalid preview time");
       if(seconds<0||seconds>=240)return {};
-      const index=Math.floor(seconds*15),start=Math.floor(index/15)*15;
+      const index=SymphonyFrameAdapter.frameIndex(seconds),start=Math.floor(index/15)*15;
       const generation=this.generation;
       await this.load(start);
       if(generation!==this.generation)return null;
@@ -581,10 +587,15 @@ class LiveHouseCard extends HTMLElement{
   pending.then(out=>{
    if(generation!==this._previewGeneration||adapter!==this._symphonyAdapter||this._symphonyPending!==pending||!this._previewMode||!out)return;
    const now=Math.min(240,Math.max(0,audio.currentTime||0));
-   if(Math.floor(now*15)!==Math.floor(time*15))return;
-   const frame=this.symphonyFrame(this._previewPlan,time,out);
-   this._previewTime=time;this._previewFrame=frame;this.last='';this.render();
-   this.previewEl('caption').textContent=time.toFixed(1)+' / 240 s · Symphony';
+   // Prefer the exact current buffered frame when audio advanced during the request.
+   // Never discard every completed response merely because rendering is slower than 15 fps.
+   const current=now<240?adapter.cachedFrame(now):null;
+   const displayed=current?now:time;
+   const frame=this.symphonyFrame(this._previewPlan,displayed,current||out);
+   this._previewTime=displayed;this._previewFrame=frame;this.last='';this.render();
+   const lag=Math.max(0,now-displayed);
+   this.previewEl('caption').textContent=displayed.toFixed(1)+' / 240 s · Symphony'+(lag>.2?' · buffering '+lag.toFixed(1)+' s':'');
+   if(now>=240)this.previewEl('caption').textContent='240 / 240 s · Symphony finished';
   }).catch(e=>{if(generation===this._previewGeneration&&this._symphonyPending===pending){audio.pause();this.previewEl('status').textContent='Symphony preview failed: '+String(e.message||e);}}).finally(()=>{
    if(this._symphonyPending!==pending)return;
    this._symphonyPending=null;
