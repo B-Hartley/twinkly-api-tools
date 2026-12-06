@@ -16,6 +16,8 @@ jobs:
       - name: Validate dashboard JavaScript
         run: |
           for f in examples/*-card.js; do node --check "$f" || exit 1; done
+          python tools/build_dashboard_bundle.py --check
+          node --check custom_components/twinkly_area_state/frontend/twinkly-dashboard.js
           node --test tests/js/*.test.cjs
       - name: Compile Home Assistant integration source
         run: python -m compileall -q custom_components
