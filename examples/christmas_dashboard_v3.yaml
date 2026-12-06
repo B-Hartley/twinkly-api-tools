@@ -19,7 +19,7 @@ views:
               {% set s = states('sensor.twinkly_christmas_show_status') %}
               {% set p = state_attr('sensor.twinkly_christmas_show_status', 'programme') %}
               {% set v = state_attr('sensor.twinkly_christmas_show_status', 'variant') %}
-              {% set titles = {'original': 'V1 · Santa’s Christmas Magic', 'house_chase': 'V2 · Father Christmas and the Cheeky Elf', 'elf_chase_v3': 'V3 · The Elf, the Car and the Fairy Lights'} %}
+              {% set titles = {'original': 'V1 · Santa’s Christmas Magic', 'house_chase': 'V2 · Father Christmas and the Cheeky Elf', 'elf_chase_v3': 'V3 · The Elf, the Car and the Fairy Lights', 'symphony': 'Symphony'} %}
               {% set title = 'Countdown' if p == 'countdown' else titles.get(v, 'Christmas show') %}
               {% if s == 'ready' %}
               **Ready for GO:** {{ title }}. Cancel before choosing another programme.
@@ -105,7 +105,7 @@ views:
               rows: 2
           - type: markdown
             content: |-
-              **V1:** original · **V2:** existing house chase · **V3:** the elf, car and fairy lights · **Countdown:** standalone test.
+              **V1:** original · **V2:** existing house chase · **V3:** the elf, car and fairy lights · **Countdown:** standalone test · **Symphony:** four-minute rehearsal.
 
               The same choice is used for preparation and audio rehearsal. GO uses the already prepared programme.
             grid_options:
@@ -188,9 +188,34 @@ views:
               - condition: state
                 entity: switch.twinkly_area_manager_maintenance_mode
                 state: 'off'
+          - type: button
+            name: Symphony · house rehearsal
+            icon: mdi:home-lightbulb
+            tap_action:
+              action: perform-action
+              perform_action: script.christmas_programme_control
+              data:
+                command: prepare
+                preset: house_rehearsal
+            hold_action:
+              action: none
+            visibility:
+              - condition: state
+                entity: input_select.christmas_show_programme
+                state: Symphony
+              - condition: state
+                entity: switch.twinkly_area_manager_maintenance_mode
+                state: 'off'
+              - condition: state
+                entity: media_player.sonos_move
+                state:
+                  - idle
+                  - paused
+                  - standby
+                  - 'off'
           - type: markdown
             content: |-
-              **Performance:** 100% lighting, current Sonos volume. **Quiet rehearsal:** 2% fairy lights and 5% Sonos; Countdown uses 20% digit brightness. **Silent rehearsal:** the same dim lighting without audio.
+              **Symphony:** 5% Twinkly in performance preset, 2% in quiet or silent; house rehearsal uses 2% Twinkly and 20% house lights. Car participation is disabled. Other programmes: **Performance:** 100% lighting, current Sonos volume. **Quiet rehearsal:** 2% fairy lights and 5% Sonos; Countdown uses 20% digit brightness. **Silent rehearsal:** the same dim lighting without audio.
 
               V2 and V3 still use house lights at 100% and include the configured car wake and headlight flash. Use audio rehearsal for sound only.
             grid_options:
@@ -297,7 +322,7 @@ views:
 
               Adjust the actual speaker volume while listening, stop rehearsal, then prepare. Performance preparation captures that volume. Audio rehearsal operates only the speaker and leaves the lights and car alone.
 
-              Stop audio rehearsal only stops one of the four configured Christmas soundtrack URLs. Unrelated media is left alone. Sonos must be ungrouped and unmuted for audio programmes.
+              Stop audio rehearsal only stops one of the five configured Christmas soundtrack URLs. Unrelated media is left alone. Sonos must be ungrouped and unmuted for audio programmes.
             grid_options:
               columns: 12
               rows: auto
