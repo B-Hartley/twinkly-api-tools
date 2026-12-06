@@ -841,6 +841,8 @@ class Show:
         self._house_brightness = options.get("house_brightness_pct", 100)
         try:
             timeline, duration = build_timeline(plan)
+            if report is not None:
+                report["expected_frames"] = round(duration * 15)
             if prepared is not None:
                 url = prepared["url"]
                 saved = prepared["audio_cleanup"]
@@ -932,6 +934,11 @@ class Show:
                         if not task.done():
                             task.cancel()
                     await asyncio.gather(*operations, return_exceptions=True)
+                    stats = getattr(self.lights, "orchestra_stats", None)
+                    if report is not None and isinstance(stats, dict):
+                        report["frames_sent"] = stats.get("sent")
+                        report["frames_skipped"] = stats.get("skipped")
+                        report["frame_counts_partial"] = not (operations[0].done() and not operations[0].cancelled() and operations[0].exception() is None)
                 # Match the legacy timeline end contract: advancing the lights
                 # must not advance soundtrack cleanup. Keep guard/audio checks
                 # active while waiting for the unshifted audio end.
