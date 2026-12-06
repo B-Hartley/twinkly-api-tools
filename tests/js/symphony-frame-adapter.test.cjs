@@ -97,3 +97,12 @@ test('complete four-minute preview preserves frame identity and bounded cache',a
  assert.ok(adapter.cache.size<=8);
  assert.deepEqual(Object.keys(await adapter.frame(240)),[]);
 });
+
+test('buffer lookup at exact frame boundaries including finale',async()=>{
+ const f=fixture();const p=f.adapter.prime(222);await settle(f);await p;
+ for(let i=0;i<3600;i++)assert.equal(f.adapter.constructor.frameIndex(i/15),i);
+ assert.ok(f.adapter.cachedFrame(222.5));
+ assert.ok(f.adapter.cachedFrame(224.9));
+ assert.equal(f.adapter.cachedFrame(225),null);
+ assert.equal(f.adapter.cachedFrame(240),null);
+});
