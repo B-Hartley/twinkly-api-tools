@@ -37,10 +37,16 @@
       const task=work().catch(()=>{}).finally(()=>{if(this.prefetchTask===task)this.prefetchTask=null;});
       this.prefetchTask=task;
     }
+    static frameIndex(seconds){return Math.min(3599,Math.max(0,Math.floor(seconds*15+1e-9)));}
+    cachedFrame(seconds){
+      if(!Number.isFinite(seconds)||seconds<0||seconds>=240)return null;
+      const index=SymphonyFrameAdapter.frameIndex(seconds),start=Math.floor(index/15)*15;
+      return this.cache.get(start)?.[index-start]||null;
+    }
     async frame(seconds){
       if(!Number.isFinite(seconds))throw Error("Invalid preview time");
       if(seconds<0||seconds>=240)return {};
-      const index=Math.floor(seconds*15),start=Math.floor(index/15)*15;
+      const index=SymphonyFrameAdapter.frameIndex(seconds),start=Math.floor(index/15)*15;
       const generation=this.generation;
       await this.load(start);
       if(generation!==this.generation)return null;
