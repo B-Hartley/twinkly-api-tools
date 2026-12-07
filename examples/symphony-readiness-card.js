@@ -14,7 +14,7 @@ class SymphonyReadinessCard extends HTMLElement {
       <div id="report" style="white-space:pre-wrap;overflow-wrap:anywhere">No rehearsal report yet.</div>
       <details><summary>Previous rehearsals (up to ten)</summary><div id="history" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>
       <div style="font-size:12px;color:var(--secondary-text-color)">Frame counts describe completed transport operations, not verified physical LED output.</div>
-    </div></ha-card>
+    </div></ha-card>`;
     const house = root.getElementById("house"), car = root.getElementById("car");
     const invalidate = () => { this.generation = (this.generation || 0) + 1; root.getElementById("result").textContent = "Options changed. Check readiness again."; root.getElementById("check").disabled = false; };
     house.onchange = () => { car.disabled = !house.checked; if (!house.checked) car.checked = false; invalidate(); };
