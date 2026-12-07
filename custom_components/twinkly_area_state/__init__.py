@@ -956,6 +956,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ctx=hass.data[DOMAIN][entry.entry_id]
     show=Show(hass,ctx)
     ctx["show"]=show
+    from .rehearsal_history import RehearsalHistory
+    history = ctx["rehearsal_history"] = RehearsalHistory(Store(hass, 1, f"{DOMAIN}.rehearsals.{entry.entry_id}"))
+    await history.load()
+    if history.reports:
+        show.rehearsal_report = dict(history.reports[0])
     from .soak import NetworkSoak
     ctx["soak_session"] = session
     soak = ctx["soak"] = NetworkSoak(hass, ctx, query)

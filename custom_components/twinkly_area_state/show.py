@@ -992,5 +992,8 @@ class Show:
                               final_clock_correction_ms=round(self._clock_correction*1000),
                               error=self.last_error,
                               ended_at=datetime.now(timezone.utc).isoformat())
+                history = self.ctx.get("rehearsal_history")
+                if history is not None:
+                    await history.record(report)
             if not cancelled:
                 self.set_status("finished" if completed and self.last_error is None else "error")
