@@ -1192,15 +1192,45 @@ class SymphonyReadinessCard extends HTMLElement {
       <label><input id="car" type="checkbox" disabled> Include Jyggy</label>
       <button id="check" type="button">Check readiness</button>
       <div id="result" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere">Not checked yet. Live playback is not authorized by this report.</div>
-    </div></ha-card>`;
+      <hr><strong>Latest physical rehearsal</strong>
+      <div id="report" style="white-space:pre-wrap;overflow-wrap:anywhere">No rehearsal report yet.</div>
+      <details><summary>Previous rehearsals (up to ten)</summary><div id="history" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>
+      <div style="font-size:12px;color:var(--secondary-text-color)">Frame counts describe completed transport operations, not verified physical LED output.</div>
+    </div></ha-card>
     const house = root.getElementById("house"), car = root.getElementById("car");
     const invalidate = () => { this.generation = (this.generation || 0) + 1; root.getElementById("result").textContent = "Options changed. Check readiness again."; root.getElementById("check").disabled = false; };
     house.onchange = () => { car.disabled = !house.checked; if (!house.checked) car.checked = false; invalidate(); };
     car.onchange = invalidate;
     root.getElementById("check").onclick = () => this.check();
   }
-  set hass(value) { this._hass = value; }
-  getCardSize() { return 5; }
+  set hass(value) { this._hass = value; this.renderReports(); }
+  renderReports() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    const attrs = this._hass?.states?.[this.config?.status_entity || "sensor.twinkly_christmas_show_status"]?.attributes || {};
+    const r = attrs.rehearsal_report;
+    const history = Array.isArray(attrs.rehearsal_history) ? attrs.rehearsal_history : [];
+    const result = v => v === true ? "Yes" : v === false ? "No" : "Not reported";
+    const date = v => v && Number.isFinite(Date.parse(v)) ? new Date(v).toLocaleString() : "Unknown time";
+    const n = v => Number.isFinite(v) ? String(v) : "Not reported";
+    const lines = r ? [
+      "Outcome: " + (r.outcome || "Unknown") + " · " + date(r.ended_at || r.started_at),
+      (r.audio ? "Audible" : "Silent") + " · Twinkly " + n(r.brightness_pct) + "% · House " + (r.house_enabled ? "included" : "not included"),
+      "Frames transmitted: " + n(r.frames_sent) + " / " + n(r.expected_frames),
+      "Frames skipped between transmissions: " + n(r.frames_skipped) + (r.frame_counts_partial ? " (partial run)" : ""),
+      "Effective frame rate: " + n(r.effective_fps) + " fps",
+      "Final clock correction: " + n(r.final_clock_correction_ms) + " ms",
+      "Elapsed including cleanup: " + n(r.elapsed_seconds) + " s",
+      "Display restored: " + result(r.display_restored),
+      "Audio cleanup: " + result(r.audio_cleanup_ok),
+      "House cleanup: " + result(r.house_cleanup_ok),
+      ...(r.error ? ["Error: " + String(r.error)] : [])
+    ] : ["No rehearsal report yet."];
+    if (attrs.rehearsal_storage_error) lines.push("Warning: rehearsal history storage failed; latest results may only be in memory.");
+    root.getElementById("report").textContent = lines.join("\n");
+    root.getElementById("history").textContent = history.length ? history.slice(0,10).map(h => date(h.ended_at) + " · " + h.outcome + " · " + n(h.frames_sent) + "/" + n(h.expected_frames) + " frames · " + n(h.effective_fps) + " fps").join("\n") : "No saved history.";
+  }
+  getCardSize() { return 8; }
   async check() {
     const root = this.shadowRoot, button = root.getElementById("check"), result = root.getElementById("result");
     const house = root.getElementById("house").checked, car = root.getElementById("car").checked;
