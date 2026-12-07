@@ -180,6 +180,8 @@ class ShowLights:
     async def play_orchestra(self, prepared, clock_ms, brightness=1.0):
         """Transfer exclusive prepared ownership to the orchestral renderer."""
         from .orchestra_transport import OrchestraTransport
+        self.orchestra_stats = None
+        transport = None
         # Include the handoff itself in the cleanup scope. Cancellation at
         # any await must not strand a group in real-time mode.
         try:
@@ -199,6 +201,9 @@ class ShowLights:
             # Failed or cancelled playback must never restore a display.
             await self.stop()
             raise
+        finally:
+            if transport is not None:
+                self.orchestra_stats = {"sent": transport.sent, "skipped": transport.skipped}
 
     async def restore_orchestra_display(self):
         """Restore known managed scenes only after the entire programme ends."""
