@@ -619,10 +619,13 @@ class LiveHouseCard extends HTMLElement{
   }
   this._afterShowStart=null;
   const time=Math.min(plan.duration,Math.max(0,audio.currentTime||0));
-  // Audio is the only clock during the show, including pauses and seeking.
-  this._previewTime=time;this._previewFrame=previewState(this._previewPlan,time);
+  // Keep animated finale effects moving when an installed soundtrack outlasts the cue sheet.
+  const audioTime=Math.max(0,audio.currentTime||0);
+  const tail=audioTime>plan.duration&&plan.variant!=='countdown'&&previewState(plan,plan.duration).movie;
+  this._previewTime=tail?audioTime:time;this._previewFrame=tail?afterShowFrame(plan,audioTime-plan.duration,60):previewState(plan,time);
   const caption=this._previewPlan.narration?.find(n=>n.at<=time&&time<n.until);
   this.previewEl('caption').textContent=`${Math.floor(time/60)}:${String(Math.floor(time%60)).padStart(2,'0')} / ${Math.floor(this._previewPlan.duration/60)}:${String(Math.floor(this._previewPlan.duration%60)).padStart(2,'0')} · ${caption?.text||''}`;
+  if(tail)this.previewEl('caption').textContent='Finale · soundtrack continuing '+(audioTime-plan.duration).toFixed(1)+' s beyond cue sheet';
   this.render();
   if(!audio.paused&&!audio.ended&&!this._previewRAF){this._previewRAF=requestAnimationFrame(()=>{this._previewRAF=0;if(performance.now()-(this._previewLastDraw||0)>=100){this._previewLastDraw=performance.now();this.previewTick();}else if(!audio.paused)this._previewRAF=requestAnimationFrame(()=>{this._previewRAF=0;this.previewTick();});});}
  }

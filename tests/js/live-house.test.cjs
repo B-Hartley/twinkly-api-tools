@@ -60,3 +60,12 @@ test('each display uses its own palette and brightness',async()=>{
  assert.equal(a.palette,'Traditional');assert.equal(a.brightness,100);
  assert.equal(b.palette,'Winter');assert.equal(b.brightness,35);
 });
+
+
+test('finale animation follows audio beyond the cue sheet',()=>{
+ const f=fixture();f.elements.set('audio',{currentTime:125,paused:true,ended:false});
+ f.card._previewPlan={variant:'elf_chase_v3',duration:100,timeline:[[95,[{targets:['light.twinkly_front'],effect:'Movie: Finale'}]]],movies:{'light.twinkly_front':['Finale']}};
+ f.card.previewTick();assert.equal(f.card._previewTime,125);
+ assert.match(f.elements.get('caption').textContent,/25\.0 s beyond cue sheet/);
+ f.elements.get('audio').currentTime=90;f.card.previewTick();assert.equal(f.card._previewTime,90);
+});
