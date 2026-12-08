@@ -1,0 +1,222 @@
+"""Offline season editing and show ownership tests; no HA or device traffic."""
+import ast
+import asyncio
+import copy
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components/twinkly_area_state"
+package = types.ModuleType("_orchestra_season_tests")
+package.__path__ = [str(ROOT)]
+sys.modules[package.__name__] = package
+storage = types.ModuleType("homeassistant.helpers.storage")
+storage.Store = object
+with patch.dict(sys.modules, {"homeassistant.helpers.storage": storage}):
+    from _orchestra_season_tests.orchestra_seasons import SeasonLibrary
+from _orchestra_season_tests.symphony import draft_score
+
+
+class Store:
+    def __init__(self):
+        self.data = None
+        self.saves = 0
+
+    async def async_load(self):
+        return copy.deepcopy(self.data)
+
+    async def async_save(self, data):
+        self.data = copy.deepcopy(data)
+        self.saves += 1
+
+
+class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.geometry = {
+            "maps": {"fixture": {"source": "2d", "count": 4,
+                                  "points": [(0, 0), (0, 1), (1, 0), (1, 1)]}},
+            "aliases": {},
+        }
+        self.roles = {track.role: "fixture" for track in draft_score().tracks}
+        self.show = types.SimpleNamespace(
+            _lifecycle_lock=asyncio.Lock(), guard=Mock(), prepared=None,
+            task=None, status="idle")
+        self.ctx = {"store": Store(), "show": self.show}
+        self.library = SeasonLibrary.__new__(SeasonLibrary)
+        self.library.ctx = self.ctx
+        self.library.store = Store()
+        self.library.lock = asyncio.Lock()
+        # Physical topology validation has its own tests; hold it stable here.
+        self.library._physical = Mock(return_value="test-physical-fingerprint")
+        self.ctx["orchestra_seasons"] = self.library
+        await self.library.save("season", self.roles, self.geometry)
+        await self.library.review("season", self.geometry, 1)
+        await self.library.activate("season", self.geometry, 1)
+
+        self.hass = types.SimpleNamespace(
+            data={"twinkly_area_state": {"entry": self.ctx}},
+            async_add_executor_job=AsyncMock(side_effect=lambda func, *args: func(*args)))
+        self.connection = types.SimpleNamespace(send_result=Mock(), send_error=Mock())
+        namespace = {
+            "DOMAIN": "twinkly_area_state", "SeasonLibrary": SeasonLibrary,
+            "HomeAssistantError": RuntimeError,
+            "preview_targets": lambda: set(),
+            "loaded_preview_data": lambda ctx, archive, required: self.geometry,
+        }
+        tree = ast.parse((ROOT / "show_preview.py").read_text())
+        handler = next(node for node in tree.body
+                       if isinstance(node, ast.AsyncFunctionDef)
+                       and node.name == "websocket_orchestra_seasons")
+        handler.decorator_list = []
+        handler.body = [node for node in handler.body
+                        if not isinstance(node, (ast.Import, ast.ImportFrom))]
+        exec(compile(ast.Module(body=[handler], type_ignores=[]),
+                     str(ROOT / "show_preview.py"), "exec"), namespace)
+        self.handler = namespace["websocket_orchestra_seasons"]
+
+    async def call(self, action):
+        await self.handler(self.hass, self.connection, {
+            "id": 1, "action": action, "name": "season",
+            "revision": 1, "roles": self.roles,
+        })
+
+    async def test_mutations_reject_preparing_ready_running_and_stopping(self):
+        before = await self.library.list()
+        for status in ("preparing", "ready", "starting", "running", "stopping"):
+            for action in ("save", "review", "activate"):
+                with self.subTest(status=status, action=action):
+                    self.library.store.data = copy.deepcopy(before)
+                    self.show.status = status
+                    self.show.prepared = {} if status == "ready" else None
+                    self.show.task = Mock(done=lambda: False) if status == "running" else None
+                    self.connection.send_result.reset_mock()
+                    self.connection.send_error.reset_mock()
+                    await self.call(action)
+                    self.connection.send_result.assert_not_called()
+                    self.connection.send_error.assert_called_once()
+                    self.assertEqual(await self.library.list(), before)
+
+    async def test_task_and_prepared_ownership_apply_even_before_status_update(self):
+        before = await self.library.list()
+        for prepared, task in (({}, None), (None, Mock(done=lambda: False))):
+            with self.subTest(prepared=prepared is not None):
+                self.library.store.data = copy.deepcopy(before)
+                self.show.prepared, self.show.task = prepared, task
+                self.connection.send_error.reset_mock()
+                await self.call("save")
+                self.connection.send_error.assert_called_once()
+        self.assertEqual((await self.library.list())["active"], "season")
+
+    async def test_waiting_mutation_rechecks_ownership_after_prepare_takes_lock(self):
+        before = await self.library.list()
+        await self.show._lifecycle_lock.acquire()
+        mutation = asyncio.create_task(self.call("save"))
+        try:
+            await asyncio.sleep(0)
+            self.assertFalse(mutation.done(), "Season save must wait for preparation")
+            self.show.prepared = {}
+            self.show.status = "ready"
+        finally:
+            self.show._lifecycle_lock.release()
+            await mutation
+        self.connection.send_error.assert_called_once()
+        self.assertEqual(await self.library.list(), before)
+
+    async def test_mutation_holds_lifecycle_lock_through_storage_write(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = self.library.store.async_save
+
+        async def slow_save(data):
+            entered.set()
+            await release.wait()
+            await original(data)
+
+        self.library.store.async_save = slow_save
+        mutation = asyncio.create_task(self.call("save"))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            self.assertTrue(self.show._lifecycle_lock.locked())
+            prepare = asyncio.create_task(self.show._lifecycle_lock.acquire())
+            await asyncio.sleep(0)
+            self.assertFalse(prepare.done(), "Prepare must wait for season persistence")
+        finally:
+            release.set()
+            await mutation
+        await prepare
+        self.show._lifecycle_lock.release()
+        self.connection.send_result.assert_called_once()
+        saved = await self.library.list()
+        self.assertEqual(saved["profiles"]["season"]["revision"], 2)
+        self.assertIsNone(saved["active"])
+
+    async def test_idle_mutations_still_work_and_finished_task_does_not_block(self):
+        self.show.task = Mock(done=lambda: True)
+        for action in ("review", "activate", "save"):
+            self.connection.send_result.reset_mock()
+            await self.call(action)
+            self.connection.send_result.assert_called_once()
+        self.connection.send_error.assert_not_called()
+        self.assertEqual(self.show.guard.call_count, 3)
+
+    async def test_finished_or_failed_show_must_release_retained_resources(self):
+        before = await self.library.list()
+        self.show.task = Mock(done=lambda: True)
+        for status in ("finished", "error"):
+            for owner in ("lights", "house_lights", "audio"):
+                for action in ("save", "review", "activate"):
+                    with self.subTest(status=status, owner=owner, action=action):
+                        self.library.store.data = copy.deepcopy(before)
+                        self.show.status = status
+                        self.show.lights = types.SimpleNamespace(_owned=set())
+                        self.show.house_lights = types.SimpleNamespace(_owned=set())
+                        self.show._pending_audio_cleanup = None
+                        if owner == "audio":
+                            self.show._pending_audio_cleanup = {"speaker": "media_player.test"}
+                        else:
+                            getattr(self.show, owner)._owned.add("retained-resource")
+                        self.connection.send_result.reset_mock()
+                        self.connection.send_error.reset_mock()
+                        await self.call(action)
+                        self.connection.send_result.assert_not_called()
+                        self.connection.send_error.assert_called_once()
+                        self.assertEqual(await self.library.list(), before)
+
+    async def test_released_completed_session_can_change_seasons(self):
+        self.show.task = Mock(done=lambda: True)
+        self.show.lights = types.SimpleNamespace(_owned=set())
+        self.show.house_lights = types.SimpleNamespace(_owned=set())
+        self.show._pending_audio_cleanup = None
+        for status in ("finished", "error"):
+            self.show.status = status
+            self.connection.send_result.reset_mock()
+            await self.call("activate")
+            self.connection.send_result.assert_called_once()
+        self.connection.send_error.assert_not_called()
+
+    async def test_maintenance_or_mapping_guard_blocks_storage_change(self):
+        before = await self.library.list()
+        self.show.guard.side_effect = RuntimeError("Mapping is in progress")
+        await self.call("save")
+        self.connection.send_error.assert_called_once_with(1, "season_error", "Mapping is in progress")
+        self.assertEqual(await self.library.list(), before)
+
+    async def test_list_remains_available_during_owned_show(self):
+        self.show.status = "running"
+        self.show.task = Mock(done=lambda: False)
+        self.show.guard.side_effect = AssertionError("Listing must stay read-only")
+        await self.show._lifecycle_lock.acquire()
+        try:
+            await self.call("list")
+        finally:
+            self.show._lifecycle_lock.release()
+        self.connection.send_result.assert_called_once_with(1, await self.library.list())
+        self.connection.send_error.assert_not_called()
+
+    async def test_mutation_rejects_incomplete_setup(self):
+        del self.ctx["show"]
+        before = await self.library.list()
+        await self.call("save")
+        self.connection.send_error.assert_called_once()
+        self.assertEqual(await self.library.list(), before)

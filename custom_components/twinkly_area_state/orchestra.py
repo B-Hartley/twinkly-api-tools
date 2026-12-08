@@ -56,6 +56,15 @@ def _spark(seed, cue, index):
 def _band(value, centre, width):
     return max(0.0, 1.0-abs(value-centre)/width)
 
+def scale_rgb(rgb, brightness):
+    """Apply one output level to quantized RGB bytes for solos and mixed scenes."""
+    if not math.isfinite(brightness) or not 0 <= brightness <= 1:
+        raise ValueError("Invalid brightness")
+    if brightness == 1:
+        return bytes(rgb)
+    table = bytes(round(value * brightness) for value in range(256))
+    return bytes(rgb).translate(table)
+
 def render(points, preset, notes, time_ms, *, brightness=1.0, seed=0):
     """Return RGB bytes in input LED order, deterministically at absolute time."""
     if preset not in PRESETS or not math.isfinite(brightness) or not 0 <= brightness <= 1:
@@ -117,9 +126,9 @@ def render(points, preset, notes, time_ms, *, brightness=1.0, seed=0):
             else:
                 shape = _band(y, 0.5-progress, 0.18)
             total += note.velocity * envelope * shape
-        level = min(1, total)*brightness
+        level = min(1, total)
         out.extend(round(c*level) for c in color)
-    return bytes(out)
+    return scale_rgb(bytes(out), brightness)
 
 def frame_index(time_ms, fps=15):
     if type(time_ms) is not int or time_ms < 0 or type(fps) is not int or not 1 <= fps <= 60:

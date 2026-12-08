@@ -1,0 +1,35 @@
+"""Validate the metadata Home Assistant reads when exposing integration actions."""
+from pathlib import Path
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components/twinkly_area_state"
+
+
+class ServiceMetadataTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.services = yaml.safe_load((ROOT / "services.yaml").read_text(encoding="utf-8"))
+
+    def test_action_and_field_definitions_are_mappings(self):
+        self.assertIsInstance(self.services, dict)
+        for name, service in self.services.items():
+            with self.subTest(service=name):
+                self.assertIsInstance(service, dict)
+                self.assertIsInstance(service["name"], str)
+                self.assertIsInstance(service["description"], str)
+                self.assertIsInstance(service.get("fields", {}), dict)
+                for field in service.get("fields", {}).values():
+                    self.assertIsInstance(field, dict)
+                    self.assertIsInstance(field.get("selector", {}), dict)
+
+    def test_overwrite_option_belongs_to_group_capture_not_countdown_stop(self):
+        overwrite = self.services["capture_groups"]["fields"]["overwrite"]
+        self.assertIs(overwrite["default"], False)
+        self.assertEqual(overwrite["selector"], {"boolean": {}})
+        self.assertNotIn("overwrite", self.services["stop_countdown_test"].get("fields", {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

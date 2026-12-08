@@ -177,8 +177,12 @@ class ShowLights:
                    for member in group.members):
                 raise HomeAssistantError("Prepared controller session expired; prepare again")
 
-    async def play_orchestra(self, prepared, clock_ms, brightness=1.0):
-        """Transfer exclusive prepared ownership to the orchestral renderer."""
+    async def play_orchestra(self, prepared, clock_ms, brightness=1.0, *, cleanup_on_error=True):
+        """Transfer exclusive prepared ownership to the orchestral renderer.
+
+        The show lifecycle can retain failed ownership to stop audio before
+        controller cleanup. Other callers keep immediate cleanup by default.
+        """
         from .orchestra_transport import OrchestraTransport
         self.orchestra_stats = None
         transport = None
@@ -199,14 +203,17 @@ class ShowLights:
             return {"sent": transport.sent, "skipped": transport.skipped}
         except BaseException:
             # Failed or cancelled playback must never restore a display.
-            await self.stop()
+            if cleanup_on_error:
+                await self.stop()
             raise
         finally:
             if transport is not None:
                 self.orchestra_stats = {"sent": transport.sent, "skipped": transport.skipped}
 
     async def restore_orchestra_display(self):
-        """Restore known managed scenes only after the entire programme ends."""
+        """Hand back known scenes and report unknown scenes deliberately left off."""
+        restored_groups = 0
+        unrestorable_groups = 0
         async with self._locked():
             try:
                 for group in tuple(self._owned):
@@ -215,6 +222,10 @@ class ShowLights:
                     kind = snapshot.get("kind")
                     if kind not in ("movie", "realtime"):
                         await self._stop_group(group)
+                        if kind == "off":
+                            restored_groups += 1
+                        else:
+                            unrestorable_groups += 1
                         continue
                     await self._stop_group(group)
                     if kind == "movie":
@@ -241,11 +252,14 @@ class ShowLights:
                         group.task = self.hass.async_create_background_task(
                             group.run(), "Restored Twinkly display")
                     group.notify()
+                    restored_groups += 1
                 # Hand ownership back only after every restore succeeds.
                 self._owned.clear()
                 self._retained.clear()
                 self._display_snapshot.clear()
                 self._prepared = False
+                return {"restored_groups": restored_groups,
+                        "unrestorable_groups": unrestorable_groups}
             except BaseException:
                 await self._stop_locked(raise_errors=False)
                 raise

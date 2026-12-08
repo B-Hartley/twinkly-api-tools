@@ -5,7 +5,7 @@ This module deliberately performs no HA or network calls.
 from dataclasses import dataclass
 from types import MappingProxyType
 import math
-from .orchestra import Note, PRESETS, normalize, render, pack_rgb, frame_time
+from .orchestra import Note, PRESETS, normalize, render, pack_rgb, frame_time, scale_rgb
 
 _DIGITS = {
     1: ("010","110","010","010","111"),
@@ -151,7 +151,7 @@ class PreparedScore:
         if time_ms < self.score.duration_ms and not any(a <= time_ms < b for a,b in self.score.blackouts):
             for track, fixture in self.bindings:
                 rgb = render(fixture.points, track.preset, track.notes, time_ms,
-                             brightness=brightness, seed=self.score.seed)
+                             seed=self.score.seed)
                 for i,(controller,index) in enumerate(fixture.pixels):
                     frame = frames[controller]
                     for channel in range(3):
@@ -160,11 +160,14 @@ class PreparedScore:
         digit = next((d for at,d in self.score.countdown if at <= time_ms < at+1000),None)
         if digit is not None and self.countdown_fixture and not any(a <= time_ms < b for a,b in self.score.blackouts):
             fixture = self.countdown_fixture
-            glyph = digit_frame(fixture.points,digit,brightness)
+            glyph = digit_frame(fixture.points,digit,1.0)
             frames = {key: bytearray(c.count*3) for key,c in self.season.controllers.items()}
             for i,(controller,index) in enumerate(fixture.pixels):
                 frames[controller][index*3:index*3+3] = glyph[i*3:i*3+3]
-        return {key: pack_rgb(bytes(frame), self.season.controllers[key].width)
+        # Brightness is an output limit for the complete scene. Applying it to
+        # each track before addition lets overlapping roles exceed that limit.
+        # Scale once after mixing and countdown override, before wire packing.
+        return {key: pack_rgb(scale_rgb(frame, brightness), self.season.controllers[key].width)
                 for key,frame in frames.items()}
 
     def render_frame(self, index, fps=15, brightness=1.0):

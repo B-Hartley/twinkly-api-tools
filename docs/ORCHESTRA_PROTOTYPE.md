@@ -1,37 +1,34 @@
-# Orchestra prototype (issue #80)
+# Orchestra and Symphony development
 
-Development branch only. Do not replace the production integration with this
-prototype without testing. It does not yet play the Symphony on physical lights.
+The initial instrument prototype has grown into shared score rendering,
+season profiles, browser rehearsal and limited physical Symphony rehearsal.
+See [Symphony implementation and review status](SYMPHONY_STATUS.md) for the
+implemented features, remaining design work and developer checks.
 
-## Simulator instrument card
+## Browser instrument card
 
-Copy examples/orchestra-instrument-card.js to the Home Assistant www directory,
-register /local/orchestra-instrument-card.js as a JavaScript module dashboard
-resource, and add a manual card:
+The integration includes `orchestra-instrument-card` in its
+[bundled dashboard resource](../examples/BUNDLED_DASHBOARD_INSTALL.md).
+After registering that resource, add a manual card:
 
 ```yaml
 type: custom:orchestra-instrument-card
 ```
 
-Use Load performers to retrieve the existing archived V3 preview geometry.
-Select a performer and instrument, set tempo/brightness, and play a phrase.
-Pause, seek and loop are local browser operations. No light, car or Sonos
-services are called. The Python backend returns up to 30 frames per request
-at 15 fps. Chunk loading can temporarily pause the preview; this is not yet
-an audio-synchronised rehearsal. Only valid saved group 2D geometry is used
-for auditions. The existing V3 archive footprint may be required for discovery.
+Use Load performers to retrieve archived preview geometry. Select a performer
+and instrument, set tempo/brightness, and play a phrase. Pause, seek and loop
+are browser operations. The card does not call light, car or Sonos services.
+The backend returns bounded frame chunks at 15 fps using saved group 2D maps.
 
-The separate card does not replace the private Live House card. Integration
-into that card, full-show playback, season selection, live auditions,
-persistent presets, 3D rendering and soundtrack production remain pending.
+This standalone instrument audition can pause while loading a chunk; it is
+not the audio-synchronised full Symphony preview. Discovery and offline fallback
+can still require the complete Front/V3 archive. General physical auditions,
+editable instrument presets and 3D/seasons comparison remain unfinished.
 
-## Development tests
+## Full Symphony
 
-From the repository root:
-
-```sh
-python -m unittest discover -s tests -p 'test_orchestra*.py'
-node --check examples/orchestra-instrument-card.js
-```
-
-These are developer checks, not evidence of physical output timing.
+Use Symphony in Live House or add `custom:symphony-preview-card` for a full
+browser rehearsal and season assignment/review. A browser preview does not
+prepare a physical show. Use the separate readiness card and
+[audible rehearsal instructions](../examples/symphony-audible-rehearsal.md)
+for an intentional, limited physical rehearsal.

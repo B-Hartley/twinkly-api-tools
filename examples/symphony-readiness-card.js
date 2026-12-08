@@ -2,7 +2,7 @@
 class SymphonyReadinessCard extends HTMLElement {
   setConfig(config) {
     this.config = config || {};
-    if (this.shadowRoot) return;
+    if (this.shadowRoot) { this.renderReports(); return; }
     const root = this.attachShadow({mode:"open"});
     root.innerHTML = `<ha-card header="Christmas Symphony · readiness"><div style="padding:16px;display:grid;gap:12px">
       <div>Read-only check. Does not start playback, change lights or wake the car.</div>
@@ -20,14 +20,18 @@ class SymphonyReadinessCard extends HTMLElement {
     house.onchange = () => { car.disabled = !house.checked; if (!house.checked) car.checked = false; invalidate(); };
     car.onchange = invalidate;
     root.getElementById("check").onclick = () => this.check();
+    this.renderReports();
   }
   set hass(value) { this._hass = value; this.renderReports(); }
   renderReports() {
     const root = this.shadowRoot;
     if (!root) return;
     const attrs = this._hass?.states?.[this.config?.status_entity || "sensor.twinkly_christmas_show_status"]?.attributes || {};
-    const r = attrs.rehearsal_report;
-    const history = Array.isArray(attrs.rehearsal_history) ? attrs.rehearsal_history : [];
+    const record = value => value && typeof value === "object" && !Array.isArray(value);
+    const history = Array.isArray(attrs.rehearsal_history) ? attrs.rehearsal_history.filter(record) : [];
+    // The live report resets on HA restart; the persisted history still holds
+    // the most recent result, including any failed cleanup that needs attention.
+    const r = record(attrs.rehearsal_report) ? attrs.rehearsal_report : history[0];
     const result = v => v === true ? "Yes" : v === false ? "No" : "Not reported";
     const date = v => v && Number.isFinite(Date.parse(v)) ? new Date(v).toLocaleString() : "Unknown time";
     const n = v => Number.isFinite(v) ? String(v) : "Not reported";
@@ -39,7 +43,10 @@ class SymphonyReadinessCard extends HTMLElement {
       "Effective frame rate: " + n(r.effective_fps) + " fps",
       "Final clock correction: " + n(r.final_clock_correction_ms) + " ms",
       "Elapsed including cleanup: " + n(r.elapsed_seconds) + " s",
-      "Display restored: " + result(r.display_restored),
+      "Display handover completed: " + (r.display_handover_ok == null ? "Not reported / not required" : result(r.display_handover_ok)),
+      "Previous display restored: " + result(r.display_restored),
+      ...(Number.isInteger(r.display_unrestorable_groups) && r.display_unrestorable_groups > 0 ? ["Previous scenes unavailable for " + r.display_unrestorable_groups + " group(s); those groups were left off."] : []),
+      ...(r.display_handover_ok === false ? ["Display handover failed. Check the previous display before another rehearsal."] : []),
       "Interrupted show shutdown: " + (r.shutdown_ok == null ? "Not reported / not required" : result(r.shutdown_ok)),
       ...(r.shutdown_ok === false || r.audio_cleanup_ok === false || r.house_cleanup_ok === false ? ["WARNING: cleanup incomplete. Check devices before another rehearsal."] : []),
       "Audio cleanup: " + result(r.audio_cleanup_ok),

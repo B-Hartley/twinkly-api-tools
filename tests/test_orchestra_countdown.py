@@ -46,5 +46,15 @@ class CountdownTests(unittest.TestCase):
         p=self.prepare(3)
         self.assertEqual(len({p.render_at(t)["window"] for t in range(1000,6000,1000)}),5)
 
+    def test_countdown_uses_final_brightness_once(self):
+        for width in (3, 4):
+            prepared = self.prepare(width)
+            full = prepared.render_at(1000)
+            dimmed = prepared.render_at(1000, .02)
+            self.assertEqual(max(dimmed["window"]), 5)
+            for key, frame in full.items():
+                self.assertEqual(dimmed[key], bytes(round(v * .02) for v in frame))
+            self.assertFalse(any(prepared.render_at(3550, .02)["window"]))
+
 if __name__ == "__main__":
     unittest.main()
