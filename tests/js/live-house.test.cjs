@@ -69,3 +69,22 @@ test('finale animation follows audio beyond the cue sheet',()=>{
  assert.match(f.elements.get('caption').textContent,/25\.0 s beyond cue sheet/);
  f.elements.get('audio').currentTime=90;f.card.previewTick();assert.equal(f.card._previewTime,90);
 });
+
+test('live Symphony room glow reflects brightness changes within one frame',()=>{
+ let Card;
+ vm.runInNewContext(source,{HTMLElement:class{},customElements:{get:()=>undefined,define:(name,cls)=>{Card=cls}},window:{}});
+ const card=new Card(),visual={innerHTML:''};
+ const room={state:'on',attributes:{rgb_color:[255,177,110],brightness:51}};
+ const off={state:'off',attributes:{}};
+ card.config={fit_to_screen:false};card._mode='live-show';card._previewMode=false;
+ card._livePlan={variant:'symphony',maps:{}};card._liveFrame={};
+ card.shadowRoot={querySelector:()=>visual};
+ for(const name of ['initLayout','updateControls','loadLiveMaps','syncLiveFrame','liveTick'])card[name]=()=>{};
+ card.state=id=>id==='light.hall'?room:off;
+ card.mappedPlan=()=>card._livePlan;card.mappedTime=()=>1;card.mappedState=card.state;
+ const glow=()=>visual.innerHTML.match(/<path\b[^>]*class="roomGlow"\/>/)?.[0]||'';
+ card.render();
+ assert.match(glow(),/fill-opacity="0\.184"/);
+ room.attributes.brightness=102;card.render();
+ assert.match(glow(),/fill-opacity="0\.368"/);
+});

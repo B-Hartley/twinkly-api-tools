@@ -99,6 +99,19 @@ class PreviewTests(unittest.TestCase):
         a = preview_chunk(data,roles,1620,1,1)
         self.assertFalse(any(base64.b64decode(a["frames"][0])))
 
+    def test_shared_instruments_obey_rehearsal_brightness(self):
+        data, roles = layout()
+        shared = next(iter(data["maps"]))
+        roles = {role: shared for role in roles}
+        full = preview_chunk(data, roles, 2850, 15, 1)
+        dimmed = preview_chunk(data, roles, 2850, 15, .02)
+        self.assertTrue(any(any(base64.b64decode(frame)) for frame in full["frames"]))
+        for full_frame, dim_frame in zip(full["frames"], dimmed["frames"]):
+            raw = base64.b64decode(dim_frame)
+            self.assertLessEqual(max(raw), 5)
+            self.assertEqual(raw, bytes(round(v * .02)
+                                       for v in base64.b64decode(full_frame)))
+
     def test_missing_required_role(self):
         data, roles = layout()
         del roles["kick"]

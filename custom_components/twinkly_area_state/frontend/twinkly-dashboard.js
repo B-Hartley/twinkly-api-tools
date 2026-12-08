@@ -856,9 +856,9 @@ class LiveHouseCard extends HTMLElement{
  const paneStates=panes.map(p=>mapped?this.mappedState(p.id):s(p.id));
  const bushStates=bushes.map(b=>{const ids=b.ids.map(id=>T+id),present=(mapped?ids.flatMap(id=>this.mappedPlan().aliases?.[id]||[id]).map(id=>this.mappedState(id)):ids.map(s)).filter(v=>['on','off'].includes(v?.state));return present.find(active)||present[0]||(b.fallback?s(T+b.fallback):null)});
  const ic=mapped?this.mappedState(T+'icicles'):s(T+'icicles');
- const signature=JSON.stringify([this._mode,this._liveClock,mapped?Math.floor(this.mappedTime()*(this._liveChase&&!this._previewMode?30:10)):null,Object.values(R).map(v=>[v?.state,v?.attributes?.rgb_color]),roomKnown,paneStates.map(v=>[v?.state,color(v)]),bushStates.map(v=>[v?.state,color(v)]),ic?.state,color(ic),movie,front?.attributes?.effect,show?.state,show?.attributes?.variant,flashing,flash?.state,...['drive_1','drive_2','front_door_1','front_door_2'].map(id=>s(H+id)?.state)]);if(signature===this.last)return;this.last=signature;
+ const signature=JSON.stringify([this._mode,this._liveClock,mapped?Math.floor(this.mappedTime()*(this._liveChase&&!this._previewMode?30:10)):null,Object.values(R).map(v=>[v?.state,v?.attributes?.rgb_color,v?.attributes?.brightness]),roomKnown,paneStates.map(v=>[v?.state,color(v)]),bushStates.map(v=>[v?.state,color(v)]),ic?.state,color(ic),movie,front?.attributes?.effect,show?.state,show?.attributes?.variant,flashing,flash?.state,...['drive_1','drive_2','front_door_1','front_door_2'].map(id=>s(H+id)?.state)]);if(signature===this.last)return;this.last=signature;
  const glow=(d,st,kind='pane',roomOn=false)=>{const c=movie&&!mapped?'url(#movieRainbow)':color(st),on=!mapped&&(active(st)||movie),unknown=!['on','off'].includes(st?.state);return `<path d="${d}" fill="${on?c:kind==='bush'?'url(#bush)':roomOn?'#ffe4a7':'#13212f'}" fill-opacity="${on?kind==='bush'?(movie?'.82':'.46'):(movie?'1':'.74'):roomOn?'0':'1'}" stroke="${on?c:unknown?'#718096':'#35454a'}" stroke-width="${on?3:1.5}" ${unknown&&!movie?'stroke-dasharray="5 4"':''} class="${movie&&mapped?'movie':on?'lit':''}"/>`};
- const windowRoom=(name,d)=>R[name]?`<path d="${d}" fill="${color(R[name],'#fff0bf')}" fill-opacity="${this._previewMode&&['symphony','flourish'].includes(this._previewPlan?.variant)?(.92*Math.max(0,Math.min(255,R[name].attributes?.brightness??255))/255).toFixed(3):'.92'}" stroke="#ffe8af" stroke-width="4" class="roomGlow"/>`:'';
+ const windowRoom=(name,d)=>R[name]?`<path d="${d}" fill="${color(R[name],'#fff0bf')}" fill-opacity="${(this._previewMode&&['symphony','flourish'].includes(this._previewPlan?.variant)||this._mode==='live-show'&&this._liveFrame&&this._livePlan?.variant==='symphony')?(.92*Math.max(0,Math.min(255,R[name].attributes?.brightness??255))/255).toFixed(3):'.92'}" stroke="#ffe8af" stroke-width="4" class="roomGlow"/>`:'';
  const roomWindows=windowRoom('Bedroom','M456 362V255Q461 205 535 203Q609 205 615 255V362Z')+windowRoom('Landing','M815 326H874V405H815Z')+windowRoom('Office','M1004 316H1101V398H1004Z M1198 320H1290V401H1198Z')+windowRoom('Lounge','M473 490H614V581H473Z')+windowRoom('Bar','M1000 493H1112V564H1000Z')+windowRoom('Kitchen Disco','M811 512H825V584H811Z')+windowRoom('Hall','M811 512H825V584H811Z')+windowRoom('Loo','M871 502H903V559H871Z');
  const garageGlow=R.Garage?`<g aria-label="Garage light"><title>Garage light</title><path d="M1168 492H1315" fill="none" stroke="#fff3d4" stroke-width="6" stroke-linecap="round" class="roomGlow"/><path d="M1168 494V632M1315 494V632" fill="none" stroke="#fff3d4" stroke-width="2.5" stroke-opacity=".42" stroke-linecap="round" class="roomGlow"/></g>`:'';
  const windowPanes=panes.map((p,i)=>mapped?this.previewPane(p,paneStates[i],!!R[p.id.includes('master_bedroom')?'Bedroom':p.id.includes('landing')?'Landing':p.id.includes('office')?'Office':p.id.includes('lounge')?'Lounge':'Bar']):`<g><title>${esc(p.id)}: ${movie?'movie (simulated)':esc(paneStates[i]?.state||'unknown')}</title>${glow(p.d,paneStates[i],'pane',!!R[p.id.includes('master_bedroom')?'Bedroom':p.id.includes('landing')?'Landing':p.id.includes('office')?'Office':p.id.includes('lounge')?'Lounge':'Bar'])}</g>`).join('');
@@ -948,7 +948,7 @@ class SymphonyPreviewCard extends HTMLElement {
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
     this.$("audioFile").onchange=()=>{this.reset();const audio=this.$("soundtrack");if(this.audioUrl)URL.revokeObjectURL(this.audioUrl);const file=this.$("audioFile").files[0];this.audioUrl=file?URL.createObjectURL(file):null;if(this.audioUrl)audio.src=this.audioUrl;else audio.removeAttribute("src");audio.load();};
-    this.$("soundtrack").onended=()=>{this.drawHouse(240);this.pause();};
+    this.$("soundtrack").onended=()=>this.finish(this.$("soundtrack").currentTime);
     this.$("houseEnabled").onchange=()=>this.drawHouse(this.position/15);
     this.$("guestEnabled").onchange=()=>this.drawHouse(this.position/15);
     this.drawHouse(0);
@@ -968,6 +968,17 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   status(s){this.$("status").textContent=s;}
   pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;this.adapter?.clear();this.adapter=null;this.cache.clear();cancelAnimationFrame(this.raf);}
+  finish(seconds=240){
+    // Match the soundtrack duration tolerance used by Play, but never describe
+    // an unexpectedly truncated file as a completed four-minute rehearsal.
+    const complete=Number.isFinite(seconds)&&seconds>=239.85;
+    const elapsed=Number.isFinite(seconds)?Math.max(0,Math.min(240,seconds)):0;
+    this.position=complete?3599:Math.floor(elapsed*15+1e-9);
+    this.$("seek").value=this.position;this.drawHouse(240);this.pause();
+    const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
+    this.$("scene").textContent=complete?"240.0 s · Symphony finished":elapsed.toFixed(1)+" s · Soundtrack ended early";
+    if(!complete)this.status("Soundtrack ended before the 240-second score completed. Select the complete four-minute soundtrack.");
+  }
   reset(){
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;if(this.audioUrl)this.$("soundtrack").currentTime=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
@@ -1085,10 +1096,13 @@ class SymphonyPreviewCard extends HTMLElement {
     if(generation!==this.generation||adapter!==this.adapter||!frame)return;
     this.houseTimeline=adapter.houseTimeline;
     this.points=adapter.points;this.acts=adapter.acts||[];this.countdown=adapter.countdown||[];
-    this.cache.clear();
-    this.cache.set(index,adapter.leaves.map(({key})=>String.fromCharCode(...frame[key].attributes.symphony_rgb)).join(""));
+    this.cacheFrame(index,frame,adapter);
     if(!this.$("acts").options.length)for(const [at,name] of this.acts)this.$("acts").add(new Option(name,at));
     this.status(adapter.fidelity+" · "+this.points.length+" LEDs");
+  }
+  cacheFrame(index,frame,adapter){
+    this.cache.clear();
+    this.cache.set(index,adapter.leaves.map(({key})=>String.fromCharCode(...frame[key].attributes.symphony_rgb)).join(""));
   }
   drawHouse(seconds){
     const host=this.$("housePreview");
@@ -1165,14 +1179,21 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   async tick(generation){
     if(!this.running||generation!==this.generation)return;
-    let i=Math.floor(this.audioUrl?this.$("soundtrack").currentTime*15:(performance.now()-this.epoch)*15/1000);
-    if(i>=3600){this.drawHouse(240);this.pause();return;}
+    const playhead=()=>Math.floor((this.audioUrl?this.$("soundtrack").currentTime:(performance.now()-this.epoch)/1000)*15+1e-9);
+    let i=playhead();
+    if(i>=3600){this.finish();return;}
     this.drawHouse(i/15);
     try{
       if(!this.cache.has(i)){
         await this.fetchFrame(i,generation);
         if(!this.running||generation!==this.generation)return;
-        if(this.audioUrl){const now=Math.floor(this.$("soundtrack").currentTime*15);if(now>=3600){this.pause();return;}if(now!==i){this.raf=requestAnimationFrame(()=>this.tick(generation));return;}i=now;}else this.epoch=performance.now()-i*1000/15;
+        const now=playhead();
+        if(now>=3600){this.finish();return;}
+        // Render the current buffered frame when loading spans several audio frames.
+        // If it is not buffered yet, show completed work and catch up next tick.
+        // Silent playback keeps its original monotonic epoch through the same delays.
+        const current=this.adapter.cachedFrame(now/15);
+        if(current){i=now;this.cacheFrame(i,current,this.adapter);}
       }
       this.position=i;this.draw(i);
       this.raf=requestAnimationFrame(()=>this.tick(generation));
@@ -1187,7 +1208,7 @@ if(!customElements.get("symphony-preview-card"))customElements.define("symphony-
 class SymphonyReadinessCard extends HTMLElement {
   setConfig(config) {
     this.config = config || {};
-    if (this.shadowRoot) return;
+    if (this.shadowRoot) { this.renderReports(); return; }
     const root = this.attachShadow({mode:"open"});
     root.innerHTML = `<ha-card header="Christmas Symphony · readiness"><div style="padding:16px;display:grid;gap:12px">
       <div>Read-only check. Does not start playback, change lights or wake the car.</div>
@@ -1205,14 +1226,18 @@ class SymphonyReadinessCard extends HTMLElement {
     house.onchange = () => { car.disabled = !house.checked; if (!house.checked) car.checked = false; invalidate(); };
     car.onchange = invalidate;
     root.getElementById("check").onclick = () => this.check();
+    this.renderReports();
   }
   set hass(value) { this._hass = value; this.renderReports(); }
   renderReports() {
     const root = this.shadowRoot;
     if (!root) return;
     const attrs = this._hass?.states?.[this.config?.status_entity || "sensor.twinkly_christmas_show_status"]?.attributes || {};
-    const r = attrs.rehearsal_report;
-    const history = Array.isArray(attrs.rehearsal_history) ? attrs.rehearsal_history : [];
+    const record = value => value && typeof value === "object" && !Array.isArray(value);
+    const history = Array.isArray(attrs.rehearsal_history) ? attrs.rehearsal_history.filter(record) : [];
+    // The live report resets on HA restart; the persisted history still holds
+    // the most recent result, including any failed cleanup that needs attention.
+    const r = record(attrs.rehearsal_report) ? attrs.rehearsal_report : history[0];
     const result = v => v === true ? "Yes" : v === false ? "No" : "Not reported";
     const date = v => v && Number.isFinite(Date.parse(v)) ? new Date(v).toLocaleString() : "Unknown time";
     const n = v => Number.isFinite(v) ? String(v) : "Not reported";
@@ -1224,7 +1249,10 @@ class SymphonyReadinessCard extends HTMLElement {
       "Effective frame rate: " + n(r.effective_fps) + " fps",
       "Final clock correction: " + n(r.final_clock_correction_ms) + " ms",
       "Elapsed including cleanup: " + n(r.elapsed_seconds) + " s",
-      "Display restored: " + result(r.display_restored),
+      "Display handover completed: " + (r.display_handover_ok == null ? "Not reported / not required" : result(r.display_handover_ok)),
+      "Previous display restored: " + result(r.display_restored),
+      ...(Number.isInteger(r.display_unrestorable_groups) && r.display_unrestorable_groups > 0 ? ["Previous scenes unavailable for " + r.display_unrestorable_groups + " group(s); those groups were left off."] : []),
+      ...(r.display_handover_ok === false ? ["Display handover failed. Check the previous display before another rehearsal."] : []),
       "Interrupted show shutdown: " + (r.shutdown_ok == null ? "Not reported / not required" : result(r.shutdown_ok)),
       ...(r.shutdown_ok === false || r.audio_cleanup_ok === false || r.house_cleanup_ok === false ? ["WARNING: cleanup incomplete. Check devices before another rehearsal."] : []),
       "Audio cleanup: " + result(r.audio_cleanup_ok),

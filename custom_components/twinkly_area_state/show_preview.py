@@ -264,6 +264,7 @@ async def websocket_symphony_preview(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_orchestra_seasons(hass, connection, msg):
+    from homeassistant.exceptions import HomeAssistantError
     from .orchestra_seasons import SeasonLibrary
     entries = [(key,ctx) for key,ctx in hass.data.get(DOMAIN, {}).items()
                if isinstance(ctx, dict) and "store" in ctx]
@@ -279,21 +280,36 @@ async def websocket_orchestra_seasons(hass, connection, msg):
         if action=="list":
             result=await library.list()
         else:
-            name=msg["name"]
-            library.validate_name(name)
-            archive=await ctx["store"].async_load() or {}
-            required=await hass.async_add_executor_job(preview_targets)
-            geometry=loaded_preview_data(ctx,archive,required)
-            if geometry is None:
-                geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
-            if action=="save":
-                result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
-            elif action=="review":
-                result=await library.review(name,geometry,msg["revision"])
-            else:
-                result=await library.activate(name,geometry,msg["revision"])
+            show=ctx.get("show")
+            if show is None:
+                raise HomeAssistantError("Show controller unavailable; wait for setup to finish")
+            # Serialize the entire mutation with Prepare/GO/Stop, including
+            # geometry reads and persistence. A check before this lock could
+            # approve an edit just as a show acquires the same season.
+            async with show._lifecycle_lock:
+                show.guard()
+                if (show.prepared is not None or (show.task and not show.task.done())
+                        or show.status in ("preparing", "ready", "starting", "running", "stopping")):
+                    raise HomeAssistantError("Stop the prepared or active show before changing seasons")
+                if (getattr(getattr(show, "lights", None), "_owned", None)
+                        or getattr(getattr(show, "house_lights", None), "_owned", None)
+                        or getattr(show, "_pending_audio_cleanup", None) is not None):
+                    raise HomeAssistantError("Stop the previous show and finish cleanup before changing seasons")
+                name=msg["name"]
+                library.validate_name(name)
+                archive=await ctx["store"].async_load() or {}
+                required=await hass.async_add_executor_job(preview_targets)
+                geometry=loaded_preview_data(ctx,archive,required)
+                if geometry is None:
+                    geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
+                if action=="save":
+                    result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
+                elif action=="review":
+                    result=await library.review(name,geometry,msg["revision"])
+                else:
+                    result=await library.activate(name,geometry,msg["revision"])
         connection.send_result(msg["id"],result)
-    except (ValueError,KeyError,TypeError,OSError,IndexError) as exc:
+    except (HomeAssistantError,ValueError,KeyError,TypeError,OSError,IndexError) as exc:
         connection.send_error(msg["id"],"season_error",str(exc))
 
 

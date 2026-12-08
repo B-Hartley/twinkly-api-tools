@@ -819,6 +819,7 @@ class Show:
         volume_changed = False
         play_requested = False
         original_media = None
+        audio_ok = None
         completed = False
         cancelled = False
         report = None
@@ -830,7 +831,8 @@ class Show:
                 "house_enabled": self.house_lights is not None,
                 "frames_sent": None, "frames_skipped": None,
                 "display_restored": False, "shutdown_ok": None, "audio_cleanup_ok": None,
-                "house_cleanup_ok": None,
+                "house_cleanup_ok": None, "display_handover_ok": None,
+                "display_unrestorable_groups": None,
             }
         report_start = monotonic()
         self._drift_since = None
@@ -913,7 +915,8 @@ class Show:
                         self.check_audio(audio)
                     return (monotonic() - epoch - (self._clock_correction if audio else 0.0)) * 1000
                 operations = [asyncio.create_task(self.lights.play_orchestra(
-                    orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100))]
+                    orchestral, orchestra_clock, options.get("brightness_pct", 2) / 100,
+                    cleanup_on_error=False))]
                 if self.house_lights is not None:
                     operations.append(asyncio.create_task(
                         self.run_orchestra_house(timeline, orchestra_clock)))
@@ -922,7 +925,17 @@ class Show:
                             self.run_orchestra_guest(orchestra_clock,
                                 plan.get("guest_advance_ms", 0), plan.get("farewell_advance_ms", 0))))
                 try:
-                    results = await asyncio.gather(*operations)
+                    # Waiting must not transfer cancellation to the renderer
+                    # and then wait for its controller shutdown before this
+                    # task can stop Sonos. Observe task completion explicitly;
+                    # this scope owns cancellation and joins every task below.
+                    pending = set(operations)
+                    while pending:
+                        done, pending = await asyncio.wait(
+                            pending, return_when=asyncio.FIRST_COMPLETED)
+                        for task in done:
+                            task.result()
+                    results = [task.result() for task in operations]
                     if report is not None and isinstance(results[0], dict):
                         report["frames_sent"] = results[0].get("sent")
                         report["frames_skipped"] = results[0].get("skipped")
@@ -930,24 +943,37 @@ class Show:
                         if isinstance(report["frames_sent"], int):
                             report["effective_fps"] = round(report["frames_sent"] / duration, 2)
                 finally:
-                    for task in operations:
-                        if not task.done():
-                            task.cancel()
-                    await asyncio.gather(*operations, return_exceptions=True)
-                    stats = getattr(self.lights, "orchestra_stats", None)
-                    if report is not None and isinstance(stats, dict):
-                        report["frames_sent"] = stats.get("sent")
-                        report["frames_skipped"] = stats.get("skipped")
-                        report["frame_counts_partial"] = not (operations[0].done() and not operations[0].cancelled() and operations[0].exception() is None)
+                    pending = [task for task in operations if not task.done()]
+                    if pending:
+                        self._disarm_car()
+                        self.set_status("stopping")
+                    for task in pending:
+                        task.cancel()
+                    try:
+                        if pending:
+                            audio_ok = await self.cleanup_audio(
+                                speaker, url, volume, volume_changed,
+                                play_requested, original_media)
+                    finally:
+                        await asyncio.gather(*operations, return_exceptions=True)
+                        stats = getattr(self.lights, "orchestra_stats", None)
+                        if report is not None and isinstance(stats, dict):
+                            report["frames_sent"] = stats.get("sent")
+                            report["frames_skipped"] = stats.get("skipped")
+                            report["frame_counts_partial"] = not (operations[0].done() and not operations[0].cancelled() and operations[0].exception() is None)
                 # Match the legacy timeline end contract: advancing the lights
                 # must not advance soundtrack cleanup. Keep guard/audio checks
                 # active while waiting for the unshifted audio end.
                 await self.run_timeline((), duration, epoch,
                                         options.get("brightness_pct", 2), audio)
                 self.guard()
-                await self.lights.restore_orchestra_display()
                 if report is not None:
-                    report["display_restored"] = True
+                    report["display_handover_ok"] = False
+                handover = await self.lights.restore_orchestra_display()
+                if report is not None:
+                    report["display_handover_ok"] = True
+                    report["display_unrestorable_groups"] = handover["unrestorable_groups"]
+                    report["display_restored"] = handover["unrestorable_groups"] == 0
             else:
                 await self.run_timeline(timeline, duration, epoch,
                                         options.get("brightness_pct", 2), audio)
@@ -957,15 +983,19 @@ class Show:
             cancelled = True
             raise
         except Exception as exc:
-            self.last_error = str(exc)
+            # Coordinated orchestra cleanup may already have recorded a
+            # secondary audio failure before the primary task error arrives.
+            self.last_error = (str(exc) + "; " + self.last_error
+                               if self.last_error else str(exc))
             _LOGGER.exception("Christmas show failed: %s", exc)
         finally:
             self._disarm_car()
             self.set_status("stopping")
             # Stop the owned soundtrack promptly, even if a controller takes
             # time to acknowledge its off command during error/cancel cleanup.
-            audio_ok = await self.cleanup_audio(speaker, url, volume, volume_changed,
-                                                play_requested, original_media)
+            if audio_ok is None:
+                audio_ok = await self.cleanup_audio(speaker, url, volume, volume_changed,
+                                                    play_requested, original_media)
             if audio_ok:
                 self._pending_audio_cleanup = None
             if report is not None:

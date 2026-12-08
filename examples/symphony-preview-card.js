@@ -68,7 +68,7 @@ class SymphonyPreviewCard extends HTMLElement {
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
     this.$("audioFile").onchange=()=>{this.reset();const audio=this.$("soundtrack");if(this.audioUrl)URL.revokeObjectURL(this.audioUrl);const file=this.$("audioFile").files[0];this.audioUrl=file?URL.createObjectURL(file):null;if(this.audioUrl)audio.src=this.audioUrl;else audio.removeAttribute("src");audio.load();};
-    this.$("soundtrack").onended=()=>{this.drawHouse(240);this.pause();};
+    this.$("soundtrack").onended=()=>this.finish(this.$("soundtrack").currentTime);
     this.$("houseEnabled").onchange=()=>this.drawHouse(this.position/15);
     this.$("guestEnabled").onchange=()=>this.drawHouse(this.position/15);
     this.drawHouse(0);
@@ -88,6 +88,17 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   status(s){this.$("status").textContent=s;}
   pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;this.adapter?.clear();this.adapter=null;this.cache.clear();cancelAnimationFrame(this.raf);}
+  finish(seconds=240){
+    // Match the soundtrack duration tolerance used by Play, but never describe
+    // an unexpectedly truncated file as a completed four-minute rehearsal.
+    const complete=Number.isFinite(seconds)&&seconds>=239.85;
+    const elapsed=Number.isFinite(seconds)?Math.max(0,Math.min(240,seconds)):0;
+    this.position=complete?3599:Math.floor(elapsed*15+1e-9);
+    this.$("seek").value=this.position;this.drawHouse(240);this.pause();
+    const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
+    this.$("scene").textContent=complete?"240.0 s · Symphony finished":elapsed.toFixed(1)+" s · Soundtrack ended early";
+    if(!complete)this.status("Soundtrack ended before the 240-second score completed. Select the complete four-minute soundtrack.");
+  }
   reset(){
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;if(this.audioUrl)this.$("soundtrack").currentTime=0;
     const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
@@ -205,10 +216,13 @@ class SymphonyPreviewCard extends HTMLElement {
     if(generation!==this.generation||adapter!==this.adapter||!frame)return;
     this.houseTimeline=adapter.houseTimeline;
     this.points=adapter.points;this.acts=adapter.acts||[];this.countdown=adapter.countdown||[];
-    this.cache.clear();
-    this.cache.set(index,adapter.leaves.map(({key})=>String.fromCharCode(...frame[key].attributes.symphony_rgb)).join(""));
+    this.cacheFrame(index,frame,adapter);
     if(!this.$("acts").options.length)for(const [at,name] of this.acts)this.$("acts").add(new Option(name,at));
     this.status(adapter.fidelity+" · "+this.points.length+" LEDs");
+  }
+  cacheFrame(index,frame,adapter){
+    this.cache.clear();
+    this.cache.set(index,adapter.leaves.map(({key})=>String.fromCharCode(...frame[key].attributes.symphony_rgb)).join(""));
   }
   drawHouse(seconds){
     const host=this.$("housePreview");
@@ -285,14 +299,21 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   async tick(generation){
     if(!this.running||generation!==this.generation)return;
-    let i=Math.floor(this.audioUrl?this.$("soundtrack").currentTime*15:(performance.now()-this.epoch)*15/1000);
-    if(i>=3600){this.drawHouse(240);this.pause();return;}
+    const playhead=()=>Math.floor((this.audioUrl?this.$("soundtrack").currentTime:(performance.now()-this.epoch)/1000)*15+1e-9);
+    let i=playhead();
+    if(i>=3600){this.finish();return;}
     this.drawHouse(i/15);
     try{
       if(!this.cache.has(i)){
         await this.fetchFrame(i,generation);
         if(!this.running||generation!==this.generation)return;
-        if(this.audioUrl){const now=Math.floor(this.$("soundtrack").currentTime*15);if(now>=3600){this.pause();return;}if(now!==i){this.raf=requestAnimationFrame(()=>this.tick(generation));return;}i=now;}else this.epoch=performance.now()-i*1000/15;
+        const now=playhead();
+        if(now>=3600){this.finish();return;}
+        // Render the current buffered frame when loading spans several audio frames.
+        // If it is not buffered yet, show completed work and catch up next tick.
+        // Silent playback keeps its original monotonic epoch through the same delays.
+        const current=this.adapter.cachedFrame(now/15);
+        if(current){i=now;this.cacheFrame(i,current,this.adapter);}
       }
       this.position=i;this.draw(i);
       this.raf=requestAnimationFrame(()=>this.tick(generation));

@@ -9,10 +9,17 @@ prepares or starts the real show, contacts controllers, calls HA services,
 or touches Sonos. Maps are unavailable if virtual groups are not loaded;
 clients must label any estimated geometry.
 
-The private Live House dashboard card is installed separately. Browser audio
-should be served by the same HA origin, normally under
+Live House and the Symphony preview/instrument/readiness cards are included in
+the integration's [dashboard bundle](../examples/BUNDLED_DASHBOARD_INSTALL.md).
+Browser audio should be served by the same HA origin, normally under
 `/local/christmas_lights_on/christmas_audio/`. Load the chosen programme and
 press the browser audio Play button; no live service is needed.
+
+Symphony uses the separate `twinkly_area_state/symphony_preview` command for
+bounded canonical RGB frame chunks from the same Python renderer as live
+playback. See [Symphony status](SYMPHONY_STATUS.md) for the current mapping,
+timing and rehearsal limitations. Room and car previews are schematic;
+live reconstruction shows intended output, not physical feedback.
 
 Stored movie footage remains an approximation. To investigate raw retrieval
 on a LAN computer with devices.json, with no show running:

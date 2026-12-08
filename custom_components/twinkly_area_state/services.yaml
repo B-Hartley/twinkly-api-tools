@@ -8,6 +8,12 @@ capture_groups:
       required: false
       selector:
         text: {}
+    overwrite:
+      name: Update existing selected group map
+      description: Requires a specific group UUID. Retains the old reference as a backup before replacing it with a complete validated live capture.
+      default: false
+      selector:
+        boolean: {}
 capture_3d_maps:
   name: Capture original 3D map(s)
   description: Save immutable original 3D mapping only from currently standalone 3D controllers. Grouped 2D maps cannot be treated as original 3D.
@@ -128,7 +134,7 @@ prepare_christmas_show:
           max: 100
           step: 1
           unit_of_measurement: '%'
-      description: 0–100%; default 2 for a dim Twinkly rehearsal. Independent of house brightness.
+      description: 0–100%; default 2 for a dim Twinkly rehearsal. Symphony permits 1–10%. Independent of house brightness.
     volume:
       name: Speaker volume
       selector:
@@ -148,7 +154,7 @@ prepare_christmas_show:
           unit_of_measurement: ms
     symphony_house:
       name: Symphony house choreography
-      description: Optional room lighting; default off. Development preflight only until live release.
+      description: Optional room lighting; default off. Symphony rehearsals require house brightness from 1–25%.
       selector:
         boolean: {}
     guest_advance_ms:
@@ -173,12 +179,12 @@ prepare_christmas_show:
           unit_of_measurement: ms
     symphony_car:
       name: Symphony guest car
-      description: Optional vehicle participation; default off. Requires Symphony house choreography and full house brightness. Development preflight only.
+      description: Vehicle playback remains disabled for Symphony rehearsals. Leave this off.
       selector:
         boolean: {}
     house_brightness_pct:
       name: House, drive and door brightness
-      description: 0–100%; default 100 for maximum visibility through shutters. Applies to V2 and V3.
+      description: 0–100%; default 100 for V2 and V3. Symphony house rehearsals require an explicit value from 1–25%.
         Undimmable lamps are excluded below 100%.
       selector:
         number:
@@ -226,7 +232,7 @@ start_christmas_show:
           max: 100
           step: 1
           unit_of_measurement: '%'
-      description: 0–100%; default 2 for a dim Twinkly rehearsal. Independent of house brightness.
+      description: 0–100%; default 2 for a dim Twinkly rehearsal. Symphony permits 1–10%. Independent of house brightness.
     volume:
       name: Speaker volume
       selector:
@@ -246,7 +252,7 @@ start_christmas_show:
           unit_of_measurement: ms
     symphony_house:
       name: Symphony house choreography
-      description: Optional room lighting; default off. Development preflight only until live release.
+      description: Optional room lighting; default off. Symphony rehearsals require house brightness from 1–25%.
       selector:
         boolean: {}
     guest_advance_ms:
@@ -271,12 +277,12 @@ start_christmas_show:
           unit_of_measurement: ms
     symphony_car:
       name: Symphony guest car
-      description: Optional vehicle participation; default off. Requires Symphony house choreography and full house brightness. Development preflight only.
+      description: Vehicle playback remains disabled for Symphony rehearsals. Leave this off.
       selector:
         boolean: {}
     house_brightness_pct:
       name: House, drive and door brightness
-      description: 0–100%; default 100 for maximum visibility through shutters. Applies to V2 and V3.
+      description: 0–100%; default 100 for V2 and V3. Symphony house rehearsals require an explicit value from 1–25%.
         Undimmable lamps are excluded below 100%.
       selector:
         number:
@@ -420,12 +426,6 @@ start_countdown_test:
 stop_countdown_test:
   name: Stop countdown test
   description: Stop the shared show session, its audio and lights.
-    overwrite:
-      name: Update existing selected group map
-      description: Requires a specific group UUID. Retains the old reference as a backup before replacing it with a complete validated live capture.
-      default: false
-      selector:
-        boolean:
 
 replace_group_reference:
   name: Replace verified 2D group reference

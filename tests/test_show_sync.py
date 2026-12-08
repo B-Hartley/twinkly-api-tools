@@ -296,6 +296,197 @@ class ShowSyncTests(unittest.IsolatedAsyncioTestCase):
             await self.show.run(plan(), {"audio_base": URL.rsplit("/", 1)[0]})
         self.assertLess(order.index("media_stop"), order.index("stop_lights"))
 
+    async def test_symphony_cancel_stops_audio_while_renderer_shutdown_is_pending(self):
+        """A transport task may wait for controllers while handling cancellation."""
+        programme = {**plan(), "_prepared_orchestra": object()}
+        playing, shutting_down, released, audio_stopped = (asyncio.Event() for _ in range(4))
+
+        async def service(domain, action, data, blocking):
+            if action == "play_media":
+                self.clock.value += 1
+                self.playing()
+            elif action == "media_stop":
+                audio_stopped.set()
+
+        async def play(*args, **kwargs):
+            playing.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                shutting_down.set()
+                await released.wait()
+                self.lights.orchestra_stats = {"sent": 7, "skipped": 2}
+
+        self.lights.play_orchestra = AsyncMock(side_effect=play)
+        self.lights.restore_orchestra_display = AsyncMock()
+        self.hass.services.async_call.side_effect = service
+        history = SimpleNamespace(record=AsyncMock())
+        self.show.ctx["rehearsal_history"] = history
+        task = asyncio.create_task(self.show.run(programme, {"audio_base": URL.rsplit("/", 1)[0]}))
+        await asyncio.wait_for(playing.wait(), 1)
+        task.cancel()
+        try:
+            await asyncio.wait_for(shutting_down.wait(), 1)
+            await asyncio.wait_for(audio_stopped.wait(), 0.2)
+            self.assertFalse(task.done(), "Shutdown must still await the renderer's cleanup")
+        finally:
+            released.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.lights.restore_orchestra_display.assert_not_awaited()
+        self.assertEqual(self.show.rehearsal_report["outcome"], "cancelled")
+        self.assertIs(self.show.rehearsal_report["audio_cleanup_ok"], True)
+        self.assertIs(self.show.rehearsal_report["shutdown_ok"], True)
+        self.assertIs(self.show.rehearsal_report["display_restored"], False)
+        self.assertIsNone(self.show.rehearsal_report["display_handover_ok"])
+        self.assertIsNone(self.show.rehearsal_report["display_unrestorable_groups"])
+        self.assertIs(self.show.rehearsal_report["frame_counts_partial"], True)
+        self.assertEqual(self.show.rehearsal_report["frames_sent"], 7)
+        self.assertEqual(self.show.rehearsal_report["frames_skipped"], 2)
+        history.record.assert_awaited_once_with(self.show.rehearsal_report)
+        self.assertEqual(sum(call.args[1] == "media_stop"
+                             for call in self.hass.services.async_call.await_args_list), 1)
+
+    async def test_symphony_house_failure_stops_audio_before_joining_renderer(self):
+        programme = {**plan(), "_prepared_orchestra": object()}
+        released, audio_stopped, shutting_down = (asyncio.Event() for _ in range(3))
+
+        async def service(domain, action, data, blocking):
+            if action == "play_media":
+                self.clock.value += 1
+                self.playing()
+            elif action == "media_stop":
+                audio_stopped.set()
+
+        async def play(*args, **kwargs):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                shutting_down.set()
+                await released.wait()
+                self.lights.orchestra_stats = {"sent": 3, "skipped": 0}
+
+        self.lights.play_orchestra = AsyncMock(side_effect=play)
+        self.lights.restore_orchestra_display = AsyncMock()
+        self.show.house_lights = SimpleNamespace(
+            prepare=AsyncMock(), apply=AsyncMock(side_effect=RuntimeError("house offline")),
+            stop=AsyncMock(), disarm_car=Mock())
+        self.hass.services.async_call.side_effect = service
+        with self.assertLogs("show_sync_tests", level="ERROR"):
+            task = asyncio.create_task(self.show.run(programme, {"audio_base": URL.rsplit("/", 1)[0]}))
+            try:
+                await asyncio.wait_for(shutting_down.wait(), 1)
+                await asyncio.wait_for(audio_stopped.wait(), 0.2)
+                self.assertFalse(task.done())
+            finally:
+                released.set()
+                await task
+        self.assertEqual(self.show.rehearsal_report["outcome"], "error")
+        self.assertIn("house offline", self.show.rehearsal_report["error"])
+        self.assertIs(self.show.rehearsal_report["house_cleanup_ok"], True)
+        self.assertIs(self.show.rehearsal_report["frame_counts_partial"], True)
+        self.lights.restore_orchestra_display.assert_not_awaited()
+
+    async def test_symphony_report_records_completed_render_and_display_restore(self):
+        programme = {**plan(), "_prepared_orchestra": object()}
+
+        async def play(*args, **kwargs):
+            self.clock.value += 2
+            self.lights.orchestra_stats = {"sent": 25, "skipped": 5}
+            return self.lights.orchestra_stats
+
+        self.lights.play_orchestra = AsyncMock(side_effect=play)
+        self.lights.restore_orchestra_display = AsyncMock(
+            return_value={"restored_groups": 1, "unrestorable_groups": 0})
+        await self.show.run(programme, {"audio": False})
+        report = self.show.rehearsal_report
+        self.assertEqual(report["outcome"], "finished")
+        self.assertEqual(report["frames_sent"], 25)
+        self.assertEqual(report["frames_skipped"], 5)
+        self.assertEqual(report["expected_frames"], 30)
+        self.assertEqual(report["effective_fps"], 12.5)
+        self.assertIs(report["display_restored"], True)
+        self.assertIs(report["display_handover_ok"], True)
+        self.assertEqual(report["display_unrestorable_groups"], 0)
+        self.assertIs(report["frame_counts_partial"], False)
+        self.assertIsNone(report["shutdown_ok"])
+        self.lights.restore_orchestra_display.assert_awaited_once()
+        self.lights.stop.assert_not_awaited()
+
+    async def test_symphony_failure_retains_primary_and_early_audio_cleanup_errors(self):
+        programme = {**plan(), "_prepared_orchestra": object()}
+
+        async def service(domain, action, data, blocking):
+            if action == "play_media":
+                self.clock.value += 1
+                self.playing()
+            elif action == "media_stop":
+                raise RuntimeError("speaker offline")
+
+        async def play(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        self.lights.play_orchestra = AsyncMock(side_effect=play)
+        self.show.house_lights = SimpleNamespace(
+            prepare=AsyncMock(), apply=AsyncMock(side_effect=RuntimeError("house offline")),
+            stop=AsyncMock(), disarm_car=Mock())
+        self.hass.services.async_call.side_effect = service
+        with self.assertLogs("show_sync_tests", level="ERROR"):
+            await self.show.run(programme, {"audio_base": URL.rsplit("/", 1)[0]})
+        report = self.show.rehearsal_report
+        self.assertEqual(report["error"],
+                         "house offline; Show soundtrack could not be stopped: speaker offline")
+        self.assertEqual(report["outcome"], "error")
+        self.assertEqual(self.show.status, "error")
+        self.assertIs(report["audio_cleanup_ok"], False)
+        self.assertIs(report["shutdown_ok"], True)
+        self.assertIs(report["house_cleanup_ok"], True)
+        self.assertIsNotNone(self.show._pending_audio_cleanup)
+
+    async def test_symphony_report_distinguishes_handover_from_unrestorable_prior_scene(self):
+        programme = {**plan(), "_prepared_orchestra": object()}
+        self.lights.play_orchestra = AsyncMock(return_value={"sent": 30, "skipped": 0})
+        self.lights.restore_orchestra_display = AsyncMock(
+            return_value={"restored_groups": 1, "unrestorable_groups": 2})
+        await self.show.run(programme, {"audio": False})
+        report = self.show.rehearsal_report
+        self.assertEqual(report["outcome"], "finished")
+        self.assertIs(report["display_handover_ok"], True)
+        self.assertIs(report["display_restored"], False)
+        self.assertEqual(report["display_unrestorable_groups"], 2)
+        self.assertIsNone(report["shutdown_ok"])
+        self.lights.stop.assert_not_awaited()
+
+    async def test_symphony_report_marks_failed_handover_separately_from_shutdown(self):
+        programme = {**plan(), "_prepared_orchestra": object()}
+        self.lights.play_orchestra = AsyncMock(return_value={"sent": 30, "skipped": 0})
+        self.lights.restore_orchestra_display = AsyncMock(side_effect=RuntimeError("restore failed"))
+        with self.assertLogs("show_sync_tests", level="ERROR"):
+            await self.show.run(programme, {"audio": False})
+        report = self.show.rehearsal_report
+        self.assertEqual(report["outcome"], "error")
+        self.assertIs(report["display_handover_ok"], False)
+        self.assertIs(report["display_restored"], False)
+        self.assertIsNone(report["display_unrestorable_groups"])
+        self.assertIs(report["shutdown_ok"], True)
+        self.assertIn("restore failed", report["error"])
+
+    async def test_symphony_report_keeps_render_error_and_failed_shutdown(self):
+        programme = {**plan(), "_prepared_orchestra": object()}
+        self.lights.play_orchestra = AsyncMock(side_effect=RuntimeError("render failed"))
+        self.lights.orchestra_stats = {"sent": 7, "skipped": 2}
+        self.lights.stop.side_effect = RuntimeError("controller offline")
+        with self.assertLogs("show_sync_tests", level="ERROR"):
+            await self.show.run(programme, {"audio": False})
+        report = self.show.rehearsal_report
+        self.assertEqual(report["outcome"], "error")
+        self.assertIs(report["shutdown_ok"], False)
+        self.assertIs(report["display_restored"], False)
+        self.assertIs(report["frame_counts_partial"], True)
+        self.assertIn("render failed", report["error"])
+        self.assertIn("controller offline", report["error"])
+        self.assertEqual(report["frames_sent"], 7)
+
     def test_ahead_and_behind_drift_slews_without_replaying_time(self):
         for error in (3.0, -3.0):
             self.show = Show(self.hass, {})

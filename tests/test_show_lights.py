@@ -347,7 +347,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.group.mode.assert_not_awaited()
 
 
-    async def _orchestra_handoff(self, play):
+    async def _orchestra_handoff(self, play, *, cleanup_on_error=True):
         """Exercise the real handoff with a controllable transport double."""
         import sys
         from types import ModuleType
@@ -370,7 +370,8 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, {package.__name__: package, module.__name__: module}):
             with patch.dict(show_ns, {"__package__": package.__name__}):
                 try:
-                    return await self.player.play_orchestra(prepared, lambda: 0)
+                    return await self.player.play_orchestra(
+                        prepared, lambda: 0, cleanup_on_error=cleanup_on_error)
                 finally:
                     self.assertTrue(old_task.done())
 
@@ -409,6 +410,22 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.player._owned)
         self.assertFalse(self.group.error)
 
+    async def test_orchestra_lifecycle_can_stop_audio_before_failed_transport_cleanup(self):
+        async def play(*args):
+            raise RuntimeError("transport failed")
+
+        with self.assertRaisesRegex(RuntimeError, "transport failed"):
+            await self._orchestra_handoff(play, cleanup_on_error=False)
+        # The caller receives the failure immediately, with ownership intact,
+        # so it can stop audio and then release the controllers itself.
+        self.group.shutdown.assert_not_awaited()
+        self.assertIn(self.group, self.player._owned)
+        self.assertIsNone(self.group.task)
+        self.assertEqual(self.player.orchestra_stats, {"sent": 1, "skipped": 0})
+        await self.player.stop()
+        self.group.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(self.player._owned)
+
     async def test_orchestra_success_releases_group(self):
         async def play(*args):
             pass
@@ -417,9 +434,42 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"sent": 1, "skipped": 0})
         self.assertIn(self.group, self.player._owned)
         self.group.shutdown.assert_not_awaited()
-        await self.player.restore_orchestra_display()
+        handover = await self.player.restore_orchestra_display()
+        self.assertEqual(handover, {"restored_groups": 1, "unrestorable_groups": 0})
         self.assertFalse(self.player._owned)
         self.group.shutdown.assert_awaited_once_with("off")
+
+    async def test_orchestra_unknown_native_scene_is_left_off_without_claiming_restoration(self):
+        self.group.call.side_effect = None
+        self.group.call.return_value = {"mode": "effect"}
+
+        async def play(*args):
+            pass
+
+        await self._orchestra_handoff(play)
+        handover = await self.player.restore_orchestra_display()
+        self.assertEqual(handover, {"restored_groups": 0, "unrestorable_groups": 1})
+        self.assertFalse(self.player._owned)
+        self.assertFalse(self.group.active)
+        self.assertIsNone(self.group.native_effect)
+        self.group.shutdown.assert_awaited_once_with("off")
+
+    async def test_orchestra_known_realtime_scene_is_counted_only_after_restore(self):
+        self.group.active = True
+        self.group.task = asyncio.create_task(asyncio.Event().wait())
+        self.group.state["1"] = (True, 42, (1, 2, 3, 0))
+        self.group.call.side_effect = None
+        self.group.call.return_value = {"mode": "rt"}
+
+        async def play(*args):
+            pass
+
+        await self._orchestra_handoff(play)
+        handover = await self.player.restore_orchestra_display()
+        self.assertEqual(handover, {"restored_groups": 1, "unrestorable_groups": 0})
+        self.assertFalse(self.player._owned)
+        self.assertTrue(self.group.active)
+        self.assertEqual(self.group.state["1"], (True, 42, (1, 2, 3, 0)))
 
 
 class MovieCatalogueRefreshTests(unittest.IsolatedAsyncioTestCase):
