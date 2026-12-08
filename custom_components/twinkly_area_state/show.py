@@ -829,7 +829,7 @@ class Show:
                 "brightness_pct": options.get("brightness_pct", 2),
                 "house_enabled": self.house_lights is not None,
                 "frames_sent": None, "frames_skipped": None,
-                "display_restored": False, "audio_cleanup_ok": None,
+                "display_restored": False, "shutdown_ok": None, "audio_cleanup_ok": None,
                 "house_cleanup_ok": None,
             }
         report_start = monotonic()
@@ -973,7 +973,11 @@ class Show:
             if not completed:
                 try:
                     await self.lights.stop()
+                    if report is not None:
+                        report["shutdown_ok"] = True
                 except Exception as exc:
+                    if report is not None:
+                        report["shutdown_ok"] = False
                     self.cleanup_error("Show lights could not be stopped: " + str(exc))
                     _LOGGER.exception("Christmas show lights could not be stopped")
             if self.house_lights is not None:

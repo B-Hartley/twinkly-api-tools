@@ -40,6 +40,8 @@ class SymphonyReadinessCard extends HTMLElement {
       "Final clock correction: " + n(r.final_clock_correction_ms) + " ms",
       "Elapsed including cleanup: " + n(r.elapsed_seconds) + " s",
       "Display restored: " + result(r.display_restored),
+      "Interrupted show shutdown: " + (r.shutdown_ok == null ? "Not reported / not required" : result(r.shutdown_ok)),
+      ...(r.shutdown_ok === false || r.audio_cleanup_ok === false || r.house_cleanup_ok === false ? ["WARNING: cleanup incomplete. Check devices before another rehearsal."] : []),
       "Audio cleanup: " + result(r.audio_cleanup_ok),
       "House cleanup: " + result(r.house_cleanup_ok),
       ...(r.error ? ["Error: " + String(r.error)] : [])

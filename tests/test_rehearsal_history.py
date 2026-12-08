@@ -41,3 +41,14 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         await history.record({"outcome": "cancelled", "ended_at": "now"})
         self.assertTrue(history.storage_error)
         self.assertEqual(history.reports[0]["outcome"], "cancelled")
+
+    async def test_interrupted_shutdown_result_survives_restart(self):
+        store = Store()
+        history = RehearsalHistory(store)
+        for ok in (True, False):
+            await history.record({"outcome": "cancelled", "ended_at": str(ok),
+                                  "display_restored": False, "shutdown_ok": ok})
+        restored = RehearsalHistory(store)
+        await restored.load()
+        self.assertIs(restored.reports[0]["shutdown_ok"], False)
+        self.assertIs(restored.reports[1]["shutdown_ok"], True)
