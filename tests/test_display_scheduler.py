@@ -240,3 +240,33 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.front.scheduled_movie.await_count,count)
         self.assertEqual(self.scheduler.state(self.key)["communication_failures"],0)
         self.assertEqual(self.back.scheduled_movie.await_count,5)
+
+
+    async def test_failed_flourish_retry_restores_without_native_effect(self):
+        self.front.native_effect=None
+        self.front._flourish_recovery=("Movie: A",80)
+        async def recover(level):
+            self.front._flourish_recovery=None
+            self.front.native_effect="Movie: A"
+            return True
+        self.front.recover_flourish=AsyncMock(side_effect=recover)
+        self.scheduler.state(self.key)["retry_at"]=115
+        self.back.native_effect="Movie: A"
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.tick()
+        self.front.recover_flourish.assert_not_awaited()
+        self.back.scheduled_movie.assert_awaited()
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
+            await self.scheduler.tick()
+        self.front.recover_flourish.assert_awaited_once_with(191)
+        self.assertEqual(self.scheduler.state(self.key)["mode"],"normal")
+
+    async def test_failed_flourish_not_restored_after_hours(self):
+        self.front.native_effect=None
+        self.front._flourish_recovery=("Movie: A",80)
+        self.front.recover_flourish=AsyncMock()
+        self.front.native_off=AsyncMock()
+        self.scheduler.now=lambda: datetime(2026,12,3,23)
+        await self.scheduler.tick()
+        self.front.recover_flourish.assert_not_awaited()
+        self.front.native_off.assert_awaited_once()

@@ -351,6 +351,7 @@ class Group:
 
     async def finish_idle(self):
         """Called under lock after committing the last off request."""
+        self.cancel_flourish_recovery()
         self.flourish_render=None
         self.active=False
         if self.task:
@@ -419,16 +420,78 @@ class Group:
             self.close_udp()
             raise
 
+    def cancel_flourish_recovery(self):
+        """Explicit commands supersede any deferred native-movie restoration."""
+        self._flourish_recovery = None
+
+    async def _restore_flourish_locked(self, brightness=None):
+        """Restore the unchanged native movie without a group-wide off command.
+
+        Restore the master before brightness writes to the slaves, so one
+        unavailable slave cannot prevent native playback from restarting.
+        Retain recovery intent until all writes succeed.
+        """
+        pending = getattr(self, "_flourish_recovery", None)
+        if pending is None:
+            return False
+        effect, previous_level = pending
+        level = previous_level if brightness is None else brightness
+        self.guard()
+        self.flourish_render = None
+        self.active = False
+        if self.task:
+            self.task.cancel()
+            self.task = None
+        self.close_udp()
+        self.state = {k: (False, v[1], v[2]) for k, v in self.state.items()}
+        self.pane_overrides.clear()
+        self.pane_states.clear()
+        try:
+            if self.native_effect != effect:
+                # Verify the known master, not every slave. The flourish has
+                # never changed the selected native movie ID.
+                await self.validate_member(self.master)
+                await self.mode("movie")
+                self.native_effect = self.last_movie = effect
+                self.error = False
+                self._native_reconcile_required = False
+                self.notify_registered()
+            self._native_level_pct = None
+            await self.native_level(round(level*100/255))
+            self.native_brightness = level
+            self.error = False
+            self.cancel_flourish_recovery()
+            return True
+        except BaseException:
+            # A lost response does not prove the hardware is off.
+            self.error = self.native_effect is None
+            self._native_level_pct = None
+            raise
+        finally:
+            self.notify_registered()
+
+    async def recover_flourish(self, brightness=None):
+        async with self.lock:
+            return await self._restore_flourish_locked(brightness)
+
     async def begin_flourish(self, expected, name, zones, palette, duration, brightness):
         """Own the existing RT stream only while the expected movie is playing."""
         async with self.lock:
-            if self.native_effect != expected or not expected or self.active or self.error:
+            if (self.native_effect != expected or not expected or self.active or self.error
+                    or getattr(self, "_flourish_recovery", None)):
                 return None
             self.guard()
+            # Read-only preflight: leave a running movie alone if a member is
+            # already unreachable. Record intent before the first mode write.
+            await self.validate()
             token = object()
             previous = (expected, self.native_brightness)
+            self._flourish_recovery = previous
+            self.native_effect = None
             try:
-                await self.prepare_start()
+                await self.mode("off")
+                if getattr(self, "_native_level_pct", None) != 100:
+                    await self.native_level(100)
                 self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
                 self.state = {k: (True, brightness, (255,255,255,0)) for k in self.state}
                 self.effects = {k: "Solid" for k in self.effects}
@@ -437,11 +500,14 @@ class Group:
                 await self.send()
                 self.active = True
                 self.task = self.hass.async_create_background_task(self.run(), "Twinkly flourish frames")
+                self.cancel_flourish_recovery()
                 self.notify()
                 return token
             except BaseException:
-                self.flourish_render = None
-                await self.finish_idle()
+                try:
+                    await self._restore_flourish_locked()
+                except Exception:
+                    _LOGGER.exception("Flourish start rollback pending; scheduler will retry")
                 raise
 
     async def end_flourish(self, token, brightness, restore=True):
@@ -450,9 +516,9 @@ class Group:
             if not render or render[0] is not token:
                 return False
             self.flourish_render = None
-            previous = render[-1][0]
-            if restore and self.active and not self.error:
-                await self._play_movie_locked(previous, brightness)
+            if restore and (self.active or self.error):
+                self._flourish_recovery = render[-1]
+                await self._restore_flourish_locked(brightness)
             elif self.active or self.error:
                 await self.finish_idle()
             return True
@@ -729,6 +795,7 @@ class Group:
 
     async def play_movie(self,effect,brightness):
         async with self.lock:
+            self.cancel_flourish_recovery()
             await self._play_movie_locked(effect,brightness)
 
     async def _reconcile_native_locked(self):
@@ -822,14 +889,18 @@ class Group:
     async def native_off(self):
         async with self.lock:
             self.guard()
-            if self.native_effect is None:
+            pending = getattr(self, "_flourish_recovery", None)
+            self.cancel_flourish_recovery()
+            if self.native_effect is None and pending is None:
                 return
             await self.validate()
             await self.mode("off")
+            self.error=False
             self.native_effect=None
             self.notify_registered()
 
     async def prepare_start(self):
+        self.cancel_flourish_recovery()
         await self.validate()
         self.previous=(await self.call(self.master,MODE,token=self.tokens[self.master["mac"]]))["mode"]
         if self.native_effect is not None:
@@ -848,6 +919,7 @@ class Group:
         mac=m["mac"]
         async with self.lock:
             self.guard()
+            self.cancel_flourish_recovery()
             self.flourish_render=None
             if mac not in self.pane_maps:
                 raise HomeAssistantError("Capture a valid pane map first")
@@ -935,6 +1007,7 @@ class Group:
 
     async def stop(self,movie=False):
         async with self.lock:
+            self.cancel_flourish_recovery()
             if not self.active and not self.error:
                 return
             self.active=False
@@ -955,6 +1028,7 @@ async def update_together(targets,on,kwargs,combined=False):
     async with targets[0][0].lock:
         for group, _ in targets:
             group.guard()
+            group.cancel_flourish_recovery()
             group.flourish_render=None
         targets=[(g,members) for g,members in targets if on or g.active or g.error]
         if not targets:
@@ -1315,7 +1389,7 @@ class PhysicalGroupLight(LightEntity):
         scheduler=getattr(self,"display_scheduler",None)
         if scheduler:
             scheduler.manual(self.entity_id,off=True)
-        if self.group.native_effect:
+        if self.group.native_effect or getattr(self.group, "_flourish_recovery", None):
             await self.group.native_off()
         else:
             await update_together([(self.group,self.group.members)],False,{})
