@@ -220,3 +220,83 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
         g.hold_idle=False
         await update([(g,g.members)],False,{})
         self.assertFalse(g.active)
+
+
+class FlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    def make_group(self):
+        g=group(True)
+        g.active=False
+        g.task=None
+        g.native_effect=g.last_movie="Movie: Bright Twinkle"
+        g.native_brightness=180
+        g.validate=AsyncMock()
+        g.validate_member=AsyncMock()
+        g.native_level=AsyncMock()
+        g.notify_registered=Mock()
+        g.close_udp=Mock()
+        g.finish_idle=AsyncMock()
+        return g
+
+    async def start(self, g):
+        return await g.begin_flourish(g.native_effect,"Grand illumination",[],[],10,255)
+
+    async def test_preflight_timeout_leaves_movie_running(self):
+        g=self.make_group()
+        g.validate.side_effect=RuntimeError("TimeoutError")
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await self.start(g)
+        g.mode.assert_not_awaited()
+        g.finish_idle.assert_not_awaited()
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+
+    async def test_partial_rt_timeout_restores_master_not_group_off(self):
+        g=self.make_group()
+        g.mode.side_effect=[None,RuntimeError("Lounge: TimeoutError"),None]
+        with self.assertRaisesRegex(RuntimeError,"Lounge"):
+            await self.start(g)
+        self.assertEqual([c.args for c in g.mode.await_args_list],[("off",),("rt",),("movie",)])
+        g.validate_member.assert_awaited_once_with(g.master)
+        g.finish_idle.assert_not_awaited()
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+        self.assertEqual(g.native_brightness,180)
+        self.assertIsNone(g._flourish_recovery)
+
+    async def test_brightness_failure_keeps_master_running_and_retries(self):
+        g=self.make_group()
+        g.mode.side_effect=[None,RuntimeError("TimeoutError"),None]
+        g.native_level.side_effect=[None,RuntimeError("TimeoutError"),None]
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await self.start(g)
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+        self.assertFalse(g.error)
+        self.assertIsNotNone(g._flourish_recovery)
+        await g.recover_flourish(150)
+        self.assertEqual(g.native_brightness,150)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertEqual(g.mode.await_count,3)
+
+    async def test_master_timeout_recovery_and_explicit_off(self):
+        g=self.make_group()
+        g.mode.side_effect=[None,RuntimeError("TimeoutError"),RuntimeError("TimeoutError")]
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await self.start(g)
+        self.assertTrue(g.error)
+        self.assertIsNotNone(g._flourish_recovery)
+        g.mode.side_effect=None
+        await g.native_off()
+        self.assertFalse(await g.recover_flourish())
+        self.assertIsNone(g.native_effect)
+        self.assertIsNone(g._flourish_recovery)
+
+    async def test_end_with_stream_error_restores_movie(self):
+        g=self.make_group()
+        token=object()
+        g.native_effect=None
+        g.active=True
+        g.error=True
+        g.flourish_render=(token,"Grand illumination",[],[],0,10,255,("Movie: Bright Twinkle",180))
+        self.assertTrue(await g.end_flourish(token,150))
+        g.mode.assert_awaited_once_with("movie")
+        g.finish_idle.assert_not_awaited()
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+        self.assertEqual(g.native_brightness,150)

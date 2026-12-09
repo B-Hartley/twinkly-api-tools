@@ -224,6 +224,34 @@ class DisplayScheduler:
                 p, state = self.profile(key), self.state(key)
                 blocked = self.daylight_blocked(key)
                 render = getattr(group, "flourish_render", None)
+                pending = getattr(group, "_flourish_recovery", None)
+                if pending:
+                    state.update(custom=None, until=0, mode="recovering")
+                    if not p.enabled:
+                        group.cancel_flourish_recovery()
+                        continue
+                    in_hours = p.morning_start <= now.strftime("%H:%M") < p.evening_end
+                    if blocked or not in_hours:
+                        if blocked and in_hours:
+                            state["daylight_resume"] = pending[0]
+                        try:
+                            await group.native_off()
+                        except Exception:
+                            _LOGGER.exception("Could not switch off recovering display %s", key)
+                        continue
+                    if clock < state.get("retry_at", 0):
+                        continue
+                    level = pending[1] if clock < state["override"] else round(p.brightness(now)*255/100)
+                    try:
+                        await group.recover_flourish(level)
+                    except Exception as exc:
+                        _LOGGER.exception("Native movie recovery failed for %s", key)
+                        self.record_failure(group, state, exc)
+                    else:
+                        state.pop("transport_failure_since", None)
+                        state.update(mode="normal", next=monotonic()+p.movie_seconds,
+                                     communication_failures=0, retry_at=0)
+                    continue
                 if state.get("custom") is not None:
                     if not render or render[0] is not state["custom"]:
                         state.update(custom=None, until=0, next=0)
@@ -232,7 +260,13 @@ class DisplayScheduler:
                         level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
                         if key == "light.twinkly_front":
                             await self.stop_house_flourish()
-                        await group.end_flourish(state["custom"], level, restore=not blocked)
+                        try:
+                            await group.end_flourish(state["custom"], level, restore=not blocked)
+                        except Exception as exc:
+                            _LOGGER.exception("Custom flourish cleanup failed for %s", key)
+                            state.update(custom=None, until=0)
+                            self.record_failure(group, state, exc)
+                            continue
                         state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
                         if blocked:
                             state["daylight_resume"] = render[-1][0]
@@ -277,7 +311,7 @@ class DisplayScheduler:
                         state.update(until=clock + p.hourly_seconds, next=0)
                 exciting = clock < state["until"] and p.permits_flourish(now)
                 mode = "flourish" if exciting else "normal"
-                if exciting and clock >= state["next"] and hasattr(group, "begin_flourish"):
+                if exciting and clock >= max(state["next"], state.get("retry_at", 0)) and hasattr(group, "begin_flourish"):
                     options = {name: zones_for(group, name) for name in p.custom_flourishes}
                     options = {name: zones for name, zones in options.items() if zones}
                     requested = state.pop("requested_flourish", None)
@@ -288,9 +322,10 @@ class DisplayScheduler:
                         previous_level = group.native_brightness
                         try:
                             token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100))
-                        except Exception:
+                        except Exception as exc:
                             _LOGGER.exception("Custom flourish failed for %s", key)
-                            state.update(until=0, next=clock+60)
+                            state.update(until=0, next=monotonic()+60)
+                            self.record_failure(group, state, exc)
                             continue
                         if token is not None:
                             state.update(custom=token, custom_end=clock+duration,
@@ -319,13 +354,17 @@ class DisplayScheduler:
                         state["mode"] = mode
                 except Exception as exc:
                     _LOGGER.exception("Display scheduler failed for %s", key)
-                    if communication_error(exc) or getattr(group, "_transient_transport", lambda _: False)(exc):
-                        state.setdefault("transport_failure_since", monotonic())
-                    else:
-                        state.pop("transport_failure_since", None)
-                    failures = state.get("communication_failures", 0) + 1
-                    state.update(communication_failures=failures,
-                                 retry_at=monotonic()+min(300, 15*2**min(failures-1, 5)))
+                    self.record_failure(group, state, exc)
+
+    @staticmethod
+    def record_failure(group, state, exc):
+        if communication_error(exc) or getattr(group, "_transient_transport", lambda _: False)(exc):
+            state.setdefault("transport_failure_since", monotonic())
+        else:
+            state.pop("transport_failure_since", None)
+        failures = state.get("communication_failures", 0) + 1
+        state.update(communication_failures=failures,
+                     retry_at=monotonic()+min(300, 15*2**min(failures-1, 5)))
 
     async def run(self):
         while True:
