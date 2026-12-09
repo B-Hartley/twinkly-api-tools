@@ -256,7 +256,7 @@ class DisplayScheduler:
                     if not render or render[0] is not state["custom"]:
                         state.update(custom=None, until=0, next=0)
                         continue
-                    if blocked or not p.enabled or not p.permits_flourish(now) or clock >= min(state["custom_end"], state["until"]):
+                    if blocked or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
                         level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
                         if key == "light.twinkly_front":
                             await self.stop_house_flourish()
@@ -275,9 +275,18 @@ class DisplayScheduler:
                         state["mode"] = "flourish"
                     continue
                 if blocked and group.native_effect and p.enabled:
+                    if clock < state.get("retry_at", 0):
+                        continue
                     state["daylight_resume"] = group.native_effect
-                    await group.native_off()
-                    state.update(until=0, next=0, mode="daylight")
+                    try:
+                        await group.native_off()
+                    except Exception as exc:
+                        _LOGGER.exception("Daylight shutdown failed for %s", key)
+                        self.record_failure(group, state, exc)
+                        continue
+                    state.pop("transport_failure_since", None)
+                    state.update(until=0, next=0, mode="daylight", retry_at=0,
+                                 communication_failures=0)
                     continue
                 if not p.enabled or group.active or group.native_effect:
                     state.pop("daylight_resume", None)
@@ -328,7 +337,7 @@ class DisplayScheduler:
                             self.record_failure(group, state, exc)
                             continue
                         if token is not None:
-                            state.update(custom=token, custom_end=clock+duration,
+                            state.update(custom=token, custom_end=monotonic()+duration,
                                          custom_previous_level=previous_level,
                                          last_flourish=name, last_palette=palette, mode="flourish")
                             self.start_house_flourish(key, group, token, name, palette, duration)

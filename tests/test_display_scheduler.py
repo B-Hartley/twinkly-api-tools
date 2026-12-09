@@ -270,3 +270,27 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.front.recover_flourish.assert_not_awaited()
         self.front.native_off.assert_awaited_once()
+
+
+    async def test_daylight_off_failure_does_not_block_other_group(self):
+        self.front.native_off=AsyncMock(side_effect=[RuntimeError("TimeoutError"),None])
+        self.back.native_effect="Movie: A"
+        with patch.object(self.scheduler,"daylight_blocked",side_effect=lambda k:k==self.key):
+            for clock,count in [(100,1),(105,1),(115,2)]:
+                with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                    await self.scheduler.tick()
+                self.assertEqual(self.front.native_off.await_count,count)
+        self.assertEqual(self.back.scheduled_movie.await_count,3)
+        self.assertEqual(self.scheduler.state(self.key)["communication_failures"],0)
+
+    async def test_stream_error_ends_flourish_early(self):
+        token=object()
+        self.front.native_effect=None
+        self.front.active=True
+        self.front.error=True
+        self.front.flourish_render=(token,"Grand illumination",[],[],0,30,255,("Movie: A",80))
+        self.front.end_flourish=AsyncMock()
+        self.scheduler.state(self.key).update(custom=token,custom_end=200,until=200,custom_previous_level=80)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once_with(token,191,restore=True)
