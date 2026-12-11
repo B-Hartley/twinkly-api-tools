@@ -123,7 +123,7 @@ class Group:
     async def call(self,m,path,**kw):
         method=kw.get("method","GET")
         attempts=(3 if getattr(self,"_prepare_resilience",False) else
-                  2 if getattr(self,"_scheduled_read_resilience",False) else 1) if method=="GET" else 1
+                  2 if (getattr(self,"_scheduled_read_resilience",False) or getattr(self,"_flourish_resilience",False)) else 1) if method=="GET" else 1
         for attempt in range(1,attempts+1):
             self.guard_wire()
             started=time.monotonic()
@@ -146,7 +146,7 @@ class Group:
             raise HomeAssistantError(f"{m['name']}: {path}: {error}")
 
     async def _absolute_write(self,m,path,payload):
-        """During Prepare only, reconcile a lost response to an absolute write.
+        """During Prepare or a flourish transition, reconcile a lost absolute write.
 
         Read back the state before repeating an idempotent mode/brightness
         command. Never repeat authentication or movie selection here.
@@ -154,7 +154,7 @@ class Group:
         async def write():
             return await self.call(m,path,method="POST",token=self.tokens[m["mac"]],payload=payload)
 
-        if not getattr(self,"_prepare_resilience",False):
+        if not (getattr(self,"_prepare_resilience",False) or getattr(self,"_flourish_resilience",False)):
             return await write()
         for attempt in range(2):
             try:
@@ -446,6 +446,8 @@ class Group:
         self.state = {k: (False, v[1], v[2]) for k, v in self.state.items()}
         self.pane_overrides.clear()
         self.pane_states.clear()
+        previous_resilience = getattr(self, "_flourish_resilience", False)
+        self._flourish_resilience = True
         try:
             if self.native_effect != effect:
                 # Verify the known master, not every slave. The flourish has
@@ -468,6 +470,7 @@ class Group:
             self._native_level_pct = None
             raise
         finally:
+            self._flourish_resilience = previous_resilience
             self.notify_registered()
 
     async def recover_flourish(self, brightness=None):
@@ -483,15 +486,24 @@ class Group:
             self.guard()
             # Read-only preflight: leave a running movie alone if a member is
             # already unreachable. Record intent before the first mode write.
-            await self.validate()
+            previous_resilience = getattr(self, "_flourish_resilience", False)
+            self._flourish_resilience = True
+            try:
+                await self.validate()
+            except BaseException:
+                self._flourish_resilience = previous_resilience
+                raise
             token = object()
             previous = (expected, self.native_brightness)
             self._flourish_recovery = previous
-            self.native_effect = None
             try:
-                await self.mode("off")
+                # Set RT brightness before interrupting the native movie.
+                # If this write fails the movie can keep running while its
+                # original brightness is reconciled.
                 if getattr(self, "_native_level_pct", None) != 100:
                     await self.native_level(100)
+                self.native_effect = None
+                await self.mode("off")
                 self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
                 self.state = {k: (True, brightness, (255,255,255,0)) for k in self.state}
                 self.effects = {k: "Solid" for k in self.effects}
@@ -509,6 +521,8 @@ class Group:
                 except Exception:
                     _LOGGER.exception("Flourish start rollback pending; scheduler will retry")
                 raise
+            finally:
+                self._flourish_resilience = previous_resilience
 
     async def end_flourish(self, token, brightness, restore=True):
         async with self.lock:
@@ -516,7 +530,7 @@ class Group:
             if not render or render[0] is not token:
                 return False
             self.flourish_render = None
-            if restore and (self.active or self.error):
+            if restore:
                 self._flourish_recovery = render[-1]
                 await self._restore_flourish_locked(brightness)
             elif self.active or self.error:

@@ -300,3 +300,36 @@ class FlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
         g.finish_idle.assert_not_awaited()
         self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
         self.assertEqual(g.native_brightness,150)
+
+
+    async def test_brightness_failure_before_mode_switch_keeps_movie_running(self):
+        g=self.make_group()
+        g.native_level.side_effect=[RuntimeError("Presents: ServerDisconnectedError"),None]
+        with self.assertRaisesRegex(RuntimeError,"Presents"):
+            await self.start(g)
+        g.mode.assert_not_awaited()
+        g.finish_idle.assert_not_awaited()
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+        self.assertEqual(g.native_brightness,180)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertFalse(g._flourish_resilience)
+
+    async def test_flourish_write_lost_response_verified_without_replay(self):
+        g=self.make_group()
+        g._flourish_resilience=True
+        g.tokens={"a":"token"}
+        g.call=AsyncMock(side_effect=[RuntimeError("ServerDisconnectedError"),
+            {"mode":"enabled","type":"A","value":100}])
+        await g._absolute_write(g.master,"/xled/v1/led/out/brightness",
+                                {"mode":"enabled","type":"A","value":100})
+        self.assertEqual(g.call.await_count,2)
+        self.assertNotIn("method",g.call.await_args_list[1].kwargs)
+
+    async def test_end_after_stream_stopped_restores_movie(self):
+        g=self.make_group()
+        token=object()
+        g.native_effect=None
+        g.flourish_render=(token,"Grand illumination",[],[],0,10,255,("Movie: Bright Twinkle",180))
+        self.assertTrue(await g.end_flourish(token,150))
+        g.mode.assert_awaited_once_with("movie")
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
