@@ -2,7 +2,7 @@
 """Read-only cloud Area diagnostic. No controller requests or cloud writes."""
 import argparse, datetime as dt, json, math
 from pathlib import Path
-import update_grouped_2d_cloud_v6 as v
+import update_grouped_2d_map as v
 
 def compare(label, actual, expected):
     try:
