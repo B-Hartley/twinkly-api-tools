@@ -70,3 +70,10 @@ class DisplayProfileTests(unittest.TestCase):
             self.assertEqual(p.permits_display(datetime(2026,12,3,hour,minute)),expected)
         self.assertTrue(p.permits_flourish(datetime(2026,12,3,19,59)))
         self.assertFalse(p.permits_flourish(datetime(2026,12,3,20)))
+
+    def test_automatic_start_is_opt_in_and_strict_boolean(self):
+        self.assertFalse(DisplayProfile().auto_start)
+        self.assertTrue(DisplayProfile(auto_start=True).auto_start)
+        for value in ("true",1,0,None):
+            with self.assertRaises(ValueError):
+                DisplayProfile(auto_start=value)

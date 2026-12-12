@@ -331,3 +331,63 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await started)
         controller.native_level.assert_not_awaited()
         self.assertEqual(controller.native_brightness,80)
+
+    async def test_scheduled_start_verifies_physical_mode_off_before_write(self):
+        controller=self.make_group()
+        controller.authenticated_read=AsyncMock(return_value={"mode":"off"})
+        self.assertTrue(await controller.scheduled_start("Movie: A",180,
+            expected_generation=0,still_requested=lambda:True))
+        controller.authenticated_read.assert_awaited_once_with(controller.master,"/xled/v1/led/mode")
+        controller.mode.assert_awaited_once_with("movie")
+        self.assertEqual(controller.native_effect,"Movie: A")
+
+    async def test_scheduled_start_refuses_all_external_playback_modes(self):
+        for mode in ("movie","playlist","color","effect","rt"):
+            controller=self.make_group()
+            controller.authenticated_read=AsyncMock(return_value={"mode":mode})
+            self.assertFalse(await controller.scheduled_start("Movie: A",180,
+                expected_generation=0,still_requested=lambda:True))
+            controller.native_level.assert_not_awaited()
+            controller.select_movie.assert_not_awaited()
+            controller.mode.assert_not_awaited()
+            self.assertEqual(controller.control_generation(),0)
+
+    async def test_scheduled_start_invalid_mode_is_not_treated_as_off(self):
+        controller=self.make_group()
+        controller.authenticated_read=AsyncMock(return_value={"mode":"unknown"})
+        with self.assertRaisesRegex(RuntimeError,"Cannot confirm controller is off"):
+            await controller.scheduled_start("Movie: A",180,expected_generation=0,
+                                            still_requested=lambda:True)
+        controller.native_level.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+
+    async def test_scheduled_start_rechecks_intent_after_read_only_preflight(self):
+        controller=self.make_group()
+        entered,released=asyncio.Event(),asyncio.Event()
+        wanted=True
+        async def read(*args):
+            entered.set()
+            await released.wait()
+            return {"mode":"off"}
+        controller.authenticated_read=AsyncMock(side_effect=read)
+        started=asyncio.create_task(controller.scheduled_start("Movie: A",180,
+            expected_generation=0,still_requested=lambda:wanted))
+        await asyncio.wait_for(entered.wait(),1)
+        wanted=False
+        released.set()
+        self.assertFalse(await started)
+        controller.native_level.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        self.assertEqual(controller.control_generation(),0)
+
+    async def test_queued_start_cannot_overwrite_new_manual_movie(self):
+        controller=self.make_group()
+        controller.authenticated_read=AsyncMock(return_value={"mode":"off"})
+        async with controller.lock:
+            chosen=await self.queue(controller.play_movie("Movie: B",45))
+            automatic=await self.queue(controller.scheduled_start("Movie: A",180,
+                expected_generation=0,still_requested=lambda:True))
+        await chosen
+        self.assertFalse(await automatic)
+        controller.authenticated_read.assert_not_awaited()
+        self.assertEqual(controller.native_effect,"Movie: B")
