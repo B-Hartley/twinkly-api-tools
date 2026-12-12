@@ -95,6 +95,8 @@ def observed_group_uid(group):
 
 def group_record(name, members):
     """Record a previously verified physical group; never store playback data."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Invalid physical group name")
     return {"name": name.strip(),
             "members": {m["ip"]: m["mac"] for m in members}}
 
@@ -121,7 +123,7 @@ def read_group_cache(data):
     return records
 
 
-def select_group_records(cached, verified, identities, observed):
+def select_group_records(cached, verified, identities, observed, *, name_key=str.casefold):
     """Keep old aggregate identities only when current evidence agrees.
 
     An unavailable group is display metadata, not a Group object. A confirmed
@@ -130,9 +132,10 @@ def select_group_records(cached, verified, identities, observed):
     """
     result = dict(verified)
     occupied = {ip for record in verified.values() for ip in record["members"]}
+    live_names = {name_key(record["name"]) for record in verified.values()}
     candidates = {}
     for uid, record in cached.items():
-        if uid in verified:
+        if uid in verified or name_key(record["name"]) in live_names:
             continue
         members = record["members"]
         if any(ip in occupied or identities.get(ip, {}).get("mac") != mac
@@ -143,8 +146,10 @@ def select_group_records(cached, verified, identities, observed):
             continue
         candidates[uid] = record
     counts = Counter(ip for record in candidates.values() for ip in record["members"])
+    names = Counter(name_key(record["name"]) for record in candidates.values())
     result.update({uid: record for uid, record in candidates.items()
-                   if all(counts[ip] == 1 for ip in record["members"])})
+                   if names[name_key(record["name"])] == 1
+                   and all(counts[ip] == 1 for ip in record["members"])})
     return result
 
 
@@ -157,5 +162,6 @@ def group_report(records, verified, observed, devices, placeholders):
              "observed_members": sum(observed.get(ip) == uid for ip in record["members"]),
              "unverified_controllers": [names[ip] for ip in record["members"]
                                         if observed.get(ip) != uid],
+             "reason": None if uid in verified else "Complete group validation not established",
              "placeholder": uid in placeholders}
             for uid, record in sorted(records.items())]
