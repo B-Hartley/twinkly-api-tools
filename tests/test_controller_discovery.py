@@ -1,0 +1,145 @@
+"""Offline tests for conservative discovery and unavailable entities."""
+import ast
+import importlib.util
+from pathlib import Path
+import types
+import unittest
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components/twinkly_area_state"
+spec = importlib.util.spec_from_file_location("discovery_under_test", ROOT / "discovery.py")
+discovery = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(discovery)
+
+
+def device(name, ip):
+    return {"name": name, "ip": ip}
+
+
+def identity(name, mac, width=4):
+    return {"name": name, "mac": mac, "width": width}
+
+
+class IdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.a = device("Lounge", "192.0.2.1")
+        self.b = device("Presents", "192.0.2.2")
+        self.c = device("Office", "192.0.2.3")
+        self.ia = identity("Lounge", "000000000001")
+        self.ib = identity("Presents", "000000000002", 3)
+        self.ic = identity("Office", "000000000003")
+        self.devices = [self.a, self.b, self.c]
+
+    def test_cache_contains_only_verified_identity_fields(self):
+        record = discovery.identity_record(dict(self.ia, token="secret", role="master",
+                                               group_uid="group", ip=self.a["ip"]))
+        self.assertEqual(record, self.ia)
+        self.assertIsNot(record, self.ia)
+
+    def test_invalid_identity_rejected(self):
+        for change in ({"mac": ""}, {"mac": "XX" * 6}, {"width": True},
+                       {"width": 5}, {"name": " "}, {"name": None}):
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    discovery.identity_record(dict(self.ia, **change))
+
+    def test_removed_renamed_and_invalid_records_are_pruned(self):
+        data = {"identities": {
+            self.a["ip"]: dict(self.ia, token="secret"),
+            self.b["ip"]: dict(self.ib, name="Old controller"),
+            self.c["ip"]: dict(self.ic, width=9),
+            "192.0.2.99": identity("Removed", "000000000099"),
+        }}
+        self.assertEqual(discovery.read_identity_cache(data, self.devices),
+                         {self.a["ip"]: self.ia})
+
+    def test_corrupt_cache_cannot_invent_identity(self):
+        for data in (None, [], "invalid", {"identities": []},
+                     {"identities": {self.a["ip"]: "invalid"}}):
+            self.assertEqual(discovery.read_identity_cache(data, self.devices), {})
+
+    def test_offline_verified_identity_is_retained(self):
+        cached = {self.a["ip"]: self.ia, self.b["ip"]: self.ib}
+        live = {self.a["ip"]: self.ia}
+        self.assertEqual(discovery.select_identities(self.devices, cached, live), cached)
+
+    def test_live_replacement_supersedes_stale_cached_mac(self):
+        replacement = dict(self.ia, mac="000000000099")
+        result = discovery.select_identities(self.devices, {self.a["ip"]: self.ia},
+                                             {self.a["ip"]: replacement})
+        self.assertEqual(result, {self.a["ip"]: replacement})
+
+    def test_cached_alias_cannot_duplicate_live_controller(self):
+        cached = {self.a["ip"]: self.ia}
+        live = {self.b["ip"]: dict(self.ib, mac=self.ia["mac"])}
+        self.assertEqual(discovery.select_identities(self.devices, cached, live), live)
+
+    def test_duplicate_live_mac_excludes_both_addresses(self):
+        live = {self.a["ip"]: self.ia, self.b["ip"]: dict(self.ib, mac=self.ia["mac"]),
+                self.c["ip"]: self.ic}
+        self.assertEqual(discovery.duplicate_live_ips(live), {self.a["ip"], self.b["ip"]})
+        self.assertEqual(discovery.select_identities(self.devices, {}, live),
+                         {self.c["ip"]: self.ic})
+
+    def test_ambiguous_offline_aliases_are_not_retained(self):
+        cache = {self.a["ip"]: self.ia, self.b["ip"]: dict(self.ib, mac=self.ia["mac"])}
+        self.assertEqual(discovery.select_identities(self.devices, cache, {}), {})
+
+    def test_snapshot_distinguishes_managed_cached_and_unknown(self):
+        managed = {self.a["ip"]: dict(self.ia, role="master", uid="verified-group")}
+        identities = {self.a["ip"]: self.ia, self.b["ip"]: self.ib}
+        snapshot = discovery.report(self.devices, managed,
+            {self.b["ip"]: ("gestalt", "Controller status request failed"),
+             self.c["ip"]: ("authentication", "Controller authentication failed")},
+            identities, {self.a["ip"]: self.ia}, {self.b["ip"]},
+            checked_at=12345, storage_error=True)
+        self.assertEqual((snapshot["configured"], snapshot["managed"], snapshot["unavailable"]), (3, 1, 2))
+        self.assertEqual(snapshot["checked_at"], 12345)
+        self.assertTrue(snapshot["identity_storage_error"])
+        a, b, c = snapshot["controllers"]
+        self.assertEqual((a["status"], a["identity_source"]), ("managed", "live"))
+        self.assertEqual((b["stage"], b["identity_source"], b["placeholder"]), ("gestalt", "cached", True))
+        self.assertEqual((c["identity_source"], c["placeholder"]), ("unknown", False))
+        self.assertNotIn("mac", c)
+        b["name"] = "Changed"
+        self.assertEqual(self.b["name"], "Presents")
+
+
+# Execute only the relevant class definitions, without importing Home Assistant.
+tree = ast.parse((ROOT / "light.py").read_text(encoding="utf-8"))
+nodes = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+         and node.name in ("UnavailableController", "controller_slug")]
+panes_spec = importlib.util.spec_from_file_location("discovery_test_panes", ROOT / "panes.py")
+panes = importlib.util.module_from_spec(panes_spec)
+panes_spec.loader.exec_module(panes)
+ns = {"LightEntity": type("LightEntity", (), {}),
+      "ColorMode": types.SimpleNamespace(RGB="rgb", RGBW="rgbw"),
+      "HomeAssistantError": RuntimeError, "DeviceInfo": dict, "DOMAIN": "twinkly_area_state",
+      "CONNECTION_NETWORK_MAC": "mac", "format_mac": lambda value: value,
+      "slugify": lambda name: name.lower().replace(" ", "_"),
+      "pane_label": panes.pane_label}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), "light.py", "exec"), ns)
+UnavailableController = ns["UnavailableController"]
+
+
+class PlaceholderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verified_placeholder_retains_virtual_identity_and_never_controls(self):
+        entity = UnavailableController(identity("Lounge", "000000000001"), "offline")
+        self.assertEqual(entity._attr_unique_id, "000000000001_virtual")
+        self.assertEqual(entity.entity_id, "light.twinkly_lounge")
+        self.assertFalse(entity._attr_available)
+        self.assertEqual(entity._attr_extra_state_attributes["discovery_error"], "offline")
+        with self.assertRaisesRegex(RuntimeError, "Controller unavailable"):
+            await entity.async_turn_on()
+        with self.assertRaisesRegex(RuntimeError, "Controller unavailable"):
+            await entity.async_turn_off()
+
+    def test_pane_placeholder_retains_existing_unique_id_and_name(self):
+        entity = UnavailableController(identity("Presents", "000000000002", 3), "offline", 1)
+        self.assertEqual(entity._attr_unique_id, "000000000002_pane_2")
+        self.assertEqual(entity.entity_id, "light.twinkly_presents_medium")
+        self.assertEqual(entity._attr_supported_color_modes, {"rgb"})
+
+
+if __name__ == "__main__":
+    unittest.main()
