@@ -1317,6 +1317,34 @@ class UnavailableController(LightEntity):
         raise HomeAssistantError("Controller unavailable; check connectivity and rescan")
 
 
+class UnavailableCombinedBush(LightEntity):
+    """Preserve logical bush identity without retaining any playback targets."""
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_should_poll = False
+    _attr_available = False
+
+    def __init__(self, name, slug, records, unavailable_parts):
+        self._attr_unique_id = "combined_" + slug
+        self.entity_id = "light.twinkly_" + slug
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)}, name=name,
+            manufacturer="Twinkly", model="Combined bush")
+        self._attr_color_mode = ColorMode.RGBW if all(
+            record["width"] == 4 for record in records) else ColorMode.RGB
+        self._attr_supported_color_modes = {self._attr_color_mode}
+        self._attr_extra_state_attributes = {
+            "combined_3d_ready": False,
+            "discovery_error": "Both bush controllers must belong to verified groups",
+            "unverified_controllers": list(unavailable_parts)}
+
+    async def async_turn_on(self, **kwargs):
+        raise HomeAssistantError("Combined bush unavailable; check controllers and rescan")
+
+    async def async_turn_off(self, **kwargs):
+        raise HomeAssistantError("Combined bush unavailable; check controllers and rescan")
+
+
 class UnavailablePhysicalGroup(LightEntity):
     """Preserve a verified aggregate entity without constructing a playback group."""
     _attr_has_entity_name = True
@@ -1493,7 +1521,8 @@ async def async_setup_entry(hass,entry,async_add_entities):
     from .realtime import standalone_member
     from .discovery import (identity_record, read_identity_cache, duplicate_live_ips,
                             select_identities, report, observed_group_uid, group_record,
-                            read_group_cache, select_group_records, group_report)
+                            read_group_cache, select_group_records, group_report,
+                            COMBINED_BUSHES, resolve_combined_bush)
     from homeassistant.helpers.storage import Store
     selected=list(ctx["devices"])
     session=async_get_clientsession(hass)
@@ -1646,29 +1675,37 @@ async def async_setup_entry(hass,entry,async_add_entities):
                                                 observed_membership,selected,group_placeholders)
     ctx["virtual_groups"]=groups
     combined=[]
-    definitions=(
-        ("Front Left Bush","front_left_bush",({"front left top"},{"front left bottom"})),
-        ("Back Right Bush","back_right_bush",({"back bush top","backr bush top","back right bush top"},{"back bush bottom","backr bush bottom","back right bush bottom"})),
-    )
-    for name,slug,aliases in definitions:
-        matches=[[(g,m) for g in groups for m in g.members if " ".join(m["name"].casefold().split()) in names] for names in aliases]
-        if any(len(match)!=1 for match in matches):
-            _LOGGER.warning("%s: expected exactly one controller per half; found %s",name,[len(x) for x in matches])
+    bush_report=[]
+    owners={m["ip"]:(g,m) for g in groups for m in g.members}
+    for name,slug,aliases in COMBINED_BUSHES:
+        status,parts=resolve_combined_bush(selected,identities,managed,aliases)
+        missing=[part["name"] for part in parts if part["ip"] not in managed]
+        bush_report.append({"name":name,"entity_id":"light.twinkly_"+slug,
+                            "status":status,"unverified_controllers":missing,
+                            "placeholder":status=="unavailable"})
+        if status=="unavailable":
+            unavailable.append(UnavailableCombinedBush(name,slug,
+                [identities[part["ip"]] for part in parts],missing))
             continue
+        if status!="managed":
+            if status!="unconfigured":
+                _LOGGER.warning("%s: combined bush discovery %s",name,status)
+            continue
+        ordered=[owners[part["ip"]] for part in parts]
         targets=[]
-        for match in matches:
-            g,m=match[0]
+        for g,m in ordered:
             existing=next((members for owner,members in targets if owner is g),None)
             if existing is None:
                 targets.append((g,[m]))
             else:
                 existing.append(m)
-        entity=CombinedBush(name,slug,targets,[match[0] for match in matches])
+        entity=CombinedBush(name,slug,targets,ordered)
         entity.load_maps(data)
         for g,_ in targets:
             # Share notifications, but add the combined entity only once.
             g.entities.append(entity)
         combined.append(entity)
     ctx["combined_bushes"]=combined
+    ctx["discovery"]["combined_bushes"]=bush_report
     individual=[e for group in groups for e in group.entities if isinstance(e,(VirtualLight,PhysicalGroupLight))]
     async_add_entities(individual+combined+unavailable)
