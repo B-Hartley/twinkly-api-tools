@@ -39,6 +39,7 @@ def configured_twinkly_devices(entries):
     """Reuse HA's native Twinkly discovery/config entries; never scan LAN."""
     devices = []
     seen = set()
+    names = set()
     for entry in entries:
         data = getattr(entry, "data", {}) or {}
         ip = data.get("host") or data.get("ip_address") or data.get("ip")
@@ -55,14 +56,16 @@ def configured_twinkly_devices(entries):
         ip = str(address)
         if ip in seen:
             continue
-        name = str(getattr(entry, "title", "") or f"Twinkly {ip}")
+        name = str(getattr(entry, "title", "") or "").strip() or f"Twinkly {ip}"
+        # Even titles that already contain an IP must remain unique.
+        base = name
+        suffix = 1
+        while name.casefold() in names:
+            name = f"{base} {ip}" if suffix == 1 else f"{base} {ip} ({suffix})"
+            suffix += 1
         devices.append({"name": name, "ip": ip})
+        names.add(name.casefold())
         seen.add(ip)
-    # Native entries can occasionally have duplicated titles.
-    for index, device in enumerate(devices):
-        if any(other["name"].casefold() == device["name"].casefold()
-               for other in devices[:index]):
-            device["name"] += " " + device["ip"]
     return devices
 
 
@@ -93,9 +96,9 @@ class TwinklyAreaStateConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if user_input.get("manual_setup"):
                 return await self.async_step_manual()
             selected = user_input.get("selected_ips", [])
-            if isinstance(selected, list) and selected:
+            if isinstance(selected, list) and selected and all(isinstance(ip, str) for ip in selected):
                 picked = [d for d in devices if d["ip"] in selected]
-                if picked and len(picked) == len(set(selected)):
+                if picked and len(picked) == len(selected) == len(set(selected)):
                     return self.async_create_entry(
                         title="Twinkly Area Manager",
                         data={CONF_DEVICES_JSON: json.dumps(picked), CONF_INVENTORY_EXPLICIT: True})
@@ -119,7 +122,7 @@ class TwinklyAreaStateConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 devices = validate_devices(user_input[CONF_DEVICES_JSON])
-            except (ValueError, json.JSONDecodeError, KeyError):
+            except (ValueError, TypeError, KeyError):
                 errors["base"] = "invalid_devices"
             else:
                 return self.async_create_entry(
