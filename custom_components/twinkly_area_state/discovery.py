@@ -60,7 +60,7 @@ def select_identities(devices, cached, live):
 
 
 def report(devices, managed, problems, identities, live, placeholders, *,
-           checked_at, storage_error=False):
+           checked_at, storage_error=False, retryable=()):
     """Detached snapshot of the most recent discovery, not a heartbeat."""
     rows = []
     for device in devices:
@@ -75,7 +75,7 @@ def report(devices, managed, problems, identities, live, placeholders, *,
             row.update(status="unavailable", stage=stage, reason=reason,
                        identity_source=("live" if ip in live and ip in identities else
                                         "cached" if ip in identities else "unknown"),
-                       placeholder=ip in placeholders)
+                       placeholder=ip in placeholders, retryable=ip in retryable)
         if ip in identities:
             row["mac"] = identities[ip]["mac"]
         rows.append(row)

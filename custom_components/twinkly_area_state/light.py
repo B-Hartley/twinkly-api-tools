@@ -1511,6 +1511,7 @@ async def async_setup_entry(hass,entry,async_add_entities):
         observed_membership={}
         verified_groups={}
         problems={}
+        retryable=set()
         storage_error=False
         identity_store=Store(hass, 1, f"{DOMAIN}.identities.{entry.entry_id}")
         try:
@@ -1554,6 +1555,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
             except (ValueError,KeyError,TypeError,AttributeError,OSError,aiohttp.ClientError,asyncio.TimeoutError) as exc:
                 if communication_error(exc):
                     batch.fallback()
+                if stage=="gestalt" and (Group._transient_transport(exc) or
+                        isinstance(exc,(asyncio.TimeoutError,aiohttp.ClientConnectionError,OSError))):
+                    retryable.add(ip)
                 if stage=="identity":
                     # A responding address with invalid hardware metadata must
                     # not be presented as its former cached controller.
@@ -1635,7 +1639,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 storage_error=True
                 _LOGGER.exception("Twinkly identity cache could not be saved")
         ctx["discovery"]=report(selected,managed,problems,identities,live,placeholders,
-                                checked_at=time.time(),storage_error=storage_error)
+                                checked_at=time.time(),storage_error=storage_error,
+                                retryable=retryable)
+        ctx["discovery_retry_since"]=time.monotonic()
         ctx["discovery"]["groups"]=group_report(group_records,verified_groups,
                                                 observed_membership,selected,group_placeholders)
     ctx["virtual_groups"]=groups
