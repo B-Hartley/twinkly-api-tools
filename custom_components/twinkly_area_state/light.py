@@ -22,6 +22,9 @@ _LOGGER=logging.getLogger(__name__)
 MODE="/xled/v1/led/mode"
 
 class Group:
+    class AuthenticationRejected(HomeAssistantError):
+        """A direct controller response rejected the request's credentials."""
+
     def __init__(self,hass,members,lock,query,batch=None):
         self.hass=hass
         self.members=members
@@ -137,6 +140,17 @@ class Group:
             error=r.get("error")
             if communication_error(error) or self._transient_transport(error):
                 self._batch.fallback()
+            if error in ("HTTP 401", "HTTP 403", "Device code 1101"):
+                # Invalidate only the credential actually rejected, never a
+                # newer session. Cached brightness/catalogues may be stale.
+                mac=m["mac"]
+                token=kw.get("token")
+                if token is not None and self.tokens.get(mac)==token:
+                    self.tokens.pop(mac,None)
+                    self.expiry.pop(mac,None)
+                    self._native_level_pct=None
+                    self._movie_catalogue_cache=None
+                raise self.AuthenticationRejected(f"{m['name']}: {path}: {error}")
             if attempt<attempts and self._transient_transport(error):
                 _LOGGER.warning("%s: %s %s attempt %s/%s failed after %.1fs: %s; retrying",
                                 m["name"],method,path,attempt,attempts,
@@ -199,15 +213,28 @@ class Group:
                 # A fresh challenge for each attempt; never replay a verify request.
                 challenge=base64.b64encode(os.urandom(32)).decode()
                 d=await self.call(m,"/xled/v1/login",method="POST",payload={"challenge":challenge})
-                token=d["authentication_token"]
+                from math import isfinite
+                if not isinstance(d,dict):
+                    raise HomeAssistantError("Invalid authentication response")
+                token,answer=d.get("authentication_token"),d.get("challenge-response")
+                if not isinstance(token,str) or not token.strip() or not isinstance(answer,str) or not answer.strip():
+                    raise HomeAssistantError("Invalid authentication response")
+                try:
+                    raw=d.get("authentication_token_expires_in",14400)
+                    if isinstance(raw,bool):
+                        raise ValueError("Invalid lifetime")
+                    lifetime=float(raw)
+                except (ValueError,TypeError,OverflowError):
+                    raise HomeAssistantError("Invalid authentication lifetime") from None
+                if not isfinite(lifetime) or lifetime<=0:
+                    raise HomeAssistantError("Invalid authentication lifetime")
                 await self.call(m,"/xled/v1/verify",method="POST",token=token,
-                                payload={"challenge-response":d["challenge-response"]})
-                lifetime=float(d.get("authentication_token_expires_in",14400))
+                                payload={"challenge-response":answer})
                 self.tokens[mac]=token
-                self.expiry[mac]=time.monotonic()+max(1,lifetime-30)
+                self.expiry[mac]=time.monotonic()+lifetime-min(30,lifetime/2)
                 return
             except HomeAssistantError as exc:
-                if attempt==2 or not any(x in str(exc) for x in ("TimeoutError","ClientConnectionError","ClientOSError","ServerDisconnectedError","ConnectionResetError","HTTP 503","HTTP 502")):
+                if attempt==2 or not self._transient_transport(exc):
                     raise
                 _LOGGER.warning("%s: authentication attempt %s failed; retrying",m["name"],attempt+1)
                 await asyncio.sleep(.5*(attempt+1))
@@ -216,18 +243,29 @@ class Group:
         if m["mac"] not in self.tokens or time.monotonic()>=self.expiry.get(m["mac"],0):
             await self.login(m)
 
+    async def authenticated_read(self,m,path):
+        """Retry a rejected read once with a fresh authentication session."""
+        await self.ensure_login(m)
+        try:
+            return await self.call(m,path,token=self.tokens[m["mac"]])
+        except self.AuthenticationRejected:
+            await self.login(m)
+            return await self.call(m,path,token=self.tokens[m["mac"]])
+
+    async def authenticated_absolute_write(self,m,path,payload):
+        """Retry only a definite rejection, not an uncertain write/readback."""
+        await self.ensure_login(m)
+        try:
+            return await self._absolute_write(m,path,payload)
+        except self.AuthenticationRejected:
+            await self.login(m)
+            return await self._absolute_write(m,path,payload)
+
     async def validate_member(self,m):
         g=await self.call(m,"/xled/v1/gestalt")
         if str(g.get("mac","")).lower().replace(":","").replace("-","")!=m["mac"] or g.get("number_of_led")!=m["led_count"] or pixel_width(g)!=m["width"]:
             raise HomeAssistantError("Controller identity or pixel format changed")
-        await self.ensure_login(m)
-        try:
-            d=await self.call(m,"/xled/v1/application/group",token=self.tokens[m["mac"]])
-        except HomeAssistantError as exc:
-            if not any(x in str(exc) for x in ("HTTP 401","HTTP 403","Device code 1101")):
-                raise
-            await self.login(m)
-            d=await self.call(m,"/xled/v1/application/group",token=self.tokens[m["mac"]])
+        d=await self.authenticated_read(m,"/xled/v1/application/group")
         group=d["group"]
         if m["role"]=="none":
             if group.get("mode")!="none":
@@ -546,8 +584,7 @@ class Group:
 
     async def send_member(self,m,now):
         self.guard_wire()
-        if time.monotonic()>=self.expiry.get(m["mac"],0):
-            await self.login(m)
+        await self.ensure_login(m)
         on,brightness,rgbw=self.state[m["mac"]]
         r,g,b,w=(round(c*brightness/255) if on else 0 for c in rgbw)
         pixel=bytes((w,r,g,b) if m["width"]==4 else (r,g,b))
@@ -610,15 +647,7 @@ class Group:
                 await asyncio.sleep(.5*(attempt+1))
 
     async def member_mode(self,m,value):
-        if time.monotonic()>=self.expiry.get(m["mac"],0):
-            await self.login(m)
-        try:
-            await self._absolute_write(m,MODE,{"mode":value})
-        except HomeAssistantError as exc:
-            if "HTTP 401" not in str(exc) and "HTTP 403" not in str(exc):
-                raise
-            await self.login(m)
-            await self._absolute_write(m,MODE,{"mode":value})
+        await self.authenticated_absolute_write(m,MODE,{"mode":value})
 
     async def black_frames(self,duration):
         self.guard_wire()
@@ -676,15 +705,7 @@ class Group:
     async def refresh_movies(self):
         """Read only; match group movies by UUID, never by local numeric ID."""
         async def read_catalogue(m):
-            mac=m["mac"]
-            await self.ensure_login(m)
-            try:
-                data=await self.call(m,"/xled/v1/movies",token=self.tokens[mac])
-            except HomeAssistantError as exc:
-                if not any(x in str(exc) for x in ("HTTP 401","HTTP 403","Device code 1101")):
-                    raise
-                await self.login(m)
-                data=await self.call(m,"/xled/v1/movies",token=self.tokens[mac])
+            data=await self.authenticated_read(m,"/xled/v1/movies")
             catalogue={}
             for movie in data.get("movies",[]):
                 uid=movie.get("unique_id")
@@ -741,12 +762,16 @@ class Group:
                 e.async_write_ha_state()
 
     async def movie_current_path(self,m):
-        mac=m["mac"]
         for path in ("/xled/v1/movies/current","/xled/v1/led/movies/current"):
             try:
-                await self.call(m,path,token=self.tokens[mac])
+                await self.authenticated_read(m,path)
                 return path
-            except HomeAssistantError:
+            except self.AuthenticationRejected:
+                raise
+            except HomeAssistantError as exc:
+                if communication_error(exc) or self._transient_transport(exc):
+                    # Preserve the transport error for scheduler backoff/recovery.
+                    raise
                 continue
         raise HomeAssistantError(m["name"]+": movie selection endpoint unavailable")
 
@@ -755,7 +780,7 @@ class Group:
             return
         self._native_level_pct=None
         async def set_level(m):
-            await self._absolute_write(m,"/xled/v1/led/out/brightness",
+            await self.authenticated_absolute_write(m,"/xled/v1/led/out/brightness",
                 {"mode":"enabled","type":"A","value":value})
         await self.all_members(set_level)
         self._native_level_pct=value
