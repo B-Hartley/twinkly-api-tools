@@ -561,14 +561,18 @@ class Group:
             self._flourish_resilience = previous_resilience
             self.notify_registered()
 
-    async def recover_flourish(self, brightness=None):
+    async def recover_flourish(self, brightness=None, *, expected_recovery=None):
         async with self.lock:
+            if (expected_recovery is not None
+                    and getattr(self, "_flourish_recovery", None) is not expected_recovery):
+                return False
             return await self._restore_flourish_locked(brightness)
 
-    async def begin_flourish(self, expected, name, zones, palette, duration, brightness):
+    async def begin_flourish(self, expected, name, zones, palette, duration, brightness, *, expected_generation=None):
         """Own the existing RT stream only while the expected movie is playing."""
         async with self.lock:
-            if (self.native_effect != expected or not expected or self.active or self.error
+            if ((expected_generation is not None and self.control_generation() != expected_generation)
+                    or self.native_effect != expected or not expected or self.active or self.error
                     or getattr(self, "_flourish_recovery", None)):
                 return None
             self.guard()
@@ -904,6 +908,16 @@ class Group:
             self.cancel_flourish_recovery()
             await self._play_movie_locked(effect,brightness)
 
+    async def resume_movie(self,effect,brightness,*,expected_generation,still_requested=None):
+        """Resume only the unchanged off state left by daylight suspension."""
+        async with self.lock:
+            if (self.control_generation()!=expected_generation or self.native_effect
+                    or self.active or self.error or self.stream_release_reason()
+                    or getattr(self,"_flourish_recovery",None)
+                    or (still_requested is not None and not still_requested())):
+                return False
+            return await self._play_movie_locked(effect,brightness,still_requested=still_requested)
+
     async def _reconcile_native_locked(self):
         """Read actual playback after an uncertain write; never turn lights on."""
         await self.validate()
@@ -928,10 +942,11 @@ class Group:
         self.notify_registered()
         return True
 
-    async def scheduled_movie(self,expected,effect,brightness):
+    async def scheduled_movie(self,expected,effect,brightness,*,expected_generation=None):
         """Never revive an off group or overwrite a changed playback mode."""
         async with self.lock:
-            if not self.native_effect or self.native_effect!=expected or self.active or self.error:
+            if ((expected_generation is not None and self.control_generation()!=expected_generation)
+                    or not self.native_effect or self.native_effect!=expected or self.active or self.error):
                 return False
             self.guard()
             self._scheduled_read_resilience=True
@@ -956,9 +971,8 @@ class Group:
             finally:
                 self._scheduled_read_resilience=False
 
-    async def _play_movie_locked(self,effect,brightness):
+    async def _play_movie_locked(self,effect,brightness,*,still_requested=None):
         self.guard()
-        self.flourish_render=None
         await self.validate()
         await self.refresh_movies()
         effect=self.resolve_movie(effect,self.movies)
@@ -967,6 +981,10 @@ class Group:
         mac=self.master["mac"]
         paths={mac:await self.movie_current_path(self.master)}
         already_movie=bool(self.native_effect) and not self.active and not self.error
+        if still_requested is not None and not still_requested():
+            # Manual off can cancel the scheduler while read-only preflight waits.
+            return False
+        self.flourish_render=None
         self.claim_control()
         if self.active or self.error:
             await self.finish_idle()
@@ -992,35 +1010,59 @@ class Group:
         self.last_movie=effect
         self.native_brightness=brightness
         self.notify_registered()
+        return True
 
-    async def native_off(self, *, expected_recovery=None):
+    async def native_off(self, *, expected_recovery=None, expected_generation=None):
+        async with self.lock:
+            if (expected_generation is not None
+                    and (self.control_generation()!=expected_generation or self.active)):
+                return False
+            return await self._native_off_locked(expected_recovery)
+
+    async def _native_off_locked(self, expected_recovery=None):
+        self.guard()
+        pending = getattr(self, "_flourish_recovery", None)
+        if expected_recovery is not None:
+            if pending is not expected_recovery:
+                # A manual command superseded the scheduler's retry.
+                return False
+        else:
+            # An explicit off supersedes any automatic restoration.
+            self.cancel_flourish_recovery()
+        if self.native_effect is None and pending is None:
+            return False
+        previous_resilience = getattr(self, "_flourish_resilience", False)
+        if expected_recovery is not None:
+            self._flourish_resilience = True
+        try:
+            await self.validate()
+            await self.mode("off")
+            # An uncertain off still needs the existing owner's cleanup.
+            self.claim_control()
+            self.cancel_flourish_recovery()
+            self.error=False
+            self.native_effect=None
+            self.notify_registered()
+            return True
+        finally:
+            self._flourish_resilience = previous_resilience
+
+    async def turn_off(self):
+        """Choose the shutdown path after queued playback has released the lock."""
         async with self.lock:
             self.guard()
-            pending = getattr(self, "_flourish_recovery", None)
-            if expected_recovery is not None:
-                if pending is not expected_recovery:
-                    # A manual command superseded the scheduler's retry.
-                    return False
+            if self.active:
+                self.claim_control()
+                await self.finish_idle()
+            elif self.native_effect or getattr(self,"_flourish_recovery",None):
+                await self._native_off_locked()
             else:
-                # An explicit off supersedes any automatic restoration.
-                self.cancel_flourish_recovery()
-            if self.native_effect is None and pending is None:
-                return False
-            previous_resilience = getattr(self, "_flourish_resilience", False)
-            if expected_recovery is not None:
-                self._flourish_resilience = True
-            try:
-                await self.validate()
-                await self.mode("off")
-                # An uncertain off still needs the existing owner's cleanup.
+                # Even an already-off command supersedes a queued dusk resume.
                 self.claim_control()
                 self.cancel_flourish_recovery()
-                self.error=False
-                self.native_effect=None
-                self.notify_registered()
-                return True
-            finally:
-                self._flourish_resilience = previous_resilience
+                self.flourish_render=None
+                if self.error:
+                    await self.finish_idle()
 
     async def prepare_start(self):
         """Read-only preflight; do not change playback or brightness yet."""
@@ -1446,8 +1488,8 @@ class VirtualLight(LightEntity):
         if self.member["role"]=="none" and any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
             self.group.last_movie=None
     async def async_turn_off(self,**kwargs):
-        if self.member["role"]=="none" and self.group.native_effect:
-            await self.group.native_off()
+        if self.member["role"]=="none":
+            await self.group.turn_off()
         elif self.group.active or self.group.error:
             await self.group.update(self.member,False,{})
 
@@ -1672,10 +1714,7 @@ class PhysicalGroupLight(LightEntity):
         scheduler=getattr(self,"display_scheduler",None)
         if scheduler:
             scheduler.manual(self.entity_id,off=True)
-        if self.group.native_effect or getattr(self.group, "_flourish_recovery", None):
-            await self.group.native_off()
-        else:
-            await update_together([(self.group,self.group.members)],False,{})
+        await self.group.turn_off()
 
 
 async def async_setup_entry(hass,entry,async_add_entities):

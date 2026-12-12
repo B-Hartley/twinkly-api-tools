@@ -241,6 +241,7 @@ class DisplayScheduler:
             now, clock = self.now(), monotonic()
             for key, group in self.groups():
                 p, state = self.profile(key), self.state(key)
+                generation = group.control_generation()
                 blocked = self.daylight_blocked(key)
                 render = getattr(group, "flourish_render", None)
                 pending = getattr(group, "_flourish_recovery", None)
@@ -254,7 +255,7 @@ class DisplayScheduler:
                         # Once an off transition starts, finish it even if the
                         # daylight signal changes while a controller is offline.
                         if not state.get("recovery_shutdown") and blocked and in_hours and p.enabled:
-                            state["daylight_resume"] = pending[0]
+                            state["daylight_resume"] = (pending[0], generation)
                         if not in_hours or not p.enabled:
                             state.pop("daylight_resume", None)
                         state["recovery_shutdown"] = True
@@ -270,6 +271,8 @@ class DisplayScheduler:
                         state.pop("transport_failure_since", None)
                         if applied is False:
                             state.pop("daylight_resume", None)
+                        elif state.get("daylight_resume"):
+                            state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
                         state.update(mode="daylight" if blocked else "off", next=0,
                                      communication_failures=0, retry_at=0)
                         continue
@@ -277,11 +280,13 @@ class DisplayScheduler:
                         continue
                     level = pending[1] if clock < state["override"] else round(p.brightness(now)*255/100)
                     try:
-                        await group.recover_flourish(level)
+                        applied = await group.recover_flourish(level, expected_recovery=pending)
                     except Exception as exc:
                         _LOGGER.exception("Native movie recovery failed for %s", key)
                         self.record_failure(group, state, exc)
                     else:
+                        if applied is False:
+                            continue
                         state.pop("transport_failure_since", None)
                         state.update(mode="normal", next=monotonic()+p.movie_seconds,
                                      communication_failures=0, retry_at=0)
@@ -297,7 +302,7 @@ class DisplayScheduler:
                             await self._try_stop_house_flourish()
                         if blocked:
                             state["recovery_shutdown"] = True
-                            state["daylight_resume"] = render[-1][0]
+                            state["daylight_resume"] = (render[-1][0], generation)
                         try:
                             if blocked:
                                 ended = await group.end_flourish(state["custom"], level, restore=False, retry_off=True)
@@ -318,19 +323,26 @@ class DisplayScheduler:
                         state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
                         if blocked:
                             state["until"] = 0
+                            if state.get("daylight_resume"):
+                                state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
                     else:
                         state["mode"] = "flourish"
                     continue
                 if blocked and group.native_effect and p.enabled:
                     if clock < state.get("retry_at", 0):
                         continue
-                    state["daylight_resume"] = group.native_effect
+                    state["daylight_resume"] = (group.native_effect, generation)
                     try:
-                        await group.native_off()
+                        applied = await group.native_off(expected_generation=generation)
                     except Exception as exc:
                         _LOGGER.exception("Daylight shutdown failed for %s", key)
                         self.record_failure(group, state, exc)
                         continue
+                    if applied is False:
+                        state.pop("daylight_resume", None)
+                        continue
+                    if state.get("daylight_resume"):
+                        state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
                     state.pop("transport_failure_since", None)
                     state.update(until=0, next=0, mode="daylight", retry_at=0,
                                  communication_failures=0)
@@ -341,18 +353,28 @@ class DisplayScheduler:
                         and not group.error and state.get("daylight_resume")):
                     # Only resume a movie that this scheduler suspended, and only
                     # within the normal display day. Never revive an overnight shutdown.
-                    movie = state["daylight_resume"]
+                    resume = state["daylight_resume"]
+                    movie, suspended_generation = resume
                     if p.morning_start <= now.strftime("%H:%M") < p.evening_end:
                         if clock < state["next"]:
                             continue
                         try:
-                            await group.play_movie(movie, round(p.brightness(now)*255/100))
+                            applied = await group.resume_movie(movie, round(p.brightness(now)*255/100),
+                                                               expected_generation=suspended_generation,
+                                                               still_requested=lambda: state.get("daylight_resume") is resume)
                         except Exception:
                             _LOGGER.exception("Daylight movie resume failed for %s", key)
-                            state["next"] = monotonic()+60
+                            if state.get("daylight_resume") is resume:
+                                # A failed activation may have claimed control.
+                                # Retain only this attempt, never a manual off.
+                                state["daylight_resume"] = (movie, group.control_generation())
+                                state["next"] = monotonic()+60
+                            continue
+                        if state.get("daylight_resume") is not resume:
                             continue
                         state.pop("daylight_resume", None)
-                        state.update(mode="normal", next=clock+p.movie_seconds)
+                        if applied:
+                            state.update(mode="normal", next=clock+p.movie_seconds)
                         continue
                     state.pop("daylight_resume", None)
                 if not p.enabled or not group.native_effect or group.active or group.error:
@@ -377,7 +399,7 @@ class DisplayScheduler:
                         duration = min(DURATIONS[name], state["until"]-clock)
                         previous_level = group.native_brightness
                         try:
-                            token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100))
+                            token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100), expected_generation=generation)
                         except Exception as exc:
                             _LOGGER.exception("Custom flourish failed for %s", key)
                             state.update(until=0, next=monotonic()+60)
@@ -400,7 +422,7 @@ class DisplayScheduler:
                 brightness = group.native_brightness if not exciting and clock < state["override"] else round(level * 255 / 100)
                 try:
                     # Group method rechecks state inside the controller lock.
-                    applied = await group.scheduled_movie(current, effect, brightness)
+                    applied = await group.scheduled_movie(current, effect, brightness, expected_generation=generation)
                     if applied or not getattr(group, "_native_reconcile_required", False):
                         state.pop("transport_failure_since", None)
                         state.update(retry_at=0, communication_failures=0)

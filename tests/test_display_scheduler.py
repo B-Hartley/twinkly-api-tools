@@ -5,7 +5,7 @@ import sys
 import types
 import unittest
 from datetime import datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "custom_components/twinkly_area_state"
 PACKAGE = "_display_scheduler_test"
@@ -21,7 +21,7 @@ def group(key, effect="Movie: A"):
                                    _attr_unique_id="physical_group_" + key)
     return types.SimpleNamespace(entities=[entity], members=[1, 2],
                                  native_effect=effect, active=False, error=False,
-                                 native_brightness=80,
+                                 native_brightness=80, control_generation=Mock(return_value=0),
                                  movies={"Movie: A": 1, "Movie: B": 2},
                                  scheduled_movie=AsyncMock(return_value=True))
 
@@ -41,7 +41,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_playing_groups_are_updated(self):
         await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0)
         self.back.scheduled_movie.assert_not_awaited()
         self.front.native_effect = None
         self.front.scheduled_movie.reset_mock()
@@ -61,7 +61,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_override_and_off(self):
         self.scheduler.manual(self.key, brightness=True)
         await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 80)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 80, expected_generation=0)
         self.scheduler.manual(self.key, off=True)
         self.assertEqual(self.scheduler.state(self.key)["override"], 0)
         self.assertEqual(self.scheduler.state(self.key)["until"], 0)
@@ -70,11 +70,11 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100):
             self.assertTrue(await self.scheduler.flourish())
             await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 255)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 255, expected_generation=0)
         self.front.scheduled_movie.reset_mock()
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=221):
             await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0)
         self.back.scheduled_movie.assert_not_awaited()
 
     async def test_independent_profiles(self):
@@ -82,38 +82,39 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.profiles["light.twinkly_conservatory"] = DisplayProfile(
             evening_max=60, evening_min=30, movies=("Movie: B",))
         await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191)
-        self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0)
+        self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128, expected_generation=0)
 
     async def test_daylight_resume_and_manual_off(self):
-        async def off():
+        async def off(*, expected_generation):
             self.front.native_effect = None
-        async def play(movie, level):
+        async def play(movie, level, *, expected_generation, still_requested):
             self.front.native_effect = movie
+            return True
         self.front.native_off = AsyncMock(side_effect=off)
-        self.front.play_movie = AsyncMock(side_effect=play)
+        self.front.resume_movie = AsyncMock(side_effect=play)
         with patch.object(self.scheduler, "daylight_blocked", return_value=True):
             await self.scheduler.tick()
-        self.front.native_off.assert_awaited_once()
+        self.front.native_off.assert_awaited_once_with(expected_generation=0)
         self.assertIsNone(self.front.native_effect)
         with patch.object(self.scheduler, "daylight_blocked", return_value=False):
             await self.scheduler.tick()
-        self.front.play_movie.assert_awaited_once_with("Movie: A", 191)
+        self.front.resume_movie.assert_awaited_once_with("Movie: A", 191, expected_generation=0, still_requested=ANY)
         with patch.object(self.scheduler, "daylight_blocked", return_value=True):
             await self.scheduler.tick()
         self.scheduler.manual(self.key, off=True)
-        self.front.play_movie.reset_mock()
+        self.front.resume_movie.reset_mock()
         with patch.object(self.scheduler, "daylight_blocked", return_value=False):
             await self.scheduler.tick()
-        self.front.play_movie.assert_not_awaited()
+        self.front.resume_movie.assert_not_awaited()
 
     async def test_daylight_does_not_resume_after_hours(self):
         self.front.native_effect = None
-        self.front.play_movie = AsyncMock()
-        self.scheduler.state(self.key)["daylight_resume"] = "Movie: A"
+        self.front.resume_movie = AsyncMock()
+        self.scheduler.state(self.key)["daylight_resume"] = ("Movie: A", 0)
         self.scheduler.now = lambda: datetime(2026, 12, 3, 23)
         await self.scheduler.tick()
-        self.front.play_movie.assert_not_awaited()
+        self.front.resume_movie.assert_not_awaited()
         self.assertNotIn("daylight_resume", self.scheduler.state(self.key))
 
 
@@ -194,20 +195,20 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_daylight_resume_retries_without_blocking_other_display(self):
         self.front.native_effect = None
         self.back.native_effect = "Movie: A"
-        self.front.play_movie = AsyncMock(side_effect=[RuntimeError("timeout"), None])
+        self.front.resume_movie = AsyncMock(side_effect=[RuntimeError("timeout"), True])
         state = self.scheduler.state(self.key)
-        state["daylight_resume"] = "Movie: A"
+        state["daylight_resume"] = ("Movie: A", 0)
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100):
             with self.assertLogs(level="ERROR"):
                 await self.scheduler.tick()
-        self.assertEqual(state["daylight_resume"], "Movie: A")
+        self.assertEqual(state["daylight_resume"], ("Movie: A", 0))
         self.back.scheduled_movie.assert_awaited()
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=159):
             await self.scheduler.tick()
-        self.assertEqual(self.front.play_movie.await_count, 1)
+        self.assertEqual(self.front.resume_movie.await_count, 1)
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=160):
             await self.scheduler.tick()
-        self.assertEqual(self.front.play_movie.await_count, 2)
+        self.assertEqual(self.front.resume_movie.await_count, 2)
         self.assertNotIn("daylight_resume", state)
 
     async def test_dusk_dwell_and_asymmetric_confirmation(self):
@@ -244,8 +245,9 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_flourish_retry_restores_without_native_effect(self):
         self.front.native_effect=None
-        self.front._flourish_recovery=("Movie: A",80)
-        async def recover(level):
+        pending=self.front._flourish_recovery=("Movie: A",80)
+        async def recover(level, *, expected_recovery):
+            self.assertIs(expected_recovery, pending)
             self.front._flourish_recovery=None
             self.front.native_effect="Movie: A"
             return True
@@ -258,7 +260,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.back.scheduled_movie.assert_awaited()
         with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
             await self.scheduler.tick()
-        self.front.recover_flourish.assert_awaited_once_with(191)
+        self.front.recover_flourish.assert_awaited_once_with(191, expected_recovery=pending)
         self.assertEqual(self.scheduler.state(self.key)["mode"],"normal")
 
     async def test_failed_flourish_not_restored_after_hours(self):
@@ -342,7 +344,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.front._flourish_recovery = None
             return True
         self.front.native_off = AsyncMock(side_effect=off)
-        self.front.play_movie = AsyncMock()
+        self.front.resume_movie = AsyncMock()
         self.back.native_effect = "Movie: A"
         for clock, blocked, count in [(100,True,1),(105,False,1),(115,False,2),(120,False,2)]:
             with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
@@ -350,7 +352,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                     await self.scheduler.tick()
             self.assertEqual(self.front.native_off.await_count,count)
         self.front.recover_flourish.assert_not_awaited()
-        self.front.play_movie.assert_awaited_once_with("Movie: A",191)
+        self.front.resume_movie.assert_awaited_once_with("Movie: A",191, expected_generation=0, still_requested=ANY)
         self.assertEqual(self.back.scheduled_movie.await_count,4)
         self.assertNotIn("recovery_shutdown",self.scheduler.state(self.key))
 
@@ -364,7 +366,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.front._flourish_recovery = None
             return True
         self.front.native_off = AsyncMock(side_effect=off)
-        self.front.play_movie = AsyncMock()
+        self.front.resume_movie = AsyncMock()
         for clock, hour, blocked in [(100,23,False),(115,6,True),(120,6,False)]:
             self.scheduler.now = lambda: datetime(2026,12,3,hour)
             with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
@@ -373,7 +375,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.front.native_off.assert_awaited_with(expected_recovery=pending)
         self.assertEqual(self.front.native_off.await_count,2)
         self.front.recover_flourish.assert_not_awaited()
-        self.front.play_movie.assert_not_awaited()
+        self.front.resume_movie.assert_not_awaited()
 
     async def test_failed_daylight_flourish_end_retains_shutdown_request(self):
         token=object()
@@ -409,7 +411,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             self.front.active=False
             return False
         self.front.end_flourish=AsyncMock(side_effect=end)
-        self.front.play_movie=AsyncMock()
+        self.front.resume_movie=AsyncMock()
         self.scheduler.state(self.key).update(custom=token,custom_end=200,until=200,custom_previous_level=80)
         with patch.object(self.scheduler,"daylight_blocked",side_effect=lambda key:key==self.key):
             with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
@@ -417,4 +419,4 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("daylight_resume",self.scheduler.state(self.key))
         with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
             await self.scheduler.tick()
-        self.front.play_movie.assert_not_awaited()
+        self.front.resume_movie.assert_not_awaited()
