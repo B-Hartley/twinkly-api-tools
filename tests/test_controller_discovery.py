@@ -108,7 +108,7 @@ class IdentityTests(unittest.TestCase):
 # Execute only the relevant class definitions, without importing Home Assistant.
 tree = ast.parse((ROOT / "light.py").read_text(encoding="utf-8"))
 nodes = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))
-         and node.name in ("UnavailableController", "UnavailablePhysicalGroup", "controller_slug")]
+         and node.name in ("UnavailableController", "UnavailablePhysicalGroup", "UnavailableCombinedBush", "controller_slug")]
 panes_spec = importlib.util.spec_from_file_location("discovery_test_panes", ROOT / "panes.py")
 panes = importlib.util.module_from_spec(panes_spec)
 panes_spec.loader.exec_module(panes)
@@ -120,6 +120,7 @@ ns = {"LightEntity": type("LightEntity", (), {}),
       "pane_label": panes.pane_label}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), "light.py", "exec"), ns)
 UnavailableController = ns["UnavailableController"]
+UnavailableCombinedBush = ns["UnavailableCombinedBush"]
 UnavailablePhysicalGroup = ns["UnavailablePhysicalGroup"]
 
 
@@ -242,6 +243,87 @@ class PhysicalGroupPlaceholderTests(unittest.IsolatedAsyncioTestCase):
             await entity.async_turn_on()
         with self.assertRaisesRegex(RuntimeError, "Physical group unavailable"):
             await entity.async_turn_off()
+
+
+class CombinedBushTests(unittest.TestCase):
+    def setUp(self):
+        self.top = device("BackR Bush Top", "192.0.2.1")
+        self.bottom = device("Back Right Bush Bottom", "192.0.2.2")
+        self.devices = [self.bottom, self.top]
+        self.identities = {
+            self.top["ip"]: identity(self.top["name"], "000000000001"),
+            self.bottom["ip"]: identity(self.bottom["name"], "000000000002", 3),
+        }
+        self.managed = dict(self.identities)
+        self.aliases = discovery.COMBINED_BUSHES[1][2]
+
+    def resolve(self):
+        return discovery.resolve_combined_bush(
+            self.devices, self.identities, self.managed, self.aliases)
+
+    def test_verified_parts_are_returned_in_top_bottom_order(self):
+        self.assertEqual(self.resolve(), ("managed", [self.top, self.bottom]))
+
+    def test_offline_half_retains_unavailable_pair(self):
+        self.managed.pop(self.bottom["ip"])
+        self.assertEqual(self.resolve(), ("unavailable", [self.top, self.bottom]))
+
+    def test_both_offline_halves_retain_unavailable_pair(self):
+        self.managed.clear()
+        self.assertEqual(self.resolve(), ("unavailable", [self.top, self.bottom]))
+
+    def test_duplicate_alias_even_when_offline_blocks_playback(self):
+        self.devices.append(device("Back Bush Top", "192.0.2.3"))
+        self.assertEqual(self.resolve(), ("ambiguous", []))
+
+    def test_removed_half_does_not_create_placeholder(self):
+        self.devices.remove(self.bottom)
+        self.assertEqual(self.resolve(), ("unconfigured", []))
+
+    def test_unknown_hardware_does_not_create_placeholder(self):
+        self.identities.pop(self.bottom["ip"])
+        self.managed.pop(self.bottom["ip"])
+        self.assertEqual(self.resolve(), ("unverified", [self.top, self.bottom]))
+
+    def test_duplicate_mac_does_not_create_placeholder(self):
+        self.identities[self.bottom["ip"]] = dict(
+            self.identities[self.bottom["ip"]], mac="000000000001")
+        self.assertEqual(self.resolve()[0], "unverified")
+
+    def test_inconsistent_managed_identity_is_rejected(self):
+        self.managed[self.bottom["ip"]] = dict(
+            self.identities[self.bottom["ip"]], mac="000000000099")
+        self.assertEqual(self.resolve()[0], "unverified")
+
+    def test_front_aliases_are_separate_from_back(self):
+        self.assertEqual(discovery.resolve_combined_bush(
+            self.devices, self.identities, self.managed,
+            discovery.COMBINED_BUSHES[0][2]), ("unconfigured", []))
+
+
+class CombinedBushPlaceholderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_placeholder_preserves_entity_without_targets(self):
+        entity = UnavailableCombinedBush("Back Right Bush", "back_right_bush",
+            [identity("Top", "000000000001"), identity("Bottom", "000000000002", 3)],
+            ["Bottom"])
+        self.assertEqual(entity.entity_id, "light.twinkly_back_right_bush")
+        self.assertEqual(entity._attr_unique_id, "combined_back_right_bush")
+        self.assertFalse(entity._attr_available)
+        self.assertEqual(entity._attr_supported_color_modes, {"rgb"})
+        self.assertEqual(entity._attr_extra_state_attributes["unverified_controllers"], ["Bottom"])
+        self.assertFalse(hasattr(entity, "targets"))
+        self.assertFalse(hasattr(entity, "parts"))
+        with self.assertRaisesRegex(RuntimeError, "Combined bush unavailable"):
+            await entity.async_turn_on()
+        with self.assertRaisesRegex(RuntimeError, "Combined bush unavailable"):
+            await entity.async_turn_off()
+
+    def test_rgbw_placeholder_preserves_colour_mode(self):
+        entity = UnavailableCombinedBush("Front Left Bush", "front_left_bush",
+            [identity("Top", "000000000001"), identity("Bottom", "000000000002")],
+            ["Top", "Bottom"])
+        self.assertEqual(entity._attr_supported_color_modes, {"rgbw"})
+        self.assertFalse(entity._attr_extra_state_attributes["combined_3d_ready"])
 
 
 if __name__ == "__main__":
