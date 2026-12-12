@@ -1287,6 +1287,36 @@ class VirtualLight(LightEntity):
         elif self.group.active or self.group.error:
             await self.group.update(self.member,False,{})
 
+class UnavailableController(LightEntity):
+    """Keep verified entity identities visible without allowing any device writes."""
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_available = False
+
+    def __init__(self, member, reason, index=None):
+        self._attr_name = None if index is None else pane_label(member["name"], index)
+        self._attr_unique_id = member["mac"] + ("_virtual" if index is None else f"_pane_{index+1}")
+        stem = controller_slug(member["name"])
+        if index is not None:
+            if stem == "front_right_bush":
+                stem = "front_right"
+            stem += "_" + slugify(self._attr_name)
+        self.entity_id = "light.twinkly_" + stem
+        self._attr_color_mode = ColorMode.RGBW if member["width"] == 4 else ColorMode.RGB
+        self._attr_supported_color_modes = {self._attr_color_mode}
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, member["mac"])},
+            connections={(CONNECTION_NETWORK_MAC, format_mac(member["mac"]))},
+            name=member["name"], manufacturer="Twinkly")
+        self._attr_extra_state_attributes = {"discovery_error": reason}
+
+    async def async_turn_on(self, **kwargs):
+        raise HomeAssistantError("Controller unavailable; check connectivity and rescan")
+
+    async def async_turn_off(self, **kwargs):
+        raise HomeAssistantError("Controller unavailable; check connectivity and rescan")
+
+
 class PaneLight(VirtualLight):
     _attr_supported_features=LightEntityFeature(0)
 
@@ -1435,6 +1465,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
     from .realtime import basic_group_members
     ctx=hass.data[DOMAIN][entry.entry_id]
     from .realtime import standalone_member
+    from .discovery import (identity_record, read_identity_cache, duplicate_live_ips,
+                            select_identities, report)
+    from homeassistant.helpers.storage import Store
     selected=list(ctx["devices"])
     session=async_get_clientsession(hass)
     async def read(m,path,**kw):
@@ -1443,18 +1476,37 @@ async def async_setup_entry(hass,entry,async_add_entities):
             raise ValueError(f"{m['name']}: {path}: {reply.get('error')}")
         return reply["data"]
     groups=[]
+    unavailable=[]
     async with ctx["lock"]:
         observations={}
         auth={}
+        live={}
+        problems={}
+        storage_error=False
+        identity_store=Store(hass, 1, f"{DOMAIN}.identities.{entry.entry_id}")
+        try:
+            cached=read_identity_cache(await identity_store.async_load(), selected)
+        except Exception:
+            storage_error=True
+            cached={}
+            _LOGGER.exception("Twinkly identity cache could not be loaded")
         batch=ctx["controller_batch"]
         async def discover(m):
+            ip=m["ip"]
+            stage="gestalt"
             try:
                 gestalt=await read(m,"/xled/v1/gestalt")
+                stage="identity"
+                # The standalone helper validates hardware fields without
+                # accepting any claim about actual group membership.
+                live[ip]=identity_record(standalone_member(m,gestalt,{"mode":"none"}))
+                stage="authentication"
                 login=await read(m,"/xled/v1/login",method="POST",
                     payload={"challenge":base64.b64encode(os.urandom(32)).decode()})
                 token=login["authentication_token"]
                 await read(m,"/xled/v1/verify",method="POST",token=token,
                     payload={"challenge-response":login["challenge-response"]})
+                stage="group"
                 group=(await read(m,"/xled/v1/application/group",token=token))["group"]
                 auth[m["ip"]]=(token,time.monotonic()+max(1,float(login.get("authentication_token_expires_in",14400))-30))
                 if group.get("mode") in ("master","slave"):
@@ -1462,17 +1514,35 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 if group.get("mode")=="none":
                     member=standalone_member(m,gestalt,group)
                     return "standalone:"+member["mac"],(m,gestalt,group)
+                problems[ip]=("group", "Unsupported controller group role")
                 _LOGGER.warning("%s: unsupported group role %s",m["name"],group.get("mode"))
-            except (ValueError,KeyError,TypeError, OSError) as exc:
+            except (ValueError,KeyError,TypeError,AttributeError,OSError,aiohttp.ClientError,asyncio.TimeoutError) as exc:
                 if communication_error(exc):
                     batch.fallback()
+                if stage=="identity":
+                    # A responding address with invalid hardware metadata must
+                    # not be presented as its former cached controller.
+                    cached.pop(ip,None)
+                reason={"gestalt":"Controller status request failed",
+                        "identity":"Controller identity or LED format invalid",
+                        "authentication":"Controller authentication failed",
+                        "group":"Controller group query failed"}[stage]
+                problems[ip]=(stage,reason)
                 _LOGGER.warning("%s: virtual light discovery skipped: %s",m["name"],exc)
         for result in await batch.run(selected,discover):
             if result is not None:
                 uid,item=result
                 observations.setdefault(uid,[]).append(item)
+        duplicates=duplicate_live_ips(live)
+        for ip in duplicates:
+            problems[ip]=("identity","Duplicate live MAC address")
+        identities=select_identities(selected,cached,live)
         data=await ctx["store"].async_load() or {}
         for uid,items in observations.items():
+            if any(m["ip"] in duplicates for m,_,_ in items):
+                for m,_,_ in items:
+                    problems.setdefault(m["ip"],("group","Group contains duplicate controller identity"))
+                continue
             try:
                 members=[standalone_member(*items[0])] if uid.startswith("standalone:") else basic_group_members(items)
                 group=Group(hass,members,ctx["lock"],query,batch)
@@ -1498,7 +1568,29 @@ async def async_setup_entry(hass,entry,async_add_entities):
                     _LOGGER.warning("Movie catalogue unavailable for %s: %s",uid,exc)
                 groups.append(group)
             except (ValueError,KeyError,TypeError,StopIteration) as exc:
+                for m,_,_ in items:
+                    problems.setdefault(m["ip"],("group","Controller group incomplete or invalid"))
                 _LOGGER.warning("Virtual group %s not created: %s; discovered %s",uid,exc,[(m["name"],g.get("mode"),g.get("offset"),g.get("size"),hw.get("number_of_led")) for m,hw,g in items])
+        managed={m["ip"]:m for group in groups for m in group.members}
+        placeholders=set()
+        for device in selected:
+            ip=device["ip"]
+            if ip in managed or ip not in identities:
+                continue
+            member=identities[ip]
+            reason=problems.get(ip,("group","Controller group incomplete or unavailable"))[1]
+            unavailable.append(UnavailableController(member,reason))
+            unavailable.extend(UnavailableController(member,reason,i) for i in range(
+                DEFAULTS.get(" ".join(member["name"].casefold().split()),0)))
+            placeholders.add(ip)
+        if not storage_error and identities != cached:
+            try:
+                await identity_store.async_save({"identities":identities})
+            except Exception:
+                storage_error=True
+                _LOGGER.exception("Twinkly identity cache could not be saved")
+        ctx["discovery"]=report(selected,managed,problems,identities,live,placeholders,
+                                checked_at=time.time(),storage_error=storage_error)
     ctx["virtual_groups"]=groups
     combined=[]
     definitions=(
@@ -1526,4 +1618,4 @@ async def async_setup_entry(hass,entry,async_add_entities):
         combined.append(entity)
     ctx["combined_bushes"]=combined
     individual=[e for group in groups for e in group.entities if isinstance(e,(VirtualLight,PhysicalGroupLight))]
-    async_add_entities(individual+combined)
+    async_add_entities(individual+combined+unavailable)
