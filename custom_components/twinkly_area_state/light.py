@@ -430,10 +430,16 @@ class Group:
         return (getattr(self,"_stream_topology_changed",None)
                 or getattr(self,"_stream_release_reason",None))
 
+    def control_generation(self):
+        return getattr(self,"_control_generation",0)
+
     def claim_control(self):
-        """New explicit ownership, after successful preflight."""
+        """New ownership after preflight; old sessions must never reclaim it."""
         self.guard_topology()
+        self._control_generation=self.control_generation()+1
         self._stream_release_reason=None
+        self.hold_idle=False
+        return self._control_generation
 
     async def finish_idle(self,value="off"):
         """Commit local stop before attempting physical shutdown, under lock."""
@@ -1005,6 +1011,7 @@ class Group:
                 self._flourish_resilience = True
             try:
                 await self.validate()
+                self.claim_control()
                 await self.mode("off")
                 self.cancel_flourish_recovery()
                 self.error=False
@@ -1083,6 +1090,8 @@ class Group:
                     activation_attempted=True
                     await self.activate_start(previous)
                     await self.mode("rt")
+                else:
+                    self.claim_control()
                 if self.any_on():
                     await self.send()
             except BaseException:
@@ -1217,6 +1226,8 @@ async def update_together(targets,on,kwargs,combined=False):
         for group,_ in changes:
             group.cancel_flourish_recovery()
             group.flourish_render=None
+            if group not in starting:
+                group.claim_control()
         old=[(g,{k:(g.state[k],g.effects[k],k in g.combined_selected) for k in values}) for g,values in changes]
         old_panes=[(g,g.pane_overrides.copy()) for g,_ in changes]
         old_chase=[(g,g.chase_started) for g,_ in changes]

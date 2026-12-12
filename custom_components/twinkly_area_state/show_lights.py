@@ -36,6 +36,7 @@ class ShowLights:
         self.entities = entities
         self.groups = []
         self._owned = set()
+        self._generations = {}
         self._retained = {}
         self._movies = {}
         self._paths = {}
@@ -61,9 +62,20 @@ class ShowLights:
                 await stack.enter_async_context(locks[key])
             yield
 
+    def owns(self, group):
+        return (group in self._owned
+                and self._generations.get(group) == group.control_generation()
+                and not group.stream_release_reason())
+
+    def _forget(self, group):
+        self._owned.discard(group)
+        self._generations.pop(group,None)
+        self._retained.pop(group,None)
+        self._display_snapshot.pop(group,None)
+
     async def prepare(self, plan):
-        if self._prepared:
-            raise HomeAssistantError("Show lights are already prepared")
+        if self._prepared or self._owned:
+            raise HomeAssistantError("Release the previous show lighting session first")
         for target in plan["targets"]:
             if target not in self.entities:
                 raise HomeAssistantError("Show light not registered: " + target)
@@ -131,9 +143,9 @@ class ShowLights:
                     self._display_snapshot = {
                         group: self._snapshot_display(group) for group in self.groups
                     }
-                self._owned.update(self.groups)
                 for group in self.groups:
-                    group.claim_control()
+                    self._generations[group] = group.claim_control()
+                    self._owned.add(group)
                     group.cancel_flourish_recovery()
                     group.flourish_render = None
                     self._detach(group)
@@ -173,7 +185,7 @@ class ShowLights:
         if not self._prepared or set(self.groups) != self._owned:
             raise HomeAssistantError("Prepared lighting session was released; prepare again")
         for group in self.groups:
-            if (not group.active or group.error or not group.hold_idle or
+            if (not self.owns(group) or not group.active or group.error or not group.hold_idle or
                     group.native_effect or not group.task or group.task.done() or group.any_on()):
                 raise HomeAssistantError("Prepared lighting stream changed; prepare again")
             if any(group.expiry.get(member["mac"], 0) < time.monotonic() + duration + 15
@@ -195,7 +207,7 @@ class ShowLights:
             async with self._locked():
                 self.check_ready(prepared.score.duration_ms / 1000)
                 transport = OrchestraTransport(
-                    self.groups, prepared, lambda group: group in self._owned
+                    self.groups, prepared, lambda group: self.owns(group)
                     and self._prepared and group.task is None and group.hold_idle)
                 tasks = [group.task for group in self.groups]
                 for group in self.groups:
@@ -220,8 +232,9 @@ class ShowLights:
         async with self._locked():
             try:
                 for group in tuple(self._owned):
-                    if group.stream_release_reason():
+                    if not self.owns(group):
                         await self._stop_group(group)
+                        self._forget(group)
                         unrestorable_groups += 1
                         continue
                     group.guard()
@@ -262,6 +275,7 @@ class ShowLights:
                     restored_groups += 1
                 # Hand ownership back only after every restore succeeds.
                 self._owned.clear()
+                self._generations.clear()
                 self._retained.clear()
                 self._display_snapshot.clear()
                 self._prepared = False
@@ -473,7 +487,7 @@ class ShowLights:
         async with self._locked():
             try:
                 drafts, movies = self._compile_scene(cues, brightness_pct)
-                if not (set(drafts) | set(movies)).issubset(self._owned):
+                if any(not self.owns(group) for group in set(drafts) | set(movies)):
                     raise HomeAssistantError("Show no longer owns its lighting group")
                 for group, draft in drafts.items():
                     if group in movies:
@@ -534,6 +548,10 @@ class ShowLights:
         group.error = False
 
     async def _stop_group(self, group):
+        if self._generations.get(group) != group.control_generation():
+            # Another local command has taken ownership. Do not even mutate
+            # its state, stop its worker or close its sockets.
+            return False
         reason = group.stream_release_reason()
         if reason:
             # Recovery already relinquished ownership. Do not switch off
@@ -561,25 +579,33 @@ class ShowLights:
                 _LOGGER.error("Could not switch off a Christmas show group: %s", result)
                 errors.append(result)
             else:
-                self._owned.discard(group)
+                self._forget(group)
         if errors and raise_errors:
             raise errors[0]
 
     async def finish(self, keep_movie=True):
         async with self._locked():
-            keep = {group for group in self._owned if keep_movie and group.native_effect and not group.active}
-            await _complete([self._stop_group(group) for group in self._owned - keep])
-            self._owned = keep
+            keep = {group for group in self._owned if self.owns(group)
+                    and keep_movie and group.native_effect and not group.active}
+            stopping = list(self._owned - keep)
+            self._prepared = False
+            results = await asyncio.gather(*(self._stop_group(group) for group in stopping),
+                                           return_exceptions=True)
+            for group,result in zip(stopping,results):
+                if not isinstance(result,BaseException):
+                    self._forget(group)
             self._retained = {group: group.native_effect for group in keep}
             for group in keep:
                 group.hold_idle = False
-            self._prepared = False
+            for result in results:
+                if isinstance(result,BaseException):
+                    raise result
 
     async def stop(self):
         async with self._locked():
             # A later manual lighting choice releases a completed finale. Do
             # not turn that replacement scene off when stopping the old show.
-            for group, effect in self._retained.items():
-                if group.active or group.native_effect != effect:
-                    self._owned.discard(group)
+            for group, effect in tuple(self._retained.items()):
+                if not self.owns(group) or group.active or group.native_effect != effect:
+                    self._forget(group)
             await self._stop_locked(raise_errors=True)

@@ -367,6 +367,80 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.group.shutdown.assert_not_awaited()
         self.group.mode.assert_not_awaited()
 
+    async def test_same_movie_reselected_manually_is_not_stopped_by_old_finale(self):
+        await self.prepare()
+        await self.player.apply([{"targets":["light.front"],"stored_movie":True}],20)
+        await self.player.finish()
+        selected=self.group.native_effect
+        self.group.claim_control()
+        self.group.native_effect=selected
+        await self.player.stop()
+        self.group.shutdown.assert_not_awaited()
+        self.assertEqual(self.group.native_effect,selected)
+        self.assertFalse(self.player._owned)
+        self.assertFalse(self.player._generations)
+
+    async def test_manual_scene_invalidates_ready_and_cleanup_does_not_touch_new_worker(self):
+        await self.prepare()
+        task=self.group.task
+        self.group.claim_control()
+        self.group.state["1"]=(True,99,(1,2,3,0))
+        with self.assertRaisesRegex(RuntimeError,"stream changed"):
+            self.player.check_ready()
+        await self.player.stop()
+        self.assertIs(self.group.task,task)
+        self.assertTrue(self.group.active)
+        self.assertEqual(self.group.state["1"],(True,99,(1,2,3,0)))
+        self.group.shutdown.assert_not_awaited()
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+        self.group.task=None
+
+    async def test_stale_cue_cannot_write_or_stop_new_scene(self):
+        await self.prepare()
+        task=self.group.task
+        self.group.claim_control()
+        with self.assertRaisesRegex(RuntimeError,"no longer owns"):
+            await self.player.apply([{"targets":["light.front"],"stored_movie":True}],20)
+        self.group.send.assert_not_awaited()
+        self.group.mode.assert_not_awaited()
+        self.group.shutdown.assert_not_awaited()
+        self.assertIs(self.group.task,task)
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+        self.group.task=None
+
+    async def test_old_symphony_does_not_restore_over_new_owner(self):
+        await self.prepare()
+        task=self.group.task
+        self.player._display_snapshot[self.group]={"kind":"movie","movie":"Movie: Snow","brightness":100}
+        self.group.claim_control()
+        result=await self.player.restore_orchestra_display()
+        self.assertEqual(result,{"restored_groups":0,"unrestorable_groups":1})
+        self.assertIs(self.group.task,task)
+        self.group.shutdown.assert_not_awaited()
+        self.group.mode.assert_not_awaited()
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+        self.group.task=None
+
+    async def test_finish_partial_failure_only_retains_failed_group(self):
+        await self.prepare()
+        other=make_group(names=("other",),lock=self.group.lock)
+        self.player.groups.append(other)
+        self.player._owned.add(other)
+        self.player._generations[other]=other.claim_control()
+        other.shutdown.side_effect=RuntimeError("offline")
+        with self.assertRaisesRegex(RuntimeError,"offline"):
+            await self.player.finish(keep_movie=False)
+        self.assertEqual(self.player._owned,{other})
+        self.assertFalse(self.player._prepared)
+        self.group.shutdown.assert_awaited_once_with("off")
+        other.shutdown.side_effect=None
+        await self.player.stop()
+        self.group.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(self.player._owned)
+
     async def test_zero_brightness_does_not_start_movie(self):
         await self.prepare()
         await self.player.apply([{"targets": ["light.front"], "stored_movie": True}], 0)
