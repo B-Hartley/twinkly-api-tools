@@ -1317,6 +1317,32 @@ class UnavailableController(LightEntity):
         raise HomeAssistantError("Controller unavailable; check connectivity and rescan")
 
 
+class UnavailablePhysicalGroup(LightEntity):
+    """Preserve a verified aggregate entity without constructing a playback group."""
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_should_poll = False
+    _attr_available = False
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_color_modes = {ColorMode.RGB}
+
+    def __init__(self, uid, record):
+        self._attr_unique_id = "physical_group_" + uid
+        self.entity_id = "light.twinkly_" + slugify(record["name"])
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            name=record["name"], manufacturer="Twinkly")
+        self._attr_extra_state_attributes = {
+            "discovery_error": "Previously verified group is not currently complete",
+            "expected_controllers": len(record["members"])}
+
+    async def async_turn_on(self, **kwargs):
+        raise HomeAssistantError("Physical group unavailable; check controllers and rescan")
+
+    async def async_turn_off(self, **kwargs):
+        raise HomeAssistantError("Physical group unavailable; check controllers and rescan")
+
+
 class PaneLight(VirtualLight):
     _attr_supported_features=LightEntityFeature(0)
 
@@ -1466,7 +1492,8 @@ async def async_setup_entry(hass,entry,async_add_entities):
     ctx=hass.data[DOMAIN][entry.entry_id]
     from .realtime import standalone_member
     from .discovery import (identity_record, read_identity_cache, duplicate_live_ips,
-                            select_identities, report)
+                            select_identities, report, observed_group_uid, group_record,
+                            read_group_cache, select_group_records, group_report)
     from homeassistant.helpers.storage import Store
     selected=list(ctx["devices"])
     session=async_get_clientsession(hass)
@@ -1481,15 +1508,19 @@ async def async_setup_entry(hass,entry,async_add_entities):
         observations={}
         auth={}
         live={}
+        observed_membership={}
+        verified_groups={}
         problems={}
         storage_error=False
         identity_store=Store(hass, 1, f"{DOMAIN}.identities.{entry.entry_id}")
         try:
             stored_identities=await identity_store.async_load()
             cached=read_identity_cache(stored_identities, selected)
+            cached_groups=read_group_cache(stored_identities)
         except Exception:
             storage_error=True
             cached={}
+            cached_groups={}
             _LOGGER.exception("Twinkly identity cache could not be loaded")
         batch=ctx["controller_batch"]
         async def discover(m):
@@ -1509,9 +1540,12 @@ async def async_setup_entry(hass,entry,async_add_entities):
                     payload={"challenge-response":login["challenge-response"]})
                 stage="group"
                 group=(await read(m,"/xled/v1/application/group",token=token))["group"]
+                uid=observed_group_uid(group)
+                if isinstance(group,dict):
+                    observed_membership[ip]=uid
                 auth[m["ip"]]=(token,time.monotonic()+max(1,float(login.get("authentication_token_expires_in",14400))-30))
-                if group.get("mode") in ("master","slave"):
-                    return str(group.get("uid","")).lower(),(m,gestalt,group)
+                if uid is not None:
+                    return uid,(m,gestalt,group)
                 if group.get("mode")=="none":
                     member=standalone_member(m,gestalt,group)
                     return "standalone:"+member["mac"],(m,gestalt,group)
@@ -1560,6 +1594,7 @@ async def async_setup_entry(hass,entry,async_add_entities):
                     entity=PhysicalGroupLight(group,name)
                     entity.display_scheduler=ctx.get("display_scheduler")
                     group.entities.append(entity)
+                    verified_groups[group.master["uid"]]=group_record(name,members)
                 try:
                     await group.refresh_movies()
                     # Discovery is read-only; recover a playing native movie after reload.
@@ -1584,14 +1619,22 @@ async def async_setup_entry(hass,entry,async_add_entities):
             unavailable.extend(UnavailableController(member,reason,i) for i in range(
                 DEFAULTS.get(" ".join(member["name"].casefold().split()),0)))
             placeholders.add(ip)
-        if not storage_error and stored_identities != {"identities":identities}:
+        group_records=select_group_records(cached_groups,verified_groups,identities,
+                                           observed_membership)
+        group_placeholders=set(group_records)-set(verified_groups)
+        for uid in sorted(group_placeholders):
+            unavailable.append(UnavailablePhysicalGroup(uid,group_records[uid]))
+        saved={"identities":identities,"groups":group_records}
+        if not storage_error and stored_identities != saved:
             try:
-                await identity_store.async_save({"identities":identities})
+                await identity_store.async_save(saved)
             except Exception:
                 storage_error=True
                 _LOGGER.exception("Twinkly identity cache could not be saved")
         ctx["discovery"]=report(selected,managed,problems,identities,live,placeholders,
                                 checked_at=time.time(),storage_error=storage_error)
+        ctx["discovery"]["groups"]=group_report(group_records,verified_groups,
+                                                observed_membership,selected,group_placeholders)
     ctx["virtual_groups"]=groups
     combined=[]
     definitions=(
