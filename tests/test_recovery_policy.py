@@ -168,3 +168,128 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.hass.config_entries.async_reload.assert_awaited_once()
         self.assertEqual(self.recovery.outcome, "failed")
         self.assertFalse(self.recovery.storage_error)
+
+class StartupDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        RecoveryTests.setUp(self)
+        self.group.native_effect = None
+        self.state.clear()
+        self.query = AsyncMock(return_value={"ok": True, "data": {
+            "mac": "00:00:00:00:00:01", "number_of_led": 100, "bytes_per_led": 4}})
+        self.recovery.query = self.query
+        self.session = object()
+        self.row = {"name": "Lounge", "ip": "192.0.2.1", "mac": "000000000001",
+                    "status": "unavailable", "stage": "gestalt", "retryable": True}
+        self.ctx.update(devices=[{"name": "Lounge", "ip": self.row["ip"]}],
+                        discovery={"status": "complete", "controllers": [self.row]},
+                        discovery_retry_since=600, soak_session=self.session)
+
+    async def test_startup_retry_reloads_only_after_valid_status_response(self):
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):
+            await self.recovery.probe_discovery()
+        self.query.assert_awaited_once_with(self.session, self.row["ip"], "/xled/v1/gestalt")
+        self.hass.config_entries.async_reload.assert_awaited_once_with("entry")
+        self.assertEqual(self.recovery.last_probe["outcome"], "responsive")
+        self.assertEqual(self.recovery.outcome, "reloaded")
+
+    async def test_startup_retry_waits_for_grace_and_quiet_displays(self):
+        for clock, native, status in ((659, None, "idle"), (700, "Movie: A", "idle"),
+                                      (700, None, "running")):
+            self.group.native_effect, self.show.status = native, status
+            with patch(PACKAGE+".recovery.monotonic", return_value=clock):
+                await self.recovery.probe_discovery()
+        self.query.assert_not_awaited()
+        self.hass.config_entries.async_reload.assert_not_awaited()
+
+    async def test_non_transport_discovery_failures_never_probe(self):
+        for stage, retryable in (("identity", True), ("authentication", True),
+                                 ("group", True), ("gestalt", False)):
+            self.row.update(stage=stage, retryable=retryable)
+            with patch(PACKAGE+".recovery.monotonic", return_value=700):
+                await self.recovery.probe_discovery()
+        self.query.assert_not_awaited()
+
+    async def test_unreachable_controller_is_rate_limited(self):
+        self.query.return_value = {"ok": False, "error": "TimeoutError"}
+        for clock in (700, 701, 759, 760):
+            with patch(PACKAGE+".recovery.monotonic", return_value=clock):
+                await self.recovery.probe_discovery()
+        self.assertEqual(self.query.await_count, 2)
+        self.assertEqual(self.recovery.last_probe["outcome"], "unreachable")
+        self.hass.config_entries.async_reload.assert_not_awaited()
+
+    async def test_multiple_missing_controllers_probed_round_robin(self):
+        other = dict(self.row, name="Tree", ip="192.0.2.2")
+        self.ctx["devices"].append({"name": "Tree", "ip": other["ip"]})
+        self.ctx["discovery"]["controllers"].append(other)
+        self.query.return_value = {"ok": False}
+        for clock in (700, 760, 820):
+            with patch(PACKAGE+".recovery.monotonic", return_value=clock):
+                await self.recovery.probe_discovery()
+        self.assertEqual([call.args[1] for call in self.query.await_args_list],
+                         [self.row["ip"], other["ip"], self.row["ip"]])
+
+    async def test_mismatching_mac_requires_manual_rescan(self):
+        self.query.return_value["data"]["mac"] = "00:00:00:00:00:99"
+        for clock in (700, 760):
+            with patch(PACKAGE+".recovery.monotonic", return_value=clock):
+                await self.recovery.probe_discovery()
+        self.query.assert_awaited_once()
+        self.hass.config_entries.async_reload.assert_not_awaited()
+        self.assertEqual(self.recovery.last_probe["outcome"], "identity_mismatch")
+
+    async def test_invalid_hardware_metadata_does_not_trigger_reload(self):
+        self.query.return_value["data"]["bytes_per_led"] = 9
+        with patch(PACKAGE+".recovery.monotonic", return_value=700):
+            await self.recovery.probe_discovery()
+        self.assertEqual(self.recovery.last_probe["outcome"], "invalid_identity")
+        self.hass.config_entries.async_reload.assert_not_awaited()
+
+    async def test_show_start_during_probe_prevents_reload(self):
+        reply = self.query.return_value
+        async def read(*args):
+            self.show.status = "preparing"
+            return reply
+        self.query.side_effect = read
+        with patch(PACKAGE+".recovery.monotonic", return_value=700):
+            await self.recovery.probe_discovery()
+        self.query.assert_awaited_once()
+        self.store.async_save.assert_not_awaited()
+        self.hass.config_entries.async_reload.assert_not_awaited()
+
+    async def test_cooldown_and_maintenance_block_startup_probes(self):
+        self.recovery.last_attempt = 9000
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):
+            await self.recovery.probe_discovery()
+            self.recovery.last_attempt = None
+            self.ctx["maintenance"].enabled = True
+            await self.recovery.probe_discovery()
+        self.query.assert_not_awaited()
+
+    async def test_unload_cancels_probe_without_reloading(self):
+        entered = asyncio.Event()
+        async def read(*args):
+            entered.set()
+            await asyncio.Event().wait()
+        self.query.side_effect = read
+        with patch(PACKAGE+".recovery.monotonic", return_value=700):
+            self.recovery.task = asyncio.create_task(self.recovery.probe_discovery())
+            await asyncio.wait_for(entered.wait(), timeout=1)
+            await self.recovery.close()
+        self.assertTrue(self.recovery.closed)
+        self.assertTrue(self.recovery.task.done())
+        self.assertFalse(self.ctx["lock"].locked())
+        self.hass.config_entries.async_reload.assert_not_awaited()
+
+    async def test_self_reload_can_unload_without_cancelling_its_own_task(self):
+        async def reload(entry):
+            self.assertTrue(self.ctx["recovery_reloading"])
+            await self.recovery.close()
+            return True
+        self.hass.config_entries.async_reload.side_effect = reload
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):
+            self.recovery.task = asyncio.create_task(self.recovery.probe_discovery())
+            await self.recovery.task
+        self.assertEqual(self.recovery.outcome, "reloaded")
+        self.assertFalse(self.ctx["recovery_reloading"])
+        self.store.async_save.assert_awaited_with({"last_attempt": 10000, "outcome": "reloaded"})
