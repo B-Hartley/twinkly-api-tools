@@ -108,7 +108,7 @@ class IdentityTests(unittest.TestCase):
 # Execute only the relevant class definitions, without importing Home Assistant.
 tree = ast.parse((ROOT / "light.py").read_text(encoding="utf-8"))
 nodes = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))
-         and node.name in ("UnavailableController", "controller_slug")]
+         and node.name in ("UnavailableController", "UnavailablePhysicalGroup", "controller_slug")]
 panes_spec = importlib.util.spec_from_file_location("discovery_test_panes", ROOT / "panes.py")
 panes = importlib.util.module_from_spec(panes_spec)
 panes_spec.loader.exec_module(panes)
@@ -120,6 +120,7 @@ ns = {"LightEntity": type("LightEntity", (), {}),
       "pane_label": panes.pane_label}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), "light.py", "exec"), ns)
 UnavailableController = ns["UnavailableController"]
+UnavailablePhysicalGroup = ns["UnavailablePhysicalGroup"]
 
 
 class PlaceholderTests(unittest.IsolatedAsyncioTestCase):
@@ -139,6 +140,108 @@ class PlaceholderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entity._attr_unique_id, "000000000002_pane_2")
         self.assertEqual(entity.entity_id, "light.twinkly_presents_medium")
         self.assertEqual(entity._attr_supported_color_modes, {"rgb"})
+
+
+class PhysicalGroupCacheTests(unittest.TestCase):
+    FRONT = "12345678-1234-4321-8123-123456789abc"
+    BACK = "abcdef01-1234-4321-8123-123456789abc"
+
+    def setUp(self):
+        self.a = device("Lounge", "192.0.2.1")
+        self.b = device("Landing", "192.0.2.2")
+        self.c = device("Presents", "192.0.2.3")
+        self.d = device("Tree", "192.0.2.4")
+        self.devices = [self.a, self.b, self.c, self.d]
+        self.identities = {d["ip"]: identity(d["name"], f"{i:012x}")
+                           for i, d in enumerate(self.devices, 1)}
+        self.front = discovery.group_record("Front", [
+            dict(d, **{"mac": self.identities[d["ip"]]["mac"]})
+            for d in (self.a, self.b)])
+        self.back = discovery.group_record("Conservatory", [
+            dict(d, **{"mac": self.identities[d["ip"]]["mac"]})
+            for d in (self.c, self.d)])
+
+    def test_group_uid_is_canonical_and_requires_physical_role(self):
+        self.assertEqual(discovery.observed_group_uid(
+            {"mode": "slave", "uid": self.FRONT.upper()}), self.FRONT)
+        for value in (None, {}, {"mode": "none", "uid": self.FRONT},
+                      {"mode": "master", "uid": "invalid"}):
+            self.assertIsNone(discovery.observed_group_uid(value))
+
+    def test_cache_sanitizes_metadata(self):
+        data = {"groups": {self.FRONT: dict(self.front, token="secret"),
+                           self.BACK: {"name": "Broken", "members": {"x": "bad"}},
+                           "invalid": self.front}}
+        self.assertEqual(discovery.read_group_cache(data), {self.FRONT: self.front})
+
+    def test_incomplete_group_retains_unavailable_aggregate(self):
+        result = discovery.select_group_records({self.FRONT: self.front},
+            {self.BACK: self.back}, self.identities, {self.a["ip"]: self.FRONT,
+            self.c["ip"]: self.BACK, self.d["ip"]: self.BACK})
+        self.assertEqual(result, {self.FRONT: self.front, self.BACK: self.back})
+        rows = discovery.group_report(result, {self.BACK: self.back},
+            {self.a["ip"]: self.FRONT, self.c["ip"]: self.BACK, self.d["ip"]: self.BACK},
+            self.devices, {self.FRONT})
+        front = next(row for row in rows if row["group_uid"] == self.FRONT)
+        self.assertEqual(front["status"], "unavailable")
+        self.assertEqual(front["unverified_controllers"], ["Landing"])
+        self.assertEqual(front["observed_members"], 1)
+        self.assertTrue(front["placeholder"])
+
+    def test_all_offline_group_retains_identity_only(self):
+        result = discovery.select_group_records({self.FRONT: self.front}, {},
+                                                self.identities, {})
+        self.assertEqual(result, {self.FRONT: self.front})
+
+    def test_removed_or_replaced_controller_invalidates_group(self):
+        for identities in ({ip: value for ip, value in self.identities.items() if ip != self.a["ip"]},
+                           dict(self.identities, **{self.a["ip"]: identity("Lounge", "000000000099")})):
+            self.assertEqual(discovery.select_group_records({self.FRONT: self.front}, {},
+                                                            identities, {}), {})
+
+    def test_live_membership_change_invalidates_group(self):
+        for observed in ({self.a["ip"]: self.BACK}, {self.a["ip"]: None},
+                         {self.c["ip"]: self.FRONT}):
+            self.assertEqual(discovery.select_group_records({self.FRONT: self.front}, {},
+                                                            self.identities, observed), {})
+
+    def test_verified_group_replaces_cached_record(self):
+        updated = dict(self.front, name="New Front")
+        self.assertEqual(discovery.select_group_records({self.FRONT: self.front},
+            {self.FRONT: updated}, self.identities, {}), {self.FRONT: updated})
+
+    def test_cached_group_does_not_overlap_verified_members(self):
+        self.assertEqual(discovery.select_group_records({self.FRONT: self.front},
+            {self.BACK: dict(self.front, name="Moved")}, self.identities, {}),
+            {self.BACK: dict(self.front, name="Moved")})
+
+    def test_conflicting_cached_groups_are_discarded(self):
+        self.assertEqual(discovery.select_group_records({self.FRONT: self.front,
+            self.BACK: dict(self.front, name="Other")}, {}, self.identities, {}), {})
+
+    def test_cached_group_cannot_duplicate_live_entity_slug(self):
+        live = dict(self.back, name="FRONT")
+        self.assertEqual(discovery.select_group_records({self.FRONT: self.front},
+            {self.BACK: live}, self.identities, {}), {self.BACK: live})
+
+    def test_ambiguous_cached_entity_names_are_discarded(self):
+        self.assertEqual(discovery.select_group_records({self.FRONT: self.front,
+            self.BACK: dict(self.back, name="FRONT")}, {}, self.identities, {}), {})
+
+
+class PhysicalGroupPlaceholderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_placeholder_keeps_identity_but_cannot_control_hardware(self):
+        uid = PhysicalGroupCacheTests.FRONT
+        entity = UnavailablePhysicalGroup(uid, {"name": "Front", "members": {"a": "b", "c": "d"}})
+        self.assertEqual(entity._attr_unique_id, "physical_group_" + uid)
+        self.assertEqual(entity.entity_id, "light.twinkly_front")
+        self.assertFalse(entity._attr_available)
+        self.assertFalse(hasattr(entity, "group"))
+        self.assertEqual(entity._attr_extra_state_attributes["expected_controllers"], 2)
+        with self.assertRaisesRegex(RuntimeError, "Physical group unavailable"):
+            await entity.async_turn_on()
+        with self.assertRaisesRegex(RuntimeError, "Physical group unavailable"):
+            await entity.async_turn_off()
 
 
 if __name__ == "__main__":
