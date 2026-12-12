@@ -521,3 +521,154 @@ class ClearBrightnessOverrideTests(unittest.IsolatedAsyncioTestCase):
         self.front.scheduled_movie.assert_not_awaited()
         self.assertEqual(self.scheduler.state(self.key)["override"],0)
 
+class DisplayProfilePersistenceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.back_key="light.twinkly_conservatory"
+        self.scheduler.store=types.SimpleNamespace(async_load=AsyncMock(return_value={}),
+                                                   async_save=AsyncMock())
+        self.scheduler.status_callback=Mock()
+
+    def call(self,key=None,**profile):
+        return types.SimpleNamespace(data={"entity_id":key or self.key,"profile":profile})
+
+    async def test_concurrent_saves_merge_latest_profiles(self):
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        writes=[]
+        async def save(data):
+            writes.append(data)
+            if len(writes)==1:
+                entered.set()
+                await release.wait()
+        self.scheduler.store.async_save.side_effect=save
+        first=asyncio.create_task(self.scheduler.configure(self.call(evening_max=90)))
+        await asyncio.wait_for(entered.wait(),1)
+        second=asyncio.create_task(self.scheduler.configure(self.call(self.back_key,evening_min=30)))
+        third=asyncio.create_task(self.scheduler.configure(self.call(movie_seconds=90)))
+        try:
+            await asyncio.sleep(0)
+            self.assertEqual(len(writes),1)
+            self.assertEqual(self.scheduler.profile(self.key).evening_max,100)
+        finally:
+            release.set()
+            await asyncio.gather(first,second,third)
+        self.assertEqual(writes[-1][self.key]["evening_max"],90)
+        self.assertEqual(writes[-1][self.key]["movie_seconds"],90)
+        self.assertEqual(writes[-1][self.back_key]["evening_min"],30)
+        self.assertEqual(self.scheduler.profile(self.key).movie_seconds,90)
+
+    async def test_tick_and_profile_save_cannot_overlap(self):
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        async def movie(*args,**kwargs):
+            entered.set()
+            await release.wait()
+            return True
+        self.front.scheduled_movie.side_effect=movie
+        tick=asyncio.create_task(self.scheduler.tick())
+        await asyncio.wait_for(entered.wait(),1)
+        save=asyncio.create_task(self.scheduler.configure(self.call(evening_min=30)))
+        try:
+            await asyncio.sleep(0)
+            self.scheduler.store.async_save.assert_not_awaited()
+        finally:
+            release.set()
+            await asyncio.gather(tick,save)
+        self.scheduler.store.async_save.assert_awaited_once()
+        self.assertEqual(self.scheduler.profile(self.key).evening_min,30)
+
+    async def test_failed_save_does_not_publish_profile_or_reset_runtime(self):
+        state=self.scheduler.state(self.key)
+        state.update(override=500,next=200,daylight_candidate=True,daylight_since=100)
+        before=dict(state)
+        self.scheduler.store.async_save.side_effect=OSError("disk offline")
+        with self.assertRaisesRegex(OSError,"disk offline"):
+            await self.scheduler.configure(self.call(daylight_lux=20))
+        self.assertEqual(self.scheduler.profile(self.key).daylight_lux,5)
+        self.assertEqual(state,before)
+        self.scheduler.status_callback.assert_not_called()
+
+    async def test_brightness_only_save_does_not_reset_rotation_or_debounce(self):
+        state=self.scheduler.state(self.key)
+        state.update(override=500,next=200,daylight_candidate=True,daylight_since=100)
+        before=dict(state)
+        await self.scheduler.configure(self.call(evening_min=30))
+        self.assertEqual(state,before)
+        self.assertEqual(self.scheduler.profile(self.key).evening_min,30)
+
+    async def test_daylight_policy_change_restarts_confirmation_not_dwell(self):
+        state=self.scheduler.state(self.key)
+        state.update(next=200,daylight_block=False,daylight_changed=25,
+                     daylight_candidate=True,daylight_since=100)
+        await self.scheduler.configure(self.call(daylight_off_lux=20))
+        self.assertNotIn("daylight_candidate",state)
+        self.assertNotIn("daylight_since",state)
+        self.assertEqual(state["daylight_changed"],25)
+        self.assertFalse(state["daylight_block"])
+        self.assertEqual(state["next"],200)
+
+    async def test_disable_discards_queued_resume_but_keeps_shutdown_cleanup(self):
+        state=self.scheduler.state(self.key)
+        state.update(daylight_resume=("Movie: A",0),requested_flourish="Bush chase",
+                     recovery_shutdown=True,until=300,override=500)
+        await self.scheduler.configure(self.call(enabled=False))
+        self.assertNotIn("daylight_resume",state)
+        self.assertNotIn("requested_flourish",state)
+        self.assertTrue(state["recovery_shutdown"])
+        self.assertEqual(state["until"],0)
+        self.assertEqual(state["override"],500)
+
+    async def test_unreadable_store_suspends_scheduling_and_prevents_overwrite(self):
+        self.scheduler.store.async_load.side_effect=OSError("disk offline")
+        with self.assertLogs(level="ERROR"):
+            await self.scheduler.load()
+        self.assertEqual(self.scheduler.profile_status(self.key),"storage_unreadable")
+        self.assertFalse(self.scheduler.profile(self.key).enabled)
+        self.assertFalse(self.scheduler.profile(self.key).daylight_enabled)
+        self.assertFalse(self.scheduler.daylight_blocked(self.key))
+        await self.scheduler.tick()
+        self.front.scheduled_movie.assert_not_awaited()
+        with self.assertRaisesRegex(ValueError,"storage unreadable"):
+            await self.scheduler.configure(self.call(enabled=True))
+        self.scheduler.store.async_save.assert_not_awaited()
+
+    async def test_non_mapping_store_is_not_treated_as_empty(self):
+        for value in ([],False,0,"",{"bad":None,1:{}}):
+            self.scheduler.store.async_load.return_value=value
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.load()
+            self.assertEqual(self.scheduler.profile_status(self.key),"storage_unreadable")
+        self.scheduler.store.async_load.return_value=None
+        await self.scheduler.load()
+        self.assertEqual(self.scheduler.profile_status(self.key),"ok")
+        self.assertTrue(self.scheduler.profile(self.key).enabled)
+
+    async def test_bad_profile_is_isolated_and_preserved_until_explicit_repair(self):
+        bad={"movie_seconds":-1,"unrecognized_field":"keep"}
+        self.scheduler.store.async_load.return_value={self.key:bad,
+                                                       self.back_key:{"evening_max":80}}
+        with self.assertLogs(level="WARNING"):
+            await self.scheduler.load()
+        self.assertEqual(self.scheduler.profile_status(self.key),"invalid")
+        self.assertFalse(self.scheduler.profile(self.key).enabled)
+        self.assertEqual(self.scheduler.profile(self.back_key).evening_max,80)
+        await self.scheduler.configure(self.call(self.back_key,evening_min=30))
+        saved=self.scheduler.store.async_save.await_args.args[0]
+        self.assertEqual(saved[self.key],bad)
+        await self.scheduler.configure(self.call(enabled=True,daylight_enabled=True,movie_seconds=60))
+        self.assertEqual(self.scheduler.profile_status(self.key),"ok")
+        self.assertEqual(self.scheduler.profile(self.key).movie_seconds,60)
+        self.assertNotIn("unrecognized_field",self.scheduler.store.async_save.await_args.args[0][self.key])
+        self.assertEqual(self.scheduler.profile(self.back_key).evening_min,30)
+
+    async def test_reloading_integration_refuses_profile_save(self):
+        self.ctx["recovery_reloading"]=True
+        with self.assertRaisesRegex(ValueError,"reloading"):
+            await self.scheduler.configure(self.call(movie_seconds=90))
+        self.scheduler.store.async_save.assert_not_awaited()
+
+    async def test_noop_save_does_not_write_or_notify(self):
+        await self.scheduler.configure(self.call(movie_seconds=60))
+        self.scheduler.store.async_save.assert_not_awaited()
+        self.scheduler.status_callback.assert_not_called()

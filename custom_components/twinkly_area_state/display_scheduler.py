@@ -18,6 +18,8 @@ class DisplayScheduler:
     def __init__(self, hass, ctx, store):
         self.hass, self.ctx, self.store = hass, ctx, store
         self.profiles = {}
+        self.invalid_profiles = {}
+        self.profile_storage_error = False
         self.runtime = {}
         self.task = None
         self.house_task = None
@@ -26,12 +28,27 @@ class DisplayScheduler:
         self.house_retry_at = 0
 
     async def load(self):
-        data = await self.store.async_load() or {}
+        """Keep manual operation possible without inventing an automatic schedule."""
+        self.profiles = {}
+        self.invalid_profiles = {}
+        self.profile_storage_error = False
+        try:
+            data = await self.store.async_load()
+            if data is None:
+                data = {}
+            if not isinstance(data, dict) or any(not isinstance(key, str) for key in data):
+                raise ValueError("Invalid display profile store")
+        except Exception:
+            self.profile_storage_error = True
+            _LOGGER.exception("Cannot load Twinkly display profiles; automatic scheduling suspended")
+            return
         for key, value in data.items():
             try:
                 self.profiles[key] = DisplayProfile(**value)
             except (TypeError, ValueError):
-                _LOGGER.warning("Ignoring invalid display profile: %s", key)
+                # Preserve the raw record when saving a different display.
+                self.invalid_profiles[key] = value
+                _LOGGER.warning("Invalid display profile; automatic scheduling suspended: %s", key)
 
     def groups(self):
         for group in self.ctx.get("virtual_groups", []):
@@ -41,7 +58,18 @@ class DisplayScheduler:
                     if getattr(entity, "_attr_unique_id", "").startswith("physical_group_"):
                         yield entity.entity_id, group
 
+    def profile_status(self, key):
+        if self.profile_storage_error:
+            return "storage_unreadable"
+        if key in self.invalid_profiles:
+            return "invalid"
+        return "ok"
+
     def profile(self, key):
+        if self.profile_status(key) != "ok":
+            # No defaults that could start/stop or rotate lighting after a
+            # failed load. Manual commands are still allowed.
+            return DisplayProfile(enabled=False, daylight_enabled=False)
         return self.profiles.get(key, DisplayProfile())
 
     def now(self):
@@ -96,15 +124,38 @@ class DisplayScheduler:
 
     async def configure(self, call):
         key = call.data["entity_id"]
-        if key not in dict(self.groups()):
-            raise ValueError("Expected a discovered physical group")
-        profile = DisplayProfile(**{**asdict(self.profile(key)), **call.data["profile"]})
-        updated = {**self.profiles, key: profile}
-        await self.store.async_save({k: asdict(v) for k, v in updated.items()})
-        self.profiles = updated
-        self.state(key)["next"] = 0
-        self.state(key).pop("daylight_candidate", None)
-        self.notify()
+        # Share the scheduler/show lock: build patches from the latest saved
+        # profile, and do not publish new settings during an old-profile tick.
+        async with self.ctx["show"]._lifecycle_lock:
+            if self.ctx.get("recovery_reloading"):
+                raise ValueError("Integration is reloading; try again afterwards")
+            if key not in dict(self.groups()):
+                raise ValueError("Expected a discovered physical group")
+            if self.profile_storage_error:
+                raise ValueError("Display profile storage unreadable; restore it and reload before saving")
+            previous = self.profile(key)
+            profile = DisplayProfile(**{**asdict(previous), **call.data["profile"]})
+            if profile == previous and key not in self.invalid_profiles:
+                return
+            updated = {**self.profiles, key: profile}
+            invalid = {k: v for k, v in self.invalid_profiles.items() if k != key}
+            # Publish only after the store acknowledges the complete update.
+            await self.store.async_save({**invalid, **{k: asdict(v) for k, v in updated.items()}})
+            self.profiles = updated
+            self.invalid_profiles = invalid
+            state = self.state(key)
+            old, new = asdict(previous), asdict(profile)
+            if any(old[k] != new[k] for k in old if k.startswith("daylight_")):
+                state.pop("daylight_candidate", None)
+                state.pop("daylight_since", None)
+            if any(old[k] != new[k] for k in ("enabled", "movies", "movie_seconds",
+                                               "flourish_movies", "flourish_movie_seconds")):
+                state["next"] = 0
+            if not profile.enabled:
+                state.pop("daylight_resume", None)
+                state.pop("requested_flourish", None)
+                state["until"] = 0
+            self.notify()
 
     def manual(self, key, brightness=False, off=False):
         state = self.state(key)

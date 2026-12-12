@@ -59,6 +59,19 @@ card also exposes all four daylight delay and minimum dwell settings. Existing
 saved profiles are retained. Refresh the browser after updating the bundled
 dashboard resource; no dashboard YAML changes are needed.
 
+Profile changes are saved before being applied, and overlapping partial updates
+are serialized with scheduler ticks. Brightness-only changes do not restart
+the movie rotation timer or daylight confirmation. A changed daylight policy
+starts a fresh confirmation while retaining the existing minimum dwell time.
+
+If a saved profile is invalid, automatic scheduling and daylight blocking for
+that display are suspended; manual operation remains available. Review the
+warning and explicitly save corrected settings for that display. Saving
+another display preserves the invalid record. If the entire profile store
+cannot be read, all automatic profiles are suspended and saves are refused
+until the store is recovered and Area Manager is reloaded. This avoids
+silently replacing previously saved settings with defaults.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in
