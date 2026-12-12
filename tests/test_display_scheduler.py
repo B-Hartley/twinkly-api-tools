@@ -870,3 +870,232 @@ class DisplayHoursTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.back.native_off.assert_awaited_once_with(expected_generation=0)
         self.back.scheduled_movie.assert_not_awaited()
+
+class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.front.native_effect=None
+        self.front.scheduled_start=AsyncMock(return_value=True)
+        self.back.scheduled_start=AsyncMock(return_value=True)
+        self.scheduler.hold_store=types.SimpleNamespace(async_load=AsyncMock(return_value={}),
+                                                       async_save=AsyncMock())
+        self.scheduler.hold_storage_status="ok"
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_enabled=False)
+        self.state=self.scheduler.state(self.key)
+
+    async def test_old_profiles_do_not_wake_off_displays(self):
+        self.scheduler.profiles.clear()
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        self.back.scheduled_start.assert_not_awaited()
+
+    async def test_only_opted_in_display_starts_at_its_scheduled_level(self):
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.tick()
+        self.front.scheduled_start.assert_awaited_once_with("Movie: A",191,
+            expected_generation=0,still_requested=ANY)
+        self.back.scheduled_start.assert_not_awaited()
+        self.assertEqual(self.state["mode"],"normal")
+        self.assertEqual(self.state["next"],160)
+
+    async def test_window_is_start_inclusive_end_exclusive(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_enabled=False,
+            morning_start="06:30",morning_peak="08:00",evening_end="22:00")
+        for hour,minute in ((0,0),(6,29),(22,0),(23,59)):
+            self.scheduler.now=lambda:datetime(2026,12,3,hour,minute)
+            await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        self.scheduler.now=lambda:datetime(2026,12,3,6,30)
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_awaited_once_with("Movie: A",64,
+            expected_generation=0,still_requested=ANY)
+
+    async def test_darkness_requires_full_confirmation_and_invalid_sensor_resets(self):
+        sensor=types.SimpleNamespace(state="20")
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":sensor})
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_lux=25,
+            daylight_off_lux=40,daylight_minutes=5,daylight_min_off_minutes=0)
+        for clock,value,count in ((0,"20",0),(299,"20",0),(300,"unavailable",0),
+                                  (301,"20",0),(600,"20",0),(601,"20",1)):
+            sensor.state=value
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_start.await_count,count)
+
+    async def test_hysteresis_band_does_not_authorize_new_start(self):
+        sensor=types.SimpleNamespace(state="20")
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":sensor})
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_lux=25,daylight_off_lux=40)
+        for clock,value in ((0,"20"),(301,"30"),(1000,"30")):
+            sensor.state=value
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+        self.assertFalse(self.scheduler.daylight_blocked(self.key))
+        self.front.scheduled_start.assert_not_awaited()
+
+    async def test_darkness_can_be_confirmed_before_morning_start(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_lux=25)
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
+        self.scheduler.now=lambda:datetime(2026,12,3,5,24)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=0):
+            await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        self.scheduler.now=lambda:datetime(2026,12,3,5,30)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=360):
+            await self.scheduler.tick()
+        self.front.scheduled_start.assert_awaited_once()
+
+    async def test_manual_off_survives_reload_and_expires_next_local_day(self):
+        self.scheduler.manual(self.key,off=True)
+        self.assertTrue(await self.scheduler.save_manual_holds())
+        saved=self.scheduler.hold_store.async_save.await_args.args[0]
+        self.assertEqual(saved,{self.key:"2026-12-03"})
+        fresh=DisplayScheduler(None,self.ctx,None,hold_store=self.scheduler.hold_store)
+        fresh.profiles=dict(self.scheduler.profiles)
+        fresh.now=self.scheduler.now
+        fresh.hold_store.async_load.return_value=saved
+        await fresh.load_manual_holds()
+        self.assertTrue(fresh.manual_hold_active(self.key))
+        await fresh.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        fresh.now=lambda:datetime(2026,12,4,6)
+        await fresh.tick()
+        self.front.scheduled_start.assert_awaited_once()
+
+    async def test_successful_on_clears_hold_but_stale_on_cannot_clear_new_off(self):
+        self.scheduler.manual(self.key,off=True)
+        old_on=self.scheduler.manual(self.key)
+        self.scheduler.manual(self.key,off=True)
+        await self.scheduler.manual_on_completed(self.key,old_on)
+        self.assertTrue(self.scheduler.manual_hold_active(self.key))
+        new_on=self.scheduler.manual(self.key)
+        self.assertTrue(await self.scheduler.manual_on_completed(self.key,new_on))
+        self.assertFalse(self.scheduler.manual_hold_active(self.key))
+        self.assertEqual(self.scheduler.hold_store.async_save.await_args.args[0],{})
+
+    async def test_off_holds_only_the_selected_display(self):
+        back_key="light.twinkly_conservatory"
+        self.scheduler.profiles[back_key]=DisplayProfile(auto_start=True,daylight_enabled=False)
+        self.scheduler.manual(self.key,off=True)
+        await self.scheduler.save_manual_holds()
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        self.back.scheduled_start.assert_awaited_once()
+
+    async def test_invalid_hold_store_prevents_start_and_overwrite(self):
+        for data in ([],{"front":"not-a-date"},{"front":20261203},{"front":"20261203"}):
+            self.scheduler.hold_store.async_load.return_value=data
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.load_manual_holds()
+            self.assertEqual(self.scheduler.hold_storage_status,"unreadable")
+            await self.scheduler.tick()
+        self.scheduler.manual(self.key,off=True)
+        self.assertFalse(await self.scheduler.save_manual_holds())
+        self.scheduler.hold_store.async_save.assert_not_awaited()
+        self.front.scheduled_start.assert_not_awaited()
+
+    async def test_storage_write_failure_suspends_starts_until_saved(self):
+        self.scheduler.manual(self.key,off=True)
+        self.scheduler.hold_store.async_save.side_effect=OSError("disk")
+        with self.assertLogs(level="ERROR"):
+            self.assertFalse(await self.scheduler.save_manual_holds())
+        self.assertTrue(self.scheduler.manual_holds_dirty)
+        self.assertEqual(self.scheduler.hold_storage_status,"save_failed")
+        self.scheduler.now=lambda:datetime(2026,12,4,6)
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        self.scheduler.hold_store.async_save.side_effect=None
+        self.assertTrue(await self.scheduler.save_manual_holds())
+        self.assertFalse(self.scheduler.manual_holds_dirty)
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_awaited_once()
+
+    async def test_concurrent_manual_holds_save_latest_snapshot(self):
+        entered,released=asyncio.Event(),asyncio.Event()
+        snapshots=[]
+        async def save(data):
+            snapshots.append(data)
+            if len(snapshots)==1:
+                entered.set()
+                await released.wait()
+        self.scheduler.hold_store.async_save.side_effect=save
+        self.scheduler.manual(self.key,off=True)
+        first=asyncio.create_task(self.scheduler.save_manual_holds())
+        await asyncio.wait_for(entered.wait(),1)
+        self.scheduler.manual("light.twinkly_conservatory",off=True)
+        second=asyncio.create_task(self.scheduler.save_manual_holds())
+        released.set()
+        await asyncio.gather(first,second)
+        self.assertEqual(snapshots[-1],{
+            self.key:"2026-12-03","light.twinkly_conservatory":"2026-12-03"})
+        self.assertFalse(self.scheduler.manual_holds_dirty)
+
+    async def test_startup_preflight_rechecks_manual_off_and_end_time(self):
+        for action in ("off","cutoff"):
+            self.scheduler.now=lambda:datetime(2026,12,3,18)
+            self.scheduler.manual_holds.clear()
+            self.state.update(retry_at=0)
+            async def start(*args,**kwargs):
+                self.assertTrue(kwargs["still_requested"]())
+                if action=="off":
+                    self.scheduler.manual(self.key,off=True)
+                else:
+                    self.scheduler.now=lambda:datetime(2026,12,3,22)
+                self.assertFalse(kwargs["still_requested"]())
+                return False
+            self.front.scheduled_start.side_effect=start
+            await self.scheduler.tick()
+            self.assertNotEqual(self.state["mode"],"normal")
+
+    async def test_startup_failure_backs_off_without_blocking_other_group(self):
+        self.back.native_effect="Movie: A"
+        self.front.scheduled_start.side_effect=[RuntimeError("TimeoutError"),True]
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        self.assertEqual(self.state["mode"],"startup_pending")
+        for clock,count in ((114,1),(115,2)):
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_start.await_count,count)
+        self.assertEqual(self.back.scheduled_movie.await_count,3)
+
+    async def test_external_playback_refusal_is_throttled(self):
+        self.front.scheduled_start.return_value=False
+        for clock,count in ((100,1),(159,1),(160,2)):
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_start.await_count,count)
+        self.assertEqual(self.state["mode"],"startup_waiting")
+
+    async def test_show_maintenance_and_realtime_do_not_auto_start(self):
+        for status,maintenance,active,error in (("running",False,False,False),
+            ("error",False,False,False),("idle",True,False,False),
+            ("idle",False,True,False),("idle",False,False,True)):
+            self.show.status=status
+            self.maintenance.enabled=maintenance
+            self.front.active=active
+            self.front.error=error
+            await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+
+    async def test_failed_save_requires_ack_even_if_hold_returns_to_saved_snapshot(self):
+        self.scheduler.manual(self.key,off=True)
+        self.scheduler.hold_store.async_save.side_effect=OSError("uncertain write")
+        with self.assertLogs(level="ERROR"):
+            self.assertFalse(await self.scheduler.save_manual_holds())
+        self.scheduler.hold_store.async_save.side_effect=None
+        revision=self.scheduler.manual(self.key)
+        self.assertTrue(await self.scheduler.manual_on_completed(self.key,revision))
+        self.assertEqual(self.scheduler.hold_store.async_save.await_count,2)
+        self.assertEqual(self.scheduler.hold_store.async_save.await_args.args[0],{})
+        self.assertEqual(self.scheduler.hold_storage_status,"ok")
+
+    async def test_show_pause_restarts_startup_darkness_confirmation(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_lux=25)
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
+        for clock,status,count in ((0,"idle",0),(200,"running",0),(600,"idle",0),(899,"idle",0),(900,"idle",1)):
+            self.show.status=status
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_start.await_count,count)

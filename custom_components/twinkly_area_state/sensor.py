@@ -147,6 +147,8 @@ class DisplayStatus(SensorEntity):
                 "flourish_allowed_now": scheduler.profile(key).permits_flourish(now),
                 "brightness_pct": round(group.native_brightness * 100 / 255) if group.native_effect else (scheduler.profile(key).flourish_brightness if getattr(group, "flourish_render", None) else None),
                 "within_display_hours": scheduler.profile(key).permits_display(now),
+                "manual_off_today": scheduler.manual_hold_active(key, now),
+                "startup_storage_status": scheduler.hold_storage_status,
                 "scheduled_brightness_pct": scheduler.profile(key).brightness(now),
                 "next_movie_seconds": max(0, round(scheduler.state(key)["next"] - clock)),
                 "flourish_remaining_seconds": max(0, round(scheduler.state(key)["until"] - clock)),

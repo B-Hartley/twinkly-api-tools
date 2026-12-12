@@ -37,6 +37,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.state.pop("window_shutdown_generation")
         self.assertTrue(self.check())
 
+    def test_unsaved_manual_hold_blocks_reload(self):
+        self.scheduler.manual_holds_dirty=True
+        self.assertFalse(self.check())
+        self.scheduler.manual_holds_dirty=False
+        self.assertTrue(self.check())
+
     def test_threshold_and_cooldown(self):
         self.assertFalse(self.check(clock=699))
         self.assertTrue(self.check())

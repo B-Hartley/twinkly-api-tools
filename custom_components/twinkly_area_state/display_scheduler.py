@@ -2,7 +2,8 @@
 import asyncio
 import logging
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
+from math import isfinite
 from time import monotonic
 from zoneinfo import ZoneInfo
 
@@ -15,8 +16,13 @@ BUSY = {"preparing", "ready", "starting", "running", "stopping"}
 
 
 class DisplayScheduler:
-    def __init__(self, hass, ctx, store):
+    def __init__(self, hass, ctx, store, *, hold_store=None):
         self.hass, self.ctx, self.store = hass, ctx, store
+        self.hold_store = hold_store
+        self.manual_holds = {}
+        self.saved_holds = {}
+        self.hold_storage_status = "ok" if hold_store is not None else "unavailable"
+        self._hold_lock = asyncio.Lock()
         self.profiles = {}
         self.invalid_profiles = {}
         self.profile_storage_error = False
@@ -49,6 +55,66 @@ class DisplayScheduler:
                 # Preserve the raw record when saving a different display.
                 self.invalid_profiles[key] = value
                 _LOGGER.warning("Invalid display profile; automatic scheduling suspended: %s", key)
+
+    async def load_manual_holds(self):
+        """A missing store on first install is empty; malformed data is not."""
+        if self.hold_store is None:
+            return
+        try:
+            data = await self.hold_store.async_load()
+            if data is None:
+                data = {}
+            if not isinstance(data, dict) or any(
+                    not isinstance(key, str) or not isinstance(value, str)
+                    or date.fromisoformat(value).isoformat() != value
+                    for key, value in data.items()):
+                raise ValueError("Invalid manual display holds")
+        except Exception:
+            self.hold_storage_status = "unreadable"
+            _LOGGER.exception("Cannot load manual display holds; automatic startup suspended")
+            return
+        self.manual_holds = dict(data)
+        self.saved_holds = dict(data)
+        self.hold_storage_status = "ok"
+
+    @property
+    def manual_holds_dirty(self):
+        return self.manual_holds != self.saved_holds
+
+    def manual_hold_active(self, key, now=None):
+        today = (now or self.now()).date().isoformat()
+        return self.manual_holds.get(key, "") >= today
+
+    async def save_manual_holds(self):
+        """Serialize snapshots; never overwrite unreadable storage."""
+        if self.hold_store is None:
+            return True
+        async with self._hold_lock:
+            if self.hold_storage_status == "unreadable":
+                return False
+            # A failed save may have reached disk before raising. Even when
+            # the desired state returns to the last acknowledged snapshot,
+            # write it again before enabling automatic starts.
+            if not self.manual_holds_dirty and self.hold_storage_status == "ok":
+                return True
+            snapshot = dict(self.manual_holds)
+            try:
+                await self.hold_store.async_save(snapshot)
+            except Exception:
+                self.hold_storage_status = "save_failed"
+                _LOGGER.exception("Cannot save manual display holds; automatic startup suspended")
+                self.notify()
+                return False
+            self.saved_holds = snapshot
+            self.hold_storage_status = "ok"
+            self.notify()
+            return True
+
+    async def manual_on_completed(self, key, revision):
+        # A newer Off must win even if this On finished its physical writes.
+        if self.state(key).get("manual_revision") == revision:
+            self.manual_holds.pop(key, None)
+        return await self.save_manual_holds()
 
     def groups(self):
         for group in self.ctx.get("virtual_groups", []):
@@ -85,6 +151,29 @@ class DisplayScheduler:
         return self.runtime.setdefault(key, {"next": 0, "until": 0, "override": 0,
                                              "hour": None, "mode": "off"})
 
+    def read_lux(self, profile):
+        if self.hass is None:
+            return None
+        sensor = self.hass.states.get(profile.daylight_sensor)
+        try:
+            lux = float(sensor.state)
+            return lux if isfinite(lux) and lux >= 0 else None
+        except (AttributeError, ValueError, TypeError):
+            return None
+
+    def startup_dark_ready(self, key, clock, blocked):
+        """Require confirmed current darkness below the *on* threshold."""
+        p, state = self.profile(key), self.state(key)
+        if not p.daylight_enabled:
+            state.pop("startup_dark_since", None)
+            return True
+        lux = self.read_lux(p)
+        if lux is None or lux >= p.daylight_lux:
+            state.pop("startup_dark_since", None)
+            return False
+        since = state.setdefault("startup_dark_since", clock)
+        return not blocked and clock - since >= p.daylight_minutes * 60
+
     def daylight_blocked(self, key):
         p = self.profile(key)
         if not p.daylight_enabled or self.hass is None:
@@ -92,13 +181,8 @@ class DisplayScheduler:
             self.state(key).pop("daylight_candidate", None)
             self.state(key).pop("daylight_changed", None)
             return False
-        sensor = self.hass.states.get(p.daylight_sensor)
-        try:
-            lux = float(sensor.state)
-            from math import isfinite
-            if not isfinite(lux) or lux < 0:
-                raise ValueError("Invalid illuminance")
-        except (AttributeError, ValueError, TypeError):
+        lux = self.read_lux(p)
+        if lux is None:
             state = self.state(key)
             state.pop("daylight_candidate", None)
             return state.get("daylight_block", False)
@@ -148,7 +232,8 @@ class DisplayScheduler:
             if any(old[k] != new[k] for k in old if k.startswith("daylight_")):
                 state.pop("daylight_candidate", None)
                 state.pop("daylight_since", None)
-            if any(old[k] != new[k] for k in ("enabled", "movies", "movie_seconds",
+                state.pop("startup_dark_since", None)
+            if any(old[k] != new[k] for k in ("enabled", "auto_start", "movies", "movie_seconds",
                                                "flourish_movies", "flourish_movie_seconds")):
                 state["next"] = 0
             if not profile.enabled:
@@ -161,7 +246,10 @@ class DisplayScheduler:
 
     def manual(self, key, brightness=False, off=False):
         state = self.state(key)
+        revision = state["manual_revision"] = state.get("manual_revision", 0) + 1
         if off:
+            if self.hold_store is not None:
+                self.manual_holds[key] = self.now().date().isoformat()
             state.pop("window_shutdown_generation", None)
             state.pop("daylight_resume", None)
             state.pop("custom", None)
@@ -172,6 +260,7 @@ class DisplayScheduler:
             state.update(until=0, override=0, next=0, mode="off", communication_failures=0, retry_at=0)
         elif brightness:
             state["override"] = monotonic() + self.profile(key).override_minutes * 60
+        return revision
 
     async def clear_brightness_override(self, call):
         """Return only the selected display's brightness to automatic control.
@@ -302,11 +391,61 @@ class DisplayScheduler:
                 except Exception:
                     _LOGGER.exception("House flourish restoration needs retry")
 
+    def startup_requested(self, key, revision):
+        now = self.now()
+        p, state = self.profile(key), self.state(key)
+        return (p.enabled and p.auto_start and p.permits_display(now)
+                and self.hold_storage_status == "ok"
+                and not self.manual_hold_active(key, now)
+                and state.get("manual_revision", 0) == revision
+                and self.idle() and self.ctx["show"].status != "error"
+                and self.startup_dark_ready(key, monotonic(), self.daylight_blocked(key)))
+
+    async def start_if_scheduled(self, key, group, p, state, generation, clock):
+        """Only called for an off, non-streaming, healthy managed group."""
+        if not p.enabled or not p.auto_start:
+            return False
+        revision = state.get("manual_revision", 0)
+        if not self.startup_requested(key, revision):
+            return False
+        if clock < state.get("retry_at", 0):
+            return True
+        movie = p.next_movie(group.movies, None)
+        if not movie:
+            state.update(mode="waiting_movies", retry_at=clock+60)
+            return True
+        try:
+            applied = await group.scheduled_start(
+                movie, round(p.brightness(self.now())*255/100),
+                expected_generation=generation,
+                still_requested=lambda: self.startup_requested(key, revision))
+        except Exception as exc:
+            _LOGGER.exception("Scheduled startup failed for %s", key)
+            if state.get("manual_revision", 0) == revision:
+                state["mode"] = "startup_pending"
+                self.record_failure(group, state, exc)
+            return True
+        if not self.startup_requested(key, revision):
+            return True
+        if applied:
+            state.pop("transport_failure_since", None)
+            state.update(mode="normal", next=monotonic()+p.movie_seconds,
+                         retry_at=0, communication_failures=0)
+        else:
+            # External playback or superseded ownership: no writes, and do not
+            # query the controller every five seconds.
+            state.update(mode="startup_waiting", retry_at=monotonic()+60)
+        return True
+
     async def tick(self):
         show = self.ctx["show"]
         # Serialize with preparation/start/stop, but never hold the lock across sleeps.
         async with show._lifecycle_lock:
             if not self.idle():
+                # Do not count time spent without observing darkness while
+                # a show, maintenance or mapping session owns the display.
+                for key, _ in self.groups():
+                    self.state(key).pop("startup_dark_since", None)
                 await self.stop_house_flourish()
                 return
             if ((self.house_task is not None and self.house_task.done())
@@ -320,6 +459,8 @@ class DisplayScheduler:
                 generation = group.control_generation()
                 in_hours = p.permits_display(now)
                 blocked = self.daylight_blocked(key)
+                if p.enabled and p.auto_start:
+                    self.startup_dark_ready(key, clock, blocked)
                 outside_hours = p.enabled and not in_hours
                 shutdown_generation = state.get("window_shutdown_generation")
                 if (shutdown_generation is not None
@@ -488,6 +629,9 @@ class DisplayScheduler:
                             state.update(mode="normal", next=clock+p.movie_seconds)
                         continue
                     state.pop("daylight_resume", None)
+                if (not group.native_effect and not group.active and not group.error
+                        and await self.start_if_scheduled(key, group, p, state, generation, clock)):
+                    continue
                 if not p.enabled or not group.native_effect or group.active or group.error:
                     state.update(until=0, next=0, mode="daylight" if blocked and in_hours else "off")
                     continue

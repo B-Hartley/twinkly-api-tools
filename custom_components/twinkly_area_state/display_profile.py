@@ -15,6 +15,7 @@ def minute(value):
 @dataclass(frozen=True)
 class DisplayProfile:
     enabled: bool = True
+    auto_start: bool = False
     daylight_enabled: bool = True
     daylight_sensor: str = "sensor.drive_illuminance"
     daylight_lux: int = 5
@@ -83,7 +84,7 @@ class DisplayProfile:
             if not isinstance(names, (list, tuple)) or any(
                     not isinstance(n, str) or not n.startswith("Movie: ") for n in names):
                 raise ValueError("Expected stored movie names")
-        if type(self.enabled) is not bool or type(self.hourly_flourish) is not bool:
+        if any(type(value) is not bool for value in (self.enabled, self.auto_start, self.hourly_flourish)):
             raise ValueError("Expected boolean")
 
     def brightness(self, now):

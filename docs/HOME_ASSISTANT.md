@@ -81,10 +81,22 @@ to evening end (exclusive) is the permitted display window. A running native
 movie or scheduler-owned flourish is switched off outside those hours, even
 if a manual brightness override is active. Failed overnight shutdowns retry
 with backoff and do not authorize a next-morning restart. An off display stays
-off: morning activation remains an explicit light-on command or Home Assistant
-automation, and daylight resumption only applies to the current daylight
-suspension. Shows, maintenance and manually controlled realtime effects retain
-their own lifecycle; disabling automatic rotation also disables this cutoff.
+off unless **Automatic startup within display hours** is enabled for that
+display. Existing profiles default to startup disabled; enable it individually
+in Display Settings. When enabled, the scheduler starts a stored movie at the
+scheduled brightness during operating hours, only after confirmed darkness
+below the switch-on threshold (or with daylight protection explicitly disabled).
+The controller must report mode off during read-only preflight. External
+playback, unavailable controllers, maintenance and shows are not interrupted.
+
+An explicit aggregate light Off pauses startup for the remainder of that local
+calendar day; an explicit successful On clears the pause. The pause is stored
+separately from profiles and survives a reload or restart. If pause storage
+cannot be read or written, new automatic starts are suspended and a warning
+is shown; a failed write cannot guarantee persistence across restart.
+Daylight resumption only applies to the current daylight suspension.
+Shows, maintenance and manually controlled realtime effects retain their own
+lifecycle; disabling automatic rotation also disables this cutoff and startup.
 
 ## Home Assistant UI / actions
 

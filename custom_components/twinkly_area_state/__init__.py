@@ -968,8 +968,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await visitor.load()
     ctx["visitor"] = visitor
     from .display_scheduler import DisplayScheduler
-    scheduler = ctx["display_scheduler"] = DisplayScheduler(hass, ctx, Store(hass, 1, f"{DOMAIN}.display.{entry.entry_id}"))
+    scheduler = ctx["display_scheduler"] = DisplayScheduler(
+        hass, ctx, Store(hass, 1, f"{DOMAIN}.display.{entry.entry_id}"),
+        hold_store=Store(hass, 1, f"{DOMAIN}.display_holds.{entry.entry_id}"))
     await scheduler.load()
+    await scheduler.load_manual_holds()
     from .recovery import Recovery
     recovery = ctx["recovery"] = Recovery(hass, ctx, scheduler,
         Store(hass, 1, f"{DOMAIN}.recovery.{entry.entry_id}"), entry.entry_id, query=query)
