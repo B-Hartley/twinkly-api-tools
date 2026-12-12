@@ -54,6 +54,51 @@ The previously available `save_state`, `restore_state` (read-only comparison), a
 
 The HA capture **does not validate Twinkly cloud Area membership**. Use the companion CLI to verify cloud and local geometry together before changing groups.
 
+## Controller discovery and automatic recovery
+
+Use **Settings → Devices & services → Twinkly Area Manager → Configure →
+Manage controllers** to review the complete controller inventory. Test
+connectivity without saving first. An explicitly saved list is authoritative:
+the integration will not silently re-add removed controllers from native
+Twinkly entries. Confirm removals or IP changes before saving. Older
+installations retain native inventory migration until explicitly saved.
+
+The **Display status** sensor includes a discovery snapshot: the number of
+configured, managed and unavailable controllers, individual discovery stages,
+physical groups, and combined bush availability. This is the result of the
+last discovery, not a continuous connectivity heartbeat.
+
+- Discovery separates status/transport, hardware identity, authentication and
+  group validation failures. Use the reported stage to select the next check.
+- Once a controller or physical group has been verified, its saved identity
+  can keep the corresponding entity present but unavailable during a later
+  discovery failure. A cached identity does not authorize playback.
+- Both halves of a combined bush must resolve unambiguously to distinct
+  verified controllers before the combined light can be controlled.
+- Check the controller's power, static DHCP lease and HA-to-controller network
+  path if discovery fails. A changed MAC, incomplete group or conflicting
+  inventory requires investigation, not repeated automatic playback attempts.
+
+Automatic startup recovery is deliberately conservative. After a 60-second
+startup grace period it may issue one read-only controller status probe per
+minute, rotating between eligible transient failures. A valid response can
+trigger an integration reload, subject to the persisted one-hour reload
+cooldown and current safety checks. It does not automatically retry identity,
+authentication or group-configuration problems. It waits while native
+playback, a show, maintenance or outstanding display transitions are active.
+The last discovery probe is reported in Display status.
+
+For a manual rediscovery, stop active shows and virtual playback first,
+then use Developer Tools → Actions → `twinkly_area_state.rescan_controllers`.
+This reloads the integration. Do not deliberately interrupt working playback
+merely to test recovery.
+
+For more detailed read-only endpoint diagnostics, use
+`twinkly_area_state.start_network_soak` and its Network soak status sensor.
+The report separates transport, authentication, API, unsupported and skipped
+checks. Authentication latency is excluded from controller endpoint latency
+averages. Use `twinkly_area_state.stop_network_soak` to stop the diagnostic.
+
 ## Layout response diagnostics
 
 If **Capture groups** or **Capture 3D maps** fails with malformed JSON, press

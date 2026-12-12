@@ -34,3 +34,10 @@ effects-archive/
 
 # Locally observed MQTT broker certificates; confirm trust independently
 ledworks-observed-ca.pem
+
+# Private local movie diagnostics and generated mapping evidence.
+# Ignore new files only: previously tracked evidence needs a separate review.
+**/private-movie-*.json
+map_update/
+christmas_audio/
+Front_2D_corrected*.zip
