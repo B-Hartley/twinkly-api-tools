@@ -1078,3 +1078,24 @@ class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
             self.front.error=error
             await self.scheduler.tick()
         self.front.scheduled_start.assert_not_awaited()
+
+    async def test_failed_save_requires_ack_even_if_hold_returns_to_saved_snapshot(self):
+        self.scheduler.manual(self.key,off=True)
+        self.scheduler.hold_store.async_save.side_effect=OSError("uncertain write")
+        with self.assertLogs(level="ERROR"):
+            self.assertFalse(await self.scheduler.save_manual_holds())
+        self.scheduler.hold_store.async_save.side_effect=None
+        revision=self.scheduler.manual(self.key)
+        self.assertTrue(await self.scheduler.manual_on_completed(self.key,revision))
+        self.assertEqual(self.scheduler.hold_store.async_save.await_count,2)
+        self.assertEqual(self.scheduler.hold_store.async_save.await_args.args[0],{})
+        self.assertEqual(self.scheduler.hold_storage_status,"ok")
+
+    async def test_show_pause_restarts_startup_darkness_confirmation(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_lux=25)
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
+        for clock,status,count in ((0,"idle",0),(200,"running",0),(600,"idle",0),(899,"idle",0),(900,"idle",1)):
+            self.show.status=status
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_start.await_count,count)

@@ -92,7 +92,10 @@ class DisplayScheduler:
         async with self._hold_lock:
             if self.hold_storage_status == "unreadable":
                 return False
-            if not self.manual_holds_dirty:
+            # A failed save may have reached disk before raising. Even when
+            # the desired state returns to the last acknowledged snapshot,
+            # write it again before enabling automatic starts.
+            if not self.manual_holds_dirty and self.hold_storage_status == "ok":
                 return True
             snapshot = dict(self.manual_holds)
             try:
@@ -439,6 +442,10 @@ class DisplayScheduler:
         # Serialize with preparation/start/stop, but never hold the lock across sleeps.
         async with show._lifecycle_lock:
             if not self.idle():
+                # Do not count time spent without observing darkness while
+                # a show, maintenance or mapping session owns the display.
+                for key, _ in self.groups():
+                    self.state(key).pop("startup_dark_since", None)
                 await self.stop_house_flourish()
                 return
             if ((self.house_task is not None and self.house_task.done())
