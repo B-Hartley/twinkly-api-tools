@@ -655,16 +655,20 @@ class ReadyLightingTests(unittest.TestCase):
         tree = ast.parse((ROOT / "show_lights.py").read_text(encoding="utf-8"))
         cls = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                    and node.name == "ShowLights")
-        method = next(node for node in cls.body if isinstance(node, ast.FunctionDef)
-                      and node.name == "check_ready")
+        methods = [node for node in cls.body if isinstance(node, ast.FunctionDef)
+                   and node.name in ("check_ready", "owns")]
         namespace = {"HomeAssistantError": RuntimeError,
                      "time": SimpleNamespace(monotonic=lambda: 10)}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), "check_ready", "exec"), namespace)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), "check_ready", "exec"), namespace)
         self.check = namespace["check_ready"]
         self.group = Mock(active=True, error=False, hold_idle=True, native_effect=None,
                           task=Mock(done=lambda: False), members=[{"mac": "a"}],
                           expiry={"a": 1000}, any_on=Mock(return_value=False))
-        self.session = SimpleNamespace(_prepared=True, groups=[self.group], _owned={self.group})
+        self.group.control_generation.return_value = 1
+        self.group.stream_release_reason.return_value = None
+        self.session = SimpleNamespace(_prepared=True, groups=[self.group], _owned={self.group},
+                                       _generations={self.group: 1})
+        self.session.owns = lambda group: namespace["owns"](self.session, group)
 
     def test_healthy_held_stream_is_ready_without_io(self):
         self.check(self.session, 140)
@@ -685,6 +689,12 @@ class ReadyLightingTests(unittest.TestCase):
         self.session._owned.clear()
         with self.assertRaisesRegex(RuntimeError, "session was released"):
             self.check(self.session, 140)
+
+    def test_superseded_generation_invalidates_readiness_without_io(self):
+        self.group.control_generation.return_value = 2
+        with self.assertRaisesRegex(RuntimeError, "stream changed"):
+            self.check(self.session, 140)
+        self.group.call.assert_not_called()
 
     def test_manual_light_turn_on_invalidates_dark_readiness(self):
         self.group.any_on.return_value = True
