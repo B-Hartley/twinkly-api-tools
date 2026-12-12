@@ -74,6 +74,18 @@ cannot be read, all automatic profiles are suspended and saves are refused
 until the store is recovered and Area Manager is reloaded. This avoids
 silently replacing previously saved settings with defaults.
 
+## Display operating hours
+
+With automatic movie rotation enabled, the period from morning start (inclusive)
+to evening end (exclusive) is the permitted display window. A running native
+movie or scheduler-owned flourish is switched off outside those hours, even
+if a manual brightness override is active. Failed overnight shutdowns retry
+with backoff and do not authorize a next-morning restart. An off display stays
+off: morning activation remains an explicit light-on command or Home Assistant
+automation, and daylight resumption only applies to the current daylight
+suspension. Shows, maintenance and manually controlled realtime effects retain
+their own lifecycle; disabling automatic rotation also disables this cutoff.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in

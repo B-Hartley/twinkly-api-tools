@@ -31,7 +31,9 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     if(override){
       const remaining=Math.max(0,Number(d.override_remaining_seconds)||0);
       const scheduled=d.scheduled_brightness_pct;
-      override.textContent=(scheduled==null?"Scheduled brightness unavailable":"Scheduled brightness: "+scheduled+"%")+
+      override.textContent=(p.enabled!==false&&d.within_display_hours===false
+        ?"Outside display hours · scheduled off"
+        :scheduled==null?"Scheduled brightness unavailable":"Scheduled brightness: "+scheduled+"%")+
         (remaining>0?" · Manual override: "+Math.ceil(remaining/60)+" min remaining":p.enabled===false?" · Automatic brightness disabled":" · Automatic brightness (no override)");
     }
     const warning=this.shadowRoot.querySelector(".profile-warning");
@@ -230,7 +232,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     input(row,"morning_peak","Peak time","time"); input(row,"morning_max","Peak brightness (%)","number",1,100);
     row=section("Evening brightness");
     input(row,"evening_start","Start time","time"); input(row,"evening_max","Starting brightness (%)","number",1,100);
-    input(row,"evening_end","End time","time"); input(row,"evening_min","Ending brightness (%)","number",1,100);
+    input(row,"evening_end","Switch-off time","time"); input(row,"evening_min","Ending brightness (%)","number",1,100);
     row=section("Movie rotation and flourishes");
     input(row,"movie_seconds","Normal movie duration (seconds)","number",5,3600);
     input(row,"flourish_start","Flourishes allowed from","time"); input(row,"flourish_end","Flourishes allowed until","time");

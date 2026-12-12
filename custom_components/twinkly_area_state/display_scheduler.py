@@ -152,6 +152,7 @@ class DisplayScheduler:
                                                "flourish_movies", "flourish_movie_seconds")):
                 state["next"] = 0
             if not profile.enabled:
+                state.pop("window_shutdown_generation", None)
                 state.pop("daylight_resume", None)
                 state.pop("requested_flourish", None)
                 state.pop("flourish_intent", None)
@@ -161,6 +162,7 @@ class DisplayScheduler:
     def manual(self, key, brightness=False, off=False):
         state = self.state(key)
         if off:
+            state.pop("window_shutdown_generation", None)
             state.pop("daylight_resume", None)
             state.pop("custom", None)
             state.pop("recovery_shutdown", None)
@@ -310,11 +312,28 @@ class DisplayScheduler:
             if ((self.house_task is not None and self.house_task.done())
                     or (self.house_task is None and self.house_controller is not None)):
                 await self._try_stop_house_flourish()
-            now, clock = self.now(), monotonic()
             for key, group in self.groups():
+                # A slow preceding display must not carry an outdated wall-clock
+                # decision across the next display's end time.
+                now, clock = self.now(), monotonic()
                 p, state = self.profile(key), self.state(key)
                 generation = group.control_generation()
+                in_hours = p.permits_display(now)
                 blocked = self.daylight_blocked(key)
+                outside_hours = p.enabled and not in_hours
+                shutdown_generation = state.get("window_shutdown_generation")
+                if (shutdown_generation is not None
+                        and (shutdown_generation != generation or not p.enabled
+                             or group.active or not group.native_effect)):
+                    state.pop("window_shutdown_generation", None)
+                    shutdown_generation = None
+                if not in_hours:
+                    # A blocked or unavailable display must not retain a
+                    # daylight resume across the overnight boundary.
+                    state.pop("daylight_resume", None)
+                    state.pop("requested_flourish", None)
+                    state.pop("flourish_intent", None)
+                    state["until"] = 0
                 render = getattr(group, "flourish_render", None)
                 pending = getattr(group, "_flourish_recovery", None)
                 if pending:
@@ -322,7 +341,6 @@ class DisplayScheduler:
                     if not p.enabled and not state.get("recovery_shutdown"):
                         group.cancel_flourish_recovery()
                         continue
-                    in_hours = p.morning_start <= now.strftime("%H:%M") < p.evening_end
                     if blocked or not in_hours or state.get("recovery_shutdown"):
                         # Once an off transition starts, finish it even if the
                         # daylight signal changes while a controller is offline.
@@ -345,8 +363,10 @@ class DisplayScheduler:
                             state.pop("daylight_resume", None)
                         elif state.get("daylight_resume"):
                             state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
-                        state.update(mode="daylight" if blocked else "off", next=0,
+                        state.update(mode="daylight" if blocked and in_hours else "off", next=0,
                                      communication_failures=0, retry_at=0)
+                        if not in_hours:
+                            state["override"] = 0
                         continue
                     if clock < state.get("retry_at", 0):
                         continue
@@ -368,15 +388,17 @@ class DisplayScheduler:
                     if not render or render[0] is not state["custom"]:
                         state.update(custom=None, until=0, next=0)
                         continue
-                    if blocked or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
+                    if blocked or outside_hours or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
                         level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
                         if key == "light.twinkly_front":
                             await self._try_stop_house_flourish()
-                        if blocked:
+                        shut_down = blocked or outside_hours
+                        if shut_down:
                             state["recovery_shutdown"] = True
-                            state["daylight_resume"] = (render[-1][0], generation)
+                            if blocked and in_hours:
+                                state["daylight_resume"] = (render[-1][0], generation)
                         try:
-                            if blocked:
+                            if shut_down:
                                 ended = await group.end_flourish(state["custom"], level, restore=False, retry_off=True)
                             else:
                                 ended = await group.end_flourish(state["custom"], level, restore=True)
@@ -392,32 +414,49 @@ class DisplayScheduler:
                             state.pop("daylight_resume", None)
                             state.update(custom=None, until=0, next=0)
                             continue
-                        state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
-                        if blocked:
+                        state.update(custom=None, next=clock+p.flourish_movie_seconds,
+                                     mode="daylight" if blocked and in_hours else "off" if shut_down else "normal")
+                        if shut_down:
                             state["until"] = 0
+                            if not in_hours:
+                                state.update(override=0, next=0)
                             if state.get("daylight_resume"):
                                 state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
                     else:
                         state["mode"] = "flourish"
                     continue
-                if blocked and group.native_effect and p.enabled:
+                if (p.enabled and group.native_effect and not group.active
+                        and (blocked or outside_hours or shutdown_generation is not None)):
+                    # An operating-hours shutdown never authorizes automatic
+                    # restart. Once requested, retry the same owned generation
+                    # even if the controller remains offline until morning.
+                    window_shutdown = outside_hours or shutdown_generation is not None
+                    if window_shutdown:
+                        state["window_shutdown_generation"] = generation
+                        state.pop("daylight_resume", None)
                     if clock < state.get("retry_at", 0):
                         continue
-                    state["daylight_resume"] = (group.native_effect, generation)
+                    if not window_shutdown:
+                        state["daylight_resume"] = (group.native_effect, generation)
                     try:
                         applied = await group.native_off(expected_generation=generation)
                     except Exception as exc:
-                        _LOGGER.exception("Daylight shutdown failed for %s", key)
+                        _LOGGER.exception("Scheduled display shutdown failed for %s", key)
+                        if window_shutdown and state.get("window_shutdown_generation") == generation:
+                            state["mode"] = "shutdown_pending"
                         self.record_failure(group, state, exc)
                         continue
+                    state.pop("window_shutdown_generation", None)
                     if applied is False:
                         state.pop("daylight_resume", None)
                         continue
                     if state.get("daylight_resume"):
                         state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
                     state.pop("transport_failure_since", None)
-                    state.update(until=0, next=0, mode="daylight", retry_at=0,
-                                 communication_failures=0)
+                    state.update(until=0, next=0, mode="off" if window_shutdown else "daylight",
+                                 retry_at=0, communication_failures=0)
+                    if window_shutdown:
+                        state["override"] = 0
                     continue
                 if not p.enabled or group.active or group.native_effect:
                     state.pop("daylight_resume", None)
@@ -427,7 +466,7 @@ class DisplayScheduler:
                     # within the normal display day. Never revive an overnight shutdown.
                     resume = state["daylight_resume"]
                     movie, suspended_generation = resume
-                    if p.morning_start <= now.strftime("%H:%M") < p.evening_end:
+                    if in_hours:
                         if clock < state["next"]:
                             continue
                         try:
@@ -450,7 +489,7 @@ class DisplayScheduler:
                         continue
                     state.pop("daylight_resume", None)
                 if not p.enabled or not group.native_effect or group.active or group.error:
-                    state.update(until=0, next=0, mode="daylight" if blocked else "off")
+                    state.update(until=0, next=0, mode="daylight" if blocked and in_hours else "off")
                     continue
                 if not self.idle():
                     return

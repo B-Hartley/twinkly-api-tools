@@ -62,3 +62,11 @@ class DisplayProfileTests(unittest.TestCase):
         for value in (24, -1, True, 100001, 40.5):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 DisplayProfile(daylight_lux=25, daylight_off_lux=value)
+
+    def test_display_operating_hours_and_flourish_intersection(self):
+        p=DisplayProfile(morning_start="06:30",morning_peak="08:00",
+                         evening_end="20:00",flourish_end="21:00")
+        for hour,minute,expected in [(6,29,False),(6,30,True),(19,59,True),(20,0,False),(23,0,False)]:
+            self.assertEqual(p.permits_display(datetime(2026,12,3,hour,minute)),expected)
+        self.assertTrue(p.permits_flourish(datetime(2026,12,3,19,59)))
+        self.assertFalse(p.permits_flourish(datetime(2026,12,3,20)))

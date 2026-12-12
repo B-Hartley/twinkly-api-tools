@@ -99,8 +99,13 @@ class DisplayProfile:
                 return round(x + (y - x) * (t - a) / (b - a))
         return points[-1][1]
 
+    def permits_display(self, now):
+        """The operating window includes morning start, excludes evening end."""
+        return minute(self.morning_start) <= now.hour * 60 + now.minute < minute(self.evening_end)
+
     def permits_flourish(self, now):
-        return minute(self.flourish_start) <= now.hour * 60 + now.minute < minute(self.flourish_end)
+        return (self.permits_display(now)
+                and minute(self.flourish_start) <= now.hour * 60 + now.minute < minute(self.flourish_end))
 
     def next_movie(self, catalogue, previous, flourish=False):
         configured = self.flourish_movies if flourish else self.movies

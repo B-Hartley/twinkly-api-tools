@@ -31,6 +31,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     def check(self, clock=700, wall=10000, last=None):
         return eligible(self.ctx,self.scheduler,clock,wall,last)
 
+    def test_pending_window_shutdown_blocks_reload_even_for_generation_zero(self):
+        self.state["window_shutdown_generation"]=0
+        self.assertFalse(self.check())
+        self.state.pop("window_shutdown_generation")
+        self.assertTrue(self.check())
+
     def test_threshold_and_cooldown(self):
         self.assertFalse(self.check(clock=699))
         self.assertTrue(self.check())
