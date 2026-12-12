@@ -284,11 +284,20 @@ class Group:
             raise self.TopologyChanged(f"{m['name']}: controller group changed")
 
     async def validate(self):
-        try:
-            await self.all_members(self.validate_member)
-        except self.TopologyChanged as exc:
-            self.abandon_stream(str(exc),topology_changed=True)
-            raise
+        # Inspect all completed observations: a timeout on one controller
+        # must not mask a verified topology change on another.
+        results=await self._batch.run(self.members,self.validate_member,return_exceptions=True)
+        changed=next((result for result in results if isinstance(result,self.TopologyChanged)),None)
+        if changed is not None:
+            self.abandon_stream(str(changed),topology_changed=True)
+        for result in results:
+            if isinstance(result,asyncio.CancelledError):
+                raise result
+        if changed is not None:
+            raise changed
+        for result in results:
+            if isinstance(result,BaseException):
+                raise result
 
     async def batch_members(self, callback, members=None, *, stop_on_error=False):
         selected=self.members if members is None else members
@@ -515,6 +524,9 @@ class Group:
             self.error = False
             self.cancel_flourish_recovery()
             return True
+        except self.TopologyChanged as exc:
+            self.abandon_stream(str(exc),topology_changed=True)
+            raise
         except BaseException:
             # A lost response does not prove the hardware is off.
             self.error = self.native_effect is None

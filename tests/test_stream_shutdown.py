@@ -654,3 +654,29 @@ class StreamRecoveryTests(unittest.IsolatedAsyncioTestCase):
         g._last_frame_start=100
         with patch.object(time,"monotonic",return_value=100.02):
             self.assertAlmostEqual(g.frame_delay(0),1/15-.02)
+
+    async def test_timeout_does_not_mask_another_controller_topology_change(self):
+        g=self.make_group()
+        other=dict(g.master,mac="000000000002",ip="192.0.2.2",name="Other")
+        g.members.append(other)
+        g.validate_member=AsyncMock(side_effect=[
+            RuntimeError("TimeoutError"),Group.TopologyChanged("Other: group changed")])
+        with self.assertRaises(Group.TopologyChanged):
+            await g.validate()
+        self.assertFalse(g.active)
+        self.assertTrue(g.error)
+        self.assertEqual(g._stream_recovery["outcome"],"topology_changed")
+        g.shutdown.assert_not_awaited()
+
+    async def test_flourish_master_change_discards_pending_restore(self):
+        g=self.make_group()
+        g._flourish_recovery=("Movie: A",100)
+        g.validate_member=AsyncMock(side_effect=Group.TopologyChanged("Master changed"))
+        g.notify_registered=Mock()
+        with self.assertRaises(Group.TopologyChanged):
+            await g.recover_flourish()
+        self.assertTrue(g.error)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertEqual(g._stream_recovery["outcome"],"topology_changed")
+        g.mode.assert_not_awaited()
+        g.shutdown.assert_not_awaited()
