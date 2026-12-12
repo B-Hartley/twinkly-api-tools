@@ -370,3 +370,130 @@ class FlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await g.native_off(expected_recovery=pending))
         g.mode.assert_awaited_once_with("off")
         self.assertIsNone(g._flourish_recovery)
+
+class RuntimeAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    def make_group(self, two=False):
+        g=group(two)
+        del g.login
+        del g.member_mode
+        g.session=object()
+        for i, member in enumerate(g.members, 1):
+            member["ip"]=f"192.0.2.{i}"
+        g.tokens={m["mac"]:"old-"+m["mac"] for m in g.members}
+        g.expiry={m["mac"]:time.monotonic()+600 for m in g.members}
+        g._native_level_pct=40
+        g._movie_catalogue_cache=object()
+        g.query=AsyncMock()
+        return g
+
+    @staticmethod
+    def ok(data=None):
+        return {"ok":True,"data":{} if data is None else data}
+
+    @staticmethod
+    def fail(error):
+        return {"ok":False,"error":error}
+
+    def login_response(self):
+        return self.ok({"authentication_token":"fresh","challenge-response":"proof",
+                        "authentication_token_expires_in":3600})
+
+    async def test_rejected_authenticated_read_refreshes_only_affected_controller(self):
+        g=self.make_group(True)
+        g.query.side_effect=[self.fail("HTTP 401"),self.login_response(),self.ok(),
+                             self.ok({"mode":"movie"})]
+        self.assertEqual(await g.authenticated_read(g.master,ns["MODE"]),{"mode":"movie"})
+        self.assertEqual(g.tokens,{"a":"fresh","b":"old-b"})
+        self.assertEqual(g.query.await_count,4)
+        self.assertEqual(g.query.await_args_list[-1].kwargs["token"],"fresh")
+        self.assertIsNone(g._native_level_pct)
+        self.assertIsNone(g._movie_catalogue_cache)
+
+    async def test_brightness_write_recovers_definite_device_auth_rejection(self):
+        g=self.make_group()
+        g.query.side_effect=[self.fail("Device code 1101"),self.login_response(),self.ok(),self.ok()]
+        await g.native_level(80)
+        self.assertEqual(g._native_level_pct,80)
+        self.assertEqual(g.tokens["a"],"fresh")
+        writes=[call for call in g.query.await_args_list
+                if call.args[2]=="/xled/v1/led/out/brightness"]
+        self.assertEqual(len(writes),2)
+        self.assertEqual([call.kwargs["token"] for call in writes],["old-a","fresh"])
+        self.assertEqual(writes[0].kwargs["payload"],writes[1].kwargs["payload"])
+
+    async def test_mode_write_recovers_definite_http_rejection(self):
+        g=self.make_group()
+        g.query.side_effect=[self.fail("HTTP 403"),self.login_response(),self.ok(),self.ok()]
+        await g.member_mode(g.master,"off")
+        self.assertEqual(g.query.await_count,4)
+        self.assertEqual(g.query.await_args_list[-1].kwargs["payload"],{"mode":"off"})
+
+    async def test_second_rejection_is_not_retried(self):
+        g=self.make_group()
+        g.query.side_effect=[self.fail("HTTP 401"),self.login_response(),self.ok(),
+                             self.fail("HTTP 401")]
+        with self.assertRaises(Group.AuthenticationRejected):
+            await g.authenticated_read(g.master,ns["MODE"])
+        self.assertEqual(g.query.await_count,4)
+        self.assertNotIn("a",g.tokens)
+        self.assertNotIn("a",g.expiry)
+
+    async def test_uncertain_write_with_rejected_readback_is_not_replayed(self):
+        g=self.make_group()
+        g._flourish_resilience=True
+        g.query.side_effect=[self.fail("TimeoutError"),self.fail("HTTP 401")]
+        with self.assertRaisesRegex(RuntimeError,"write uncertain; readback failed"):
+            await g.authenticated_absolute_write(g.master,ns["MODE"],{"mode":"off"})
+        self.assertEqual(g.query.await_count,2)
+        self.assertEqual(g.query.await_args_list[0].kwargs["method"],"POST")
+        self.assertNotIn("method",g.query.await_args_list[1].kwargs)
+        self.assertNotIn("a",g.tokens)
+
+    async def test_late_rejection_does_not_invalidate_newer_session(self):
+        g=self.make_group()
+        async def reply(*args,**kwargs):
+            g.tokens["a"]="newer"
+            return self.fail("HTTP 401")
+        g.query.side_effect=reply
+        with self.assertRaises(Group.AuthenticationRejected):
+            await g.call(g.master,ns["MODE"],token="old-a")
+        self.assertEqual(g.tokens["a"],"newer")
+        self.assertEqual(g._native_level_pct,40)
+
+    async def test_invalid_login_metadata_never_verifies_or_caches(self):
+        for field,value in (("authentication_token",""),("challenge-response",None),
+                            ("authentication_token_expires_in","nan"),
+                            ("authentication_token_expires_in",True),
+                            ("authentication_token_expires_in",-1),
+                            ("authentication_token_expires_in",float("inf"))):
+            with self.subTest(field=field,value=value):
+                g=self.make_group()
+                data=self.login_response()["data"]
+                data[field]=value
+                g.query.return_value=self.ok(data)
+                with self.assertRaisesRegex(RuntimeError,"Invalid authentication"):
+                    await g.login(g.master)
+                self.assertEqual(g.query.await_count,1)
+                self.assertNotIn("a",g.tokens)
+                self.assertNotIn("a",g.expiry)
+
+    async def test_movie_endpoint_does_not_hide_transport_failure(self):
+        g=self.make_group()
+        g.query.return_value=self.fail("HTTP 503")
+        with self.assertRaisesRegex(RuntimeError,"HTTP 503"):
+            await g.movie_current_path(g.master)
+        self.assertEqual(g.query.await_count,1)
+
+    async def test_movie_endpoint_still_supports_legacy_path(self):
+        g=self.make_group()
+        g.query.side_effect=[self.fail("HTTP 404"),self.ok({"id":1})]
+        self.assertEqual(await g.movie_current_path(g.master),"/xled/v1/led/movies/current")
+        self.assertEqual(g.query.await_count,2)
+
+    async def test_uncertain_normal_brightness_write_is_not_replayed(self):
+        g=self.make_group()
+        g.query.return_value=self.fail("TimeoutError")
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await g.native_level(80)
+        self.assertEqual(g.query.await_count,1)
+        self.assertIsNone(g._native_level_pct)
