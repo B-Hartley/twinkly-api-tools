@@ -265,3 +265,69 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["next"],0)
         self.assertNotIn("daylight_resume",state)
         self.assertIsNone(controller.native_effect)
+
+    async def test_stopped_queued_custom_flourish_does_not_validate_or_write(self):
+        controller=self.make_group("Movie: A")
+        wanted=True
+        async with controller.lock:
+            started=await self.queue(controller.begin_flourish(
+                "Movie: A","Grand illumination",[],[],10,255,
+                expected_generation=0,still_requested=lambda:wanted))
+            wanted=False
+        self.assertIsNone(await started)
+        controller.validate.assert_not_awaited()
+        controller.native_level.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        self.assertEqual(controller.native_effect,"Movie: A")
+
+    async def test_stop_during_custom_preflight_prevents_first_write(self):
+        controller=self.make_group("Movie: A")
+        entered,released=asyncio.Event(),asyncio.Event()
+        wanted=True
+        async def preflight():
+            entered.set()
+            await released.wait()
+        controller.validate.side_effect=preflight
+        started=asyncio.create_task(controller.begin_flourish(
+            "Movie: A","Grand illumination",[],[],10,255,
+            expected_generation=0,still_requested=lambda:wanted))
+        await entered.wait()
+        wanted=False
+        released.set()
+        self.assertIsNone(await started)
+        self.assertFalse(controller._flourish_resilience)
+        self.assertEqual(controller.control_generation(),0)
+        controller.native_level.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        self.assertEqual(controller.native_effect,"Movie: A")
+
+    async def test_stop_during_stored_movie_flourish_preflight_prevents_write(self):
+        controller=self.make_group("Movie: A")
+        entered,released=asyncio.Event(),asyncio.Event()
+        wanted=True
+        async def preflight():
+            entered.set()
+            await released.wait()
+        controller.validate.side_effect=preflight
+        started=asyncio.create_task(controller.scheduled_movie(
+            "Movie: A","Movie: B",255,expected_generation=0,
+            still_requested=lambda:wanted))
+        await entered.wait()
+        wanted=False
+        released.set()
+        self.assertFalse(await started)
+        controller.native_level.assert_not_awaited()
+        controller.select_movie.assert_not_awaited()
+        self.assertEqual(controller.native_effect,"Movie: A")
+
+    async def test_queued_flourish_brightness_write_is_cancelled(self):
+        controller=self.make_group("Movie: A")
+        async with controller.lock:
+            wanted=True
+            started=await self.queue(controller.scheduled_movie(
+                "Movie: A","Movie: A",255,expected_generation=0,
+                still_requested=lambda:wanted))
+            wanted=False
+        self.assertFalse(await started)
+        controller.native_level.assert_not_awaited()
+        self.assertEqual(controller.native_brightness,80)

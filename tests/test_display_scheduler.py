@@ -70,7 +70,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100):
             self.assertTrue(await self.scheduler.flourish())
             await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 255, expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 255, expected_generation=0, still_requested=ANY)
         self.front.scheduled_movie.reset_mock()
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=221):
             await self.scheduler.tick()
@@ -672,3 +672,72 @@ class DisplayProfilePersistenceTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.configure(self.call(movie_seconds=60))
         self.scheduler.store.async_save.assert_not_awaited()
         self.scheduler.status_callback.assert_not_called()
+
+class FlourishIntentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.call=types.SimpleNamespace(data={"entity_id":self.key})
+
+    async def test_stop_supersedes_waiting_flourish_movie_rotation(self):
+        entered,released=asyncio.Event(),asyncio.Event()
+        async def rotate(expected,effect,brightness,**kwargs):
+            if "still_requested" in kwargs:
+                entered.set()
+                await released.wait()
+                self.assertFalse(kwargs["still_requested"]())
+                return False
+            return True
+        self.front.scheduled_movie.side_effect=rotate
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.flourish(self.call)
+            tick=asyncio.create_task(self.scheduler.tick())
+            await asyncio.wait_for(entered.wait(),1)
+            stop=asyncio.create_task(self.scheduler.stop_flourish(self.call))
+            await asyncio.sleep(0)
+            released.set()
+            await asyncio.gather(tick,stop)
+        state=self.scheduler.state(self.key)
+        self.assertEqual(state["until"],0)
+        self.assertEqual(state["mode"],"normal")
+        self.assertNotIn("flourish_intent",state)
+
+    async def test_new_equal_deadline_has_distinct_intent(self):
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.flourish(self.call)
+            state=self.scheduler.state(self.key)
+            first=state["flourish_intent"]
+            deadline=state["until"]
+            await self.scheduler.flourish(self.call)
+            self.assertEqual(state["until"],deadline)
+            self.assertIsNot(state["flourish_intent"],first)
+
+    async def test_manual_off_clears_requested_flourish(self):
+        await self.scheduler.flourish(types.SimpleNamespace(data={
+            "entity_id":self.key,"flourish":"Bush chase"}))
+        self.scheduler.manual(self.key,off=True)
+        state=self.scheduler.state(self.key)
+        self.assertEqual(state["until"],0)
+        self.assertNotIn("requested_flourish",state)
+        self.assertNotIn("flourish_intent",state)
+
+    async def test_stop_does_not_restart_hourly_flourish_in_same_minute(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(hourly_flourish=True)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.stop_flourish(self.call)
+            await self.scheduler.tick()
+        state=self.scheduler.state(self.key)
+        self.assertEqual(state["until"],0)
+        self.assertEqual(state["mode"],"normal")
+        for call in self.front.scheduled_movie.await_args_list:
+            self.assertNotIn("still_requested",call.kwargs)
+
+    async def test_hourly_flourish_does_not_replace_active_manual_request(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(hourly_flourish=True)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.flourish(self.call)
+            state=self.scheduler.state(self.key)
+            intent=state["flourish_intent"]
+            deadline=state["until"]
+            await self.scheduler.tick()
+        self.assertEqual(state["until"],deadline)
+        self.assertIs(state["flourish_intent"],intent)
