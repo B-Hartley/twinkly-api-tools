@@ -1,0 +1,267 @@
+"""Queued scheduler commands must respect newer controller ownership."""
+import ast
+import asyncio
+from datetime import datetime
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from test_display_scheduler import DisplayScheduler, PACKAGE
+from test_stream_shutdown import group, source
+
+
+class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
+    def make_group(self, movie=None, *, two=True):
+        controller=group(two=two)
+        controller.active=False
+        controller.task=None
+        controller.native_effect=controller.last_movie=movie
+        controller.native_brightness=80
+        controller.movies={name:{member["mac"]:index for member in controller.members}
+                           for name,index in (("Movie: A",1),("Movie: B",2))}
+        controller.validate=AsyncMock()
+        controller.validate_member=AsyncMock()
+        controller.refresh_movies=AsyncMock()
+        controller.movie_current_path=AsyncMock(return_value="/xled/v1/movies/current")
+        controller.native_level=AsyncMock()
+        controller.select_movie=AsyncMock()
+        controller.shutdown=AsyncMock()
+        controller.notify_registered=Mock()
+        controller.close_udp=Mock()
+        return controller
+
+    def make_scheduler(self, controller):
+        key="light.twinkly_front"
+        controller.entities=[SimpleNamespace(entity_id=key,_attr_unique_id="physical_group_front")]
+        show=SimpleNamespace(status="idle",task=None,_lifecycle_lock=asyncio.Lock())
+        scheduler=DisplayScheduler(None,{"show":show,"maintenance":SimpleNamespace(enabled=False),
+                                         "virtual_groups":[controller]},None)
+        scheduler.now=lambda:datetime(2026,12,12,18)
+        return scheduler,scheduler.state(key)
+
+    async def queue(self, operation):
+        """Wait until the task reaches its lock acquisition, without a timed sleep."""
+        entered=asyncio.Event()
+        async def run():
+            entered.set()
+            return await operation
+        task=asyncio.create_task(run())
+        await entered.wait()
+        self.assertFalse(task.done())
+        return task
+
+    async def test_off_queued_during_resume_chooses_native_shutdown_after_lock(self):
+        controller=self.make_group()
+        entered,released=asyncio.Event(),asyncio.Event()
+        async def preflight():
+            entered.set()
+            await released.wait()
+        controller.validate.side_effect=preflight
+        resumed=asyncio.create_task(controller.resume_movie("Movie: A",180,expected_generation=0))
+        await entered.wait()
+        stopped=await self.queue(controller.turn_off())
+        released.set()
+        self.assertTrue(await resumed)
+        await stopped
+        self.assertEqual([call.args for call in controller.mode.await_args_list],[("movie",),("off",)])
+        self.assertIsNone(controller.native_effect)
+        self.assertFalse(controller.active)
+
+    async def test_standalone_entity_off_waits_for_queued_manual_movie_start(self):
+        tree=ast.parse(source.read_text(encoding="utf-8"))
+        entity_class=next(node for node in tree.body if isinstance(node,ast.ClassDef)
+                          and node.name=="VirtualLight")
+        methods=[node for node in entity_class.body if isinstance(node,ast.AsyncFunctionDef)
+                 and node.name in ("async_turn_on","async_turn_off")]
+        namespace={}
+        exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),"exec"),namespace)
+        controller=self.make_group(two=False)
+        entity=SimpleNamespace(group=controller,member=controller.master)
+        entered,released=asyncio.Event(),asyncio.Event()
+        async def preflight():
+            entered.set()
+            await released.wait()
+        controller.validate.side_effect=preflight
+        started=asyncio.create_task(namespace["async_turn_on"](entity,effect="Movie: A",brightness=180))
+        await entered.wait()
+        stopped=await self.queue(namespace["async_turn_off"](entity))
+        released.set()
+        await asyncio.gather(started,stopped)
+        self.assertEqual([call.args for call in controller.mode.await_args_list],[("movie",),("off",)])
+        self.assertIsNone(controller.native_effect)
+        self.assertFalse(controller.active)
+
+    async def test_already_off_command_invalidates_queued_daylight_resume(self):
+        controller=self.make_group()
+        async with controller.lock:
+            stopped=await self.queue(controller.turn_off())
+            resumed=await self.queue(controller.resume_movie("Movie: A",180,expected_generation=0))
+        await stopped
+        self.assertFalse(await resumed)
+        controller.validate.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        self.assertIsNone(controller.native_effect)
+
+    async def test_old_daylight_shutdown_cannot_switch_off_new_movie(self):
+        controller=self.make_group("Movie: A")
+        generation=controller.control_generation()
+        async with controller.lock:
+            chosen=await self.queue(controller.play_movie("Movie: B",45))
+            stopped=await self.queue(controller.native_off(expected_generation=generation))
+        await chosen
+        self.assertFalse(await stopped)
+        self.assertEqual(controller.native_effect,"Movie: B")
+        self.assertEqual(controller.native_brightness,45)
+        controller.mode.assert_not_awaited()
+
+    async def test_same_movie_reselection_invalidates_queued_rotation(self):
+        controller=self.make_group("Movie: A")
+        generation=controller.control_generation()
+        async with controller.lock:
+            chosen=await self.queue(controller.play_movie("Movie: A",45))
+            rotated=await self.queue(controller.scheduled_movie(
+                "Movie: A","Movie: B",180,expected_generation=generation))
+        await chosen
+        self.assertFalse(await rotated)
+        self.assertEqual(controller.native_effect,"Movie: A")
+        self.assertEqual(controller.native_brightness,45)
+        controller.select_movie.assert_not_awaited()
+        controller.native_level.assert_awaited_once_with(round(45*100/255))
+
+    async def test_same_movie_reselection_invalidates_queued_flourish(self):
+        controller=self.make_group("Movie: A")
+        generation=controller.control_generation()
+        async with controller.lock:
+            chosen=await self.queue(controller.play_movie("Movie: A",45))
+            flourish=await self.queue(controller.begin_flourish(
+                "Movie: A","Grand illumination",[],[],10,255,expected_generation=generation))
+        await chosen
+        self.assertIsNone(await flourish)
+        self.assertEqual(controller.native_effect,"Movie: A")
+        self.assertFalse(controller.active)
+        controller.mode.assert_not_awaited()
+
+    async def test_queued_recovery_does_not_consume_equal_replacement_intent(self):
+        controller=self.make_group()
+        pending=controller._flourish_recovery=("Movie: A",80)
+        replacement=tuple(["Movie: A",80])
+        self.assertIsNot(pending,replacement)
+        async with controller.lock:
+            recovered=await self.queue(controller.recover_flourish(180,expected_recovery=pending))
+            controller._flourish_recovery=replacement
+        self.assertFalse(await recovered)
+        self.assertIs(controller._flourish_recovery,replacement)
+        controller.validate_member.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        controller.native_level.assert_not_awaited()
+
+    async def test_superseded_resume_is_not_reported_as_successful(self):
+        controller=self.make_group()
+        scheduler,state=self.make_scheduler(controller)
+        state.update(mode="daylight",daylight_resume=("Movie: A",controller.control_generation()))
+        async with controller.lock:
+            stopped=await self.queue(controller.turn_off())
+            tick=await self.queue(scheduler.tick())
+        await stopped
+        await tick
+        self.assertNotEqual(state["mode"],"normal")
+        self.assertEqual(state["next"],0)
+        self.assertNotIn("daylight_resume",state)
+        controller.mode.assert_not_awaited()
+
+    async def test_manual_off_cancels_resume_already_queued_ahead_of_it(self):
+        controller=self.make_group()
+        scheduler,state=self.make_scheduler(controller)
+        state.update(mode="daylight",daylight_resume=("Movie: A",controller.control_generation()))
+        async with controller.lock:
+            tick=await self.queue(scheduler.tick())
+            scheduler.manual("light.twinkly_front",off=True)
+            stopped=await self.queue(controller.turn_off())
+        await asyncio.gather(tick,stopped)
+        self.assertIsNone(controller.native_effect)
+        self.assertEqual(state["mode"],"off")
+        self.assertNotIn("daylight_resume",state)
+        controller.select_movie.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+
+    async def test_manual_off_during_resume_preflight_prevents_first_write(self):
+        controller=self.make_group()
+        scheduler,state=self.make_scheduler(controller)
+        state.update(mode="daylight",daylight_resume=("Movie: A",controller.control_generation()))
+        entered,released=asyncio.Event(),asyncio.Event()
+        async def preflight():
+            entered.set()
+            await released.wait()
+        controller.validate.side_effect=preflight
+        tick=asyncio.create_task(scheduler.tick())
+        await entered.wait()
+        scheduler.manual("light.twinkly_front",off=True)
+        stopped=await self.queue(controller.turn_off())
+        released.set()
+        await asyncio.gather(tick,stopped)
+        self.assertIsNone(controller.native_effect)
+        self.assertEqual(state["mode"],"off")
+        self.assertEqual(state["next"],0)
+        self.assertNotIn("daylight_resume",state)
+        controller.native_level.assert_not_awaited()
+        controller.select_movie.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+
+    async def test_superseded_recovery_does_not_reset_failure_or_success_schedule(self):
+        controller=self.make_group()
+        pending=controller._flourish_recovery=("Movie: A",80)
+        scheduler,state=self.make_scheduler(controller)
+        state.update(mode="recovering",next=77,communication_failures=2)
+        replacement=tuple(["Movie: A",80])
+        async with controller.lock:
+            tick=await self.queue(scheduler.tick())
+            controller._flourish_recovery=replacement
+        await tick
+        self.assertIsNot(pending,replacement)
+        self.assertIs(controller._flourish_recovery,replacement)
+        self.assertEqual(state["mode"],"recovering")
+        self.assertEqual(state["next"],77)
+        self.assertEqual(state["communication_failures"],2)
+        controller.mode.assert_not_awaited()
+
+    async def test_failed_resume_retries_its_own_generation_after_backoff(self):
+        controller=self.make_group()
+        scheduler,state=self.make_scheduler(controller)
+        state.update(mode="daylight",daylight_resume=("Movie: A",controller.control_generation()))
+        controller.native_level.side_effect=[RuntimeError("TimeoutError"),None]
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100), self.assertLogs(level="ERROR"):
+            await scheduler.tick()
+        self.assertEqual(state["daylight_resume"],("Movie: A",controller.control_generation()))
+        self.assertEqual(state["next"],160)
+        self.assertNotEqual(state["mode"],"normal")
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=159):
+            await scheduler.tick()
+        self.assertEqual(controller.native_level.await_count,1)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=160):
+            await scheduler.tick()
+        self.assertEqual(controller.native_level.await_count,2)
+        self.assertEqual(controller.native_effect,"Movie: A")
+        self.assertEqual(state["mode"],"normal")
+        self.assertNotIn("daylight_resume",state)
+
+    async def test_failed_resume_cannot_recreate_intent_cleared_by_manual_off(self):
+        controller=self.make_group()
+        scheduler,state=self.make_scheduler(controller)
+        state.update(mode="daylight",daylight_resume=("Movie: A",controller.control_generation()))
+        entered,released=asyncio.Event(),asyncio.Event()
+        async def failed_brightness(level):
+            entered.set()
+            await released.wait()
+            raise RuntimeError("TimeoutError")
+        controller.native_level.side_effect=failed_brightness
+        with self.assertLogs(level="ERROR"):
+            tick=asyncio.create_task(scheduler.tick())
+            await entered.wait()
+            scheduler.manual("light.twinkly_front",off=True)
+            stopped=await self.queue(controller.turn_off())
+            released.set()
+            await asyncio.gather(tick,stopped)
+        self.assertEqual(state["mode"],"off")
+        self.assertEqual(state["next"],0)
+        self.assertNotIn("daylight_resume",state)
+        self.assertIsNone(controller.native_effect)
