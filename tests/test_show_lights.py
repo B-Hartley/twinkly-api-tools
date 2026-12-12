@@ -339,6 +339,34 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.player._owned)
         self.assertFalse(self.group.error)
 
+    async def test_show_stop_releases_quarantined_group_without_writes(self):
+        await self.prepare()
+        self.group.abandon_stream("Controller replaced",topology_changed=True)
+        await self.player.stop()
+        self.assertFalse(self.player._owned)
+        self.assertTrue(self.group.error)
+        self.group.shutdown.assert_not_awaited()
+        self.group.mode.assert_not_awaited()
+
+    async def test_show_stop_respects_external_mode_after_recovery(self):
+        await self.prepare()
+        self.group.abandon_stream("External mode: movie")
+        await self.player.stop()
+        self.assertFalse(self.player._owned)
+        self.assertFalse(self.group.error)
+        self.group.shutdown.assert_not_awaited()
+        self.group.mode.assert_not_awaited()
+
+    async def test_symphony_does_not_restore_released_group(self):
+        await self.prepare()
+        self.player._display_snapshot[self.group]={"kind":"movie","movie":"Movie: Snow","brightness":100}
+        self.group.abandon_stream("External mode: movie")
+        handover=await self.player.restore_orchestra_display()
+        self.assertEqual(handover,{"restored_groups":0,"unrestorable_groups":1})
+        self.assertFalse(self.player._owned)
+        self.group.shutdown.assert_not_awaited()
+        self.group.mode.assert_not_awaited()
+
     async def test_zero_brightness_does_not_start_movie(self):
         await self.prepare()
         await self.player.apply([{"targets": ["light.front"], "stored_movie": True}], 0)

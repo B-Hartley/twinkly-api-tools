@@ -680,3 +680,143 @@ class StreamRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(g._stream_recovery["outcome"],"topology_changed")
         g.mode.assert_not_awaited()
         g.shutdown.assert_not_awaited()
+
+class PlaybackLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def make_idle_group(self):
+        g=group()
+        g.active=False
+        g.task=None
+        g.native_effect="Movie: A"
+        g.native_level=AsyncMock()
+        g.validate=AsyncMock()
+        g.authenticated_read=AsyncMock(return_value={"mode":"movie"})
+        g._flourish_recovery=("Movie: A",100)
+        return g
+
+    async def test_stop_failure_commits_local_off_and_retains_retry_state(self):
+        g=group()
+        g.native_effect=None
+        g.hold_idle=True
+        g.pane_states[("a",0)]=(True,100,(255,0,0,0))
+        g.pane_overrides.add("a")
+        g.combined_selected.add("a")
+        g.flourish_render=(object(),)
+        g._flourish_recovery=("Movie: A",100)
+        g.shutdown=AsyncMock(side_effect=[RuntimeError("offline"),None])
+        old_task=g.task
+        with self.assertRaisesRegex(RuntimeError,"offline"):
+            await g.stop()
+        old_task.cancel.assert_called_once()
+        self.assertFalse(g.active)
+        self.assertFalse(g.hold_idle)
+        self.assertTrue(g.error)
+        self.assertFalse(g.any_on())
+        self.assertFalse(g.pane_states)
+        self.assertFalse(g.combined_selected)
+        self.assertIsNone(g.flourish_render)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertIsNone(g.task)
+        g.notify.assert_called_once()
+        await g.stop()
+        self.assertFalse(g.error)
+        self.assertEqual(g.shutdown.await_count,2)
+
+    async def test_cancelled_shutdown_is_not_reported_as_confirmed_off(self):
+        g=group()
+        g.shutdown=AsyncMock(side_effect=asyncio.CancelledError())
+        with self.assertRaises(asyncio.CancelledError):
+            await g.stop()
+        self.assertTrue(g.error)
+        self.assertFalse(g.active)
+        self.assertFalse(g.any_on())
+        g.notify.assert_called_once()
+
+    async def test_detach_never_cancels_its_current_worker(self):
+        g=group()
+        g.task=asyncio.current_task()
+        self.assertIs(g.detach_stream(),asyncio.current_task())
+        self.assertIsNone(g.task)
+        self.assertFalse(g.active)
+        self.assertFalse(g.hold_idle)
+
+    async def test_shutdown_closes_udp_even_when_wire_guard_rejects(self):
+        g=group(True)
+        sock=Mock()
+        g._udp_sockets={"a":sock}
+        g._stream_topology_changed="Controller replaced"
+        with self.assertRaises(Group.TopologyChanged):
+            await g.shutdown("off")
+        sock.close.assert_called_once()
+        self.assertFalse(g._udp_sockets)
+        g.member_mode.assert_not_awaited()
+        g.black_frames.assert_not_awaited()
+
+    async def test_external_realtime_mode_rejected_before_any_write(self):
+        g=self.make_idle_group()
+        g.authenticated_read.return_value={"mode":"rt"}
+        with self.assertRaisesRegex(RuntimeError,"unsupported mode"):
+            await g.prepare_start()
+        g.mode.assert_not_awaited()
+        g.native_level.assert_not_awaited()
+        self.assertEqual(g.native_effect,"Movie: A")
+        self.assertEqual(g._flourish_recovery,("Movie: A",100))
+
+    async def test_successful_preflight_changes_nothing_until_activation(self):
+        g=self.make_idle_group()
+        g._stream_release_reason="Previous external mode"
+        previous=await g.prepare_start()
+        self.assertEqual(previous,"movie")
+        g.mode.assert_not_awaited()
+        g.native_level.assert_not_awaited()
+        await g.activate_start(previous)
+        g.mode.assert_awaited_once_with("off")
+        g.native_level.assert_awaited_once_with(100)
+        self.assertIsNone(g.native_effect)
+        self.assertIsNone(g.stream_release_reason())
+        self.assertIsNone(g._flourish_recovery)
+        self.assertEqual(g.previous,"off")
+
+    async def test_combined_preflight_failure_does_not_touch_healthy_group(self):
+        a,b=self.make_idle_group(),self.make_idle_group()
+        b.lock=a.lock
+        b.validate.side_effect=RuntimeError("offline")
+        with self.assertRaisesRegex(RuntimeError,"offline"):
+            await update([(a,a.members),(b,b.members)],True,{},combined=True)
+        for g in (a,b):
+            g.native_level.assert_not_awaited()
+            g.mode.assert_not_awaited()
+            g.member_mode.assert_not_awaited()
+            g.send.assert_not_awaited()
+            self.assertEqual(g.native_effect,"Movie: A")
+            self.assertEqual(g._flourish_recovery,("Movie: A",100))
+
+    async def test_invalid_pane_effect_does_not_touch_playback(self):
+        g=self.make_idle_group()
+        with self.assertRaisesRegex(RuntimeError,"captured pane map"):
+            await g.update_pane(g.master,0,True,{"effect":"Unknown effect"})
+        g.mode.assert_not_awaited()
+        g.native_level.assert_not_awaited()
+        g.member_mode.assert_not_awaited()
+        self.assertFalse(g.pane_states)
+        self.assertEqual(g.native_effect,"Movie: A")
+        self.assertEqual(g._flourish_recovery,("Movie: A",100))
+
+    async def test_manual_off_cancels_idle_pending_flourish(self):
+        g=self.make_idle_group()
+        g.native_effect=None
+        g.flourish_render=(object(),)
+        await update([(g,g.members)],False,{})
+        self.assertIsNone(g._flourish_recovery)
+        self.assertIsNone(g.flourish_render)
+        g.mode.assert_not_awaited()
+        g.send.assert_not_awaited()
+
+    async def test_failed_start_rollback_keeps_error_for_explicit_retry(self):
+        g=self.make_idle_group()
+        g.shutdown=AsyncMock(side_effect=RuntimeError("offline"))
+        g.previous="off"
+        with self.assertRaisesRegex(RuntimeError,"offline"):
+            await g.restore()
+        self.assertTrue(g.error)
+        self.assertFalse(g.active)
+        g.notify.assert_called_once()
