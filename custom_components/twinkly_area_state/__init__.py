@@ -25,9 +25,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.components.persistent_notification import async_create
 
-from .const import DOMAIN, CONF_DEVICES_JSON
+from .const import DOMAIN, CONF_DEVICES_JSON, CONF_INVENTORY_EXPLICIT
 from .config_flow import validate_devices, configured_twinkly_devices
-from .inventory import merge_controller_inventory
+from .inventory import effective_controller_inventory
 from .parallel import ControllerBatch, communication_error
 
 _LOGGER = logging.getLogger(__name__)
@@ -579,7 +579,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register capture, audit, and explicitly non-destructive restore-plan actions."""
     devices = validate_devices(entry.data[CONF_DEVICES_JSON])
     native = configured_twinkly_devices(hass.config_entries.async_entries("twinkly"))
-    devices = merge_controller_inventory(devices, native)
+    devices = effective_controller_inventory(devices, native,
+        explicit=entry.data.get(CONF_INVENTORY_EXPLICIT, False))
     # Persist migrated inventory before native config entries can be removed.
     import json
     saved_devices = validate_devices(entry.data[CONF_DEVICES_JSON])
