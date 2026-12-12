@@ -15,9 +15,11 @@ parallel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
 light_source = ROOT / "light.py"
 light_ast = ast.parse(light_source.read_text())
-light_ns = {"asyncio": asyncio, "time": time, "HomeAssistantError": RuntimeError, "_LOGGER": Mock()}
-exec(compile(ast.Module(body=[node for node in light_ast.body if getattr(node, "name", "") == "Group"], type_ignores=[]), str(light_source), "exec"), light_ns)
+light_ns = {"asyncio": asyncio, "time": time, "HomeAssistantError": RuntimeError, "_LOGGER": Mock(),
+            "CHASE_EFFECTS": ("Window Chase", "House and Garden Chase", "Bush and Window Chase V2")}
+exec(compile(ast.Module(body=[node for node in light_ast.body if getattr(node, "name", "") in ("Group", "update_together")], type_ignores=[]), str(light_source), "exec"), light_ns)
 Group = light_ns["Group"]
+update_together = light_ns["update_together"]
 show_source = ROOT / "show_lights.py"
 show_ast = ast.parse(show_source.read_text())
 show_ns = {
@@ -383,8 +385,8 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_scene_invalidates_ready_and_cleanup_does_not_touch_new_worker(self):
         await self.prepare()
         task=self.group.task
-        self.group.claim_control()
-        self.group.state["1"]=(True,99,(1,2,3,0))
+        await update_together([(self.group, [self.group.members[1]])], True,
+                              {"brightness": 99, "rgb_color": (1, 2, 3)})
         with self.assertRaisesRegex(RuntimeError,"stream changed"):
             self.player.check_ready()
         await self.player.stop()
@@ -395,6 +397,97 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
         self.group.task=None
+
+    async def test_failed_manual_scene_preserves_prepared_ownership_and_cleanup(self):
+        self.group.run = asyncio.Event().wait
+        await self.prepare()
+        generation = self.group.control_generation()
+        self.group.send.side_effect = RuntimeError("frame timeout")
+        with self.assertRaisesRegex(RuntimeError, "frame timeout"):
+            await update_together([(self.group, self.group.members)], True,
+                                  {"rgb_color": (0, 255, 0)})
+        self.assertEqual(self.group.control_generation(), generation)
+        self.player.check_ready()
+        self.group.send.side_effect = None
+        await self.player.stop()
+        self.group.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(self.group.active)
+        self.assertIsNone(self.group.task)
+
+    async def test_failed_manual_pane_preserves_prepared_ownership_and_cleanup(self):
+        self.group.run = asyncio.Event().wait
+        await self.prepare()
+        generation = self.group.control_generation()
+        self.group.send.side_effect = RuntimeError("frame timeout")
+        with self.assertRaisesRegex(RuntimeError, "frame timeout"):
+            await self.group.update_pane(self.group.master, 0, True,
+                                         {"rgb_color": (0, 255, 0)})
+        self.assertEqual(self.group.control_generation(), generation)
+        self.player.check_ready()
+        self.assertFalse(self.group.pane_overrides)
+        self.group.send.side_effect = None
+        await self.player.stop()
+        self.group.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(self.group.active)
+
+    async def test_cancelled_manual_scene_preserves_prepared_cleanup(self):
+        self.group.run = asyncio.Event().wait
+        await self.prepare()
+        sending = asyncio.Event()
+        async def send():
+            sending.set()
+            await asyncio.Event().wait()
+        self.group.send.side_effect = send
+        update = asyncio.create_task(update_together(
+            [(self.group, self.group.members)], True, {"rgb_color": (0, 255, 0)}))
+        await sending.wait()
+        update.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await update
+        self.player.check_ready()
+        self.group.send.side_effect = None
+        await self.player.stop()
+        self.group.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(self.group.active)
+
+    async def test_failed_combined_change_retains_both_show_groups_for_cleanup(self):
+        other = make_group(names=("other",), lock=self.group.lock)
+        self.entities["light.other"] = SimpleNamespace(group=other, effect_list=["Solid"])
+        await self.prepare()
+        await self.player.apply([{"targets": ["light.front", "light.other"],
+                                 "rgb": [255, 0, 0]}], 100)
+        old_states = {group: group.state.copy() for group in (self.group, other)}
+        for group in old_states:
+            group.send.reset_mock()
+        other.send.side_effect = RuntimeError("second group timeout")
+        with self.assertRaisesRegex(RuntimeError, "second group timeout"):
+            await update_together([(group, group.members) for group in old_states],
+                                  True, {"rgb_color": (0, 255, 0)})
+        for group, state in old_states.items():
+            group.send.assert_awaited_once()
+            self.assertEqual(group.state, state)
+            self.assertTrue(self.player.owns(group))
+            self.assertTrue(group.hold_idle)
+        other.send.side_effect = None
+        await self.player.stop()
+        for group in old_states:
+            group.shutdown.assert_awaited_once_with("off")
+            self.assertFalse(group.active)
+
+    async def test_failed_manual_native_off_preserves_finale_cleanup_ownership(self):
+        await self.prepare()
+        await self.player.apply([{"targets": ["light.front"], "stored_movie": True}], 20)
+        await self.player.finish()
+        generation = self.group.control_generation()
+        self.group.mode.side_effect = RuntimeError("off timeout")
+        with self.assertRaisesRegex(RuntimeError, "off timeout"):
+            await self.group.native_off()
+        self.assertEqual(self.group.control_generation(), generation)
+        self.assertTrue(self.player.owns(self.group))
+        self.group.mode.side_effect = None
+        await self.player.stop()
+        self.group.shutdown.assert_awaited_once_with("off")
+        self.assertIsNone(self.group.native_effect)
 
     async def test_stale_cue_cannot_write_or_stop_new_scene(self):
         await self.prepare()

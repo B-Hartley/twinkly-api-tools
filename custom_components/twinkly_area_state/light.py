@@ -1011,8 +1011,9 @@ class Group:
                 self._flourish_resilience = True
             try:
                 await self.validate()
-                self.claim_control()
                 await self.mode("off")
+                # An uncertain off still needs the existing owner's cleanup.
+                self.claim_control()
                 self.cancel_flourish_recovery()
                 self.error=False
                 self.native_effect=None
@@ -1090,8 +1091,6 @@ class Group:
                     activation_attempted=True
                     await self.activate_start(previous)
                     await self.mode("rt")
-                else:
-                    self.claim_control()
                 if self.any_on():
                     await self.send()
             except BaseException:
@@ -1101,6 +1100,10 @@ class Group:
                 if activation_attempted:
                     await asyncio.gather(self.restore(),return_exceptions=True)
                 raise
+            if not starting:
+                # The old scene remains authoritative when the send rolls back.
+                # Commit ownership only once its replacement has succeeded.
+                self.claim_control()
             if not self.any_on():
                 await self.idle_or_hold()
                 return
@@ -1226,8 +1229,6 @@ async def update_together(targets,on,kwargs,combined=False):
         for group,_ in changes:
             group.cancel_flourish_recovery()
             group.flourish_render=None
-            if group not in starting:
-                group.claim_control()
         old=[(g,{k:(g.state[k],g.effects[k],k in g.combined_selected) for k in values}) for g,values in changes]
         old_panes=[(g,g.pane_overrides.copy()) for g,_ in changes]
         old_chase=[(g,g.chase_started) for g,_ in changes]
@@ -1271,6 +1272,11 @@ async def update_together(targets,on,kwargs,combined=False):
             await asyncio.gather(*(g.restore() for g in starting),return_exceptions=True)
             # Active streams resend their previous state on the next tick.
             raise
+        # Every active scene rolls back together on send failure. Keep its
+        # previous owner until the complete replacement has been committed.
+        for group,_ in changes:
+            if group not in starting:
+                group.claim_control()
         # Off operations are committed before hardware shutdown; never roll back
         # to a streaming state if an off command fails.
         idle=[g for g,_ in changes if not g.any_on()]
