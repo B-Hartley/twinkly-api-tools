@@ -42,10 +42,11 @@
       },
       "controllers": {
         "title": "Manage controllers",
-        "description": "Edit the complete controller list. Test connectivity without saving, or submit to save and reload. {results}",
+        "description": "Edit the complete controller list. Test connectivity without saving, or save to make this list authoritative. Confirm removals and IP address changes explicitly. {results}",
         "data": {
           "devices_json": "Controller list (JSON)",
-          "test_only": "Test connectivity only (do not save)"
+          "test_only": "Test connectivity only (do not save)",
+          "confirm_removal": "Confirm removing controllers or replacing their IP addresses"
         }
       },
       "cloud": {
@@ -60,7 +61,8 @@
     },
     "error": {
       "cloud_auth_failed": "Cloud login failed. Check your credentials and network connection.",
-      "invalid_devices": "Enter a nonempty JSON list with unique names and private IPv4 addresses."
+      "invalid_devices": "Enter a nonempty JSON list with unique names and private IPv4 addresses.",
+      "confirm_removal": "One or more configured controller IP addresses would be removed. Tick the confirmation box to proceed."
     }
   }
 }
