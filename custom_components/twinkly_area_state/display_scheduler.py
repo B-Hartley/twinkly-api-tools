@@ -154,6 +154,7 @@ class DisplayScheduler:
             if not profile.enabled:
                 state.pop("daylight_resume", None)
                 state.pop("requested_flourish", None)
+                state.pop("flourish_intent", None)
                 state["until"] = 0
             self.notify()
 
@@ -164,6 +165,8 @@ class DisplayScheduler:
             state.pop("custom", None)
             state.pop("recovery_shutdown", None)
             state.pop("transport_failure_since", None)
+            state.pop("requested_flourish", None)
+            state.pop("flourish_intent", None)
             state.update(until=0, override=0, next=0, mode="off", communication_failures=0, retry_at=0)
         elif brightness:
             state["override"] = monotonic() + self.profile(key).override_minutes * 60
@@ -196,7 +199,8 @@ class DisplayScheduler:
         for key, group in self.groups():
             p = self.profile(key)
             if (target is None or target == key) and p.enabled and p.permits_flourish(now) and (group.native_effect or self.state(key).get("custom")) and not self.daylight_blocked(key):
-                self.state(key).update(until=monotonic() + p.flourish_seconds, next=0)
+                self.state(key).update(until=monotonic() + p.flourish_seconds, next=0,
+                                       flourish_intent=object())
                 self.state(key)["requested_flourish"] = requested
                 started = True
         self.notify()
@@ -208,8 +212,11 @@ class DisplayScheduler:
         target = call.data.get("entity_id")
         for key, group in self.groups():
             if target is None or target == key:
-                self.state(key).update(until=0, next=0)
-                self.state(key).pop("requested_flourish", None)
+                state = self.state(key)
+                now = self.now()
+                state.update(until=0, next=0, hour=(now.date(), now.hour))
+                state.pop("requested_flourish", None)
+                state.pop("flourish_intent", None)
         await self.tick()
         self.notify()
 
@@ -450,9 +457,20 @@ class DisplayScheduler:
                 hour = (now.date(), now.hour)
                 if p.hourly_flourish and p.permits_flourish(now) and state["hour"] != hour:
                     state["hour"] = hour
-                    if now.minute == 0:
-                        state.update(until=clock + p.hourly_seconds, next=0)
+                    if now.minute == 0 and clock >= state["until"]:
+                        state.update(until=clock + p.hourly_seconds, next=0,
+                                     flourish_intent=object())
+                        state.pop("requested_flourish", None)
                 exciting = clock < state["until"] and p.permits_flourish(now)
+                deadline = state["until"]
+                intent = state.get("flourish_intent")
+
+                def still_flourishing():
+                    return (state.get("flourish_intent") is intent
+                            and state["until"] == deadline and monotonic() < deadline
+                            and self.idle() and p.permits_flourish(self.now())
+                            and not self.daylight_blocked(key))
+
                 mode = "flourish" if exciting else "normal"
                 if exciting and clock >= max(state["next"], state.get("retry_at", 0)) and hasattr(group, "begin_flourish"):
                     options = {name: zones_for(group, name) for name in p.custom_flourishes}
@@ -464,17 +482,26 @@ class DisplayScheduler:
                         duration = min(DURATIONS[name], state["until"]-clock)
                         previous_level = group.native_brightness
                         try:
-                            token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100), expected_generation=generation)
+                            token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100), expected_generation=generation,
+                                                               still_requested=still_flourishing)
                         except Exception as exc:
                             _LOGGER.exception("Custom flourish failed for %s", key)
-                            state.update(until=0, next=monotonic()+60)
+                            if state.get("flourish_intent") is intent and state["until"] == deadline:
+                                state.update(until=0, next=monotonic()+60)
                             self.record_failure(group, state, exc)
                             continue
                         if token is not None:
-                            state.update(custom=token, custom_end=monotonic()+duration,
+                            # If Stop or a replacement arrived during the writes,
+                            # retain cleanup ownership but do not start house lights.
+                            current_request = still_flourishing()
+                            state.update(custom=token,
+                                         custom_end=monotonic()+duration if current_request else monotonic(),
                                          custom_previous_level=previous_level,
                                          last_flourish=name, last_palette=palette, mode="flourish")
-                            self.start_house_flourish(key, group, token, name, palette, duration)
+                            if current_request:
+                                self.start_house_flourish(key, group, token, name, palette, duration)
+                            continue
+                        if not still_flourishing():
                             continue
                 if clock < state.get("retry_at", 0):
                     continue
@@ -487,7 +514,13 @@ class DisplayScheduler:
                 brightness = group.native_brightness if not exciting and clock < state["override"] else round(level * 255 / 100)
                 try:
                     # Group method rechecks state inside the controller lock.
-                    applied = await group.scheduled_movie(current, effect, brightness, expected_generation=generation)
+                    guard = {"still_requested": still_flourishing} if exciting else {}
+                    applied = await group.scheduled_movie(current, effect, brightness,
+                                                          expected_generation=generation, **guard)
+                    if exciting and not still_flourishing():
+                        # Do not publish an older flourish's timer over Stop or
+                        # a newer request. A subsequent tick restores brightness.
+                        continue
                     if applied or not getattr(group, "_native_reconcile_required", False):
                         state.pop("transport_failure_since", None)
                         state.update(retry_at=0, communication_failures=0)

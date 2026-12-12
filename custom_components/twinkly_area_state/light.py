@@ -568,12 +568,13 @@ class Group:
                 return False
             return await self._restore_flourish_locked(brightness)
 
-    async def begin_flourish(self, expected, name, zones, palette, duration, brightness, *, expected_generation=None):
+    async def begin_flourish(self, expected, name, zones, palette, duration, brightness, *, expected_generation=None, still_requested=None):
         """Own the existing RT stream only while the expected movie is playing."""
         async with self.lock:
             if ((expected_generation is not None and self.control_generation() != expected_generation)
                     or self.native_effect != expected or not expected or self.active or self.error
-                    or getattr(self, "_flourish_recovery", None)):
+                    or getattr(self, "_flourish_recovery", None)
+                    or (still_requested is not None and not still_requested())):
                 return None
             self.guard()
             # Read-only preflight: leave a running movie alone if a member is
@@ -585,6 +586,9 @@ class Group:
             except BaseException:
                 self._flourish_resilience = previous_resilience
                 raise
+            if still_requested is not None and not still_requested():
+                self._flourish_resilience = previous_resilience
+                return None
             self.claim_control()
             token = object()
             previous = (expected, self.native_brightness)
@@ -942,11 +946,12 @@ class Group:
         self.notify_registered()
         return True
 
-    async def scheduled_movie(self,expected,effect,brightness,*,expected_generation=None):
+    async def scheduled_movie(self,expected,effect,brightness,*,expected_generation=None,still_requested=None):
         """Never revive an off group or overwrite a changed playback mode."""
         async with self.lock:
             if ((expected_generation is not None and self.control_generation()!=expected_generation)
-                    or not self.native_effect or self.native_effect!=expected or self.active or self.error):
+                    or not self.native_effect or self.native_effect!=expected or self.active or self.error
+                    or (still_requested is not None and not still_requested())):
                 return False
             self.guard()
             self._scheduled_read_resilience=True
@@ -962,7 +967,7 @@ class Group:
                         self.native_brightness=brightness
                         self.notify_registered()
                 else:
-                    await self._play_movie_locked(effect,brightness)
+                    return await self._play_movie_locked(effect,brightness,still_requested=still_requested)
                 return True
             except BaseException:
                 self._movie_catalogue_cache=None
