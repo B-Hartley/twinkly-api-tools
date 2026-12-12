@@ -420,3 +420,104 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
             await self.scheduler.tick()
         self.front.resume_movie.assert_not_awaited()
+
+class ClearBrightnessOverrideTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.call=types.SimpleNamespace(data={"entity_id":self.key})
+        self.scheduler.store=types.SimpleNamespace(async_save=AsyncMock())
+        self.scheduler.status_callback=Mock()
+        self.front.native_off=AsyncMock()
+        self.front.resume_movie=AsyncMock()
+
+    async def test_clear_is_local_and_only_affects_selected_group(self):
+        front=self.scheduler.state(self.key)
+        back=self.scheduler.state("light.twinkly_conservatory")
+        front.update(override=500,next=200,until=300,mode="normal",retry_at=120,
+                     communication_failures=2)
+        back.update(override=600,next=250)
+        before=dict(front)
+        before["override"]=0
+        back_before=dict(back)
+        await self.scheduler.clear_brightness_override(self.call)
+        self.assertEqual(front,before)
+        self.assertEqual(back,back_before)
+        self.scheduler.store.async_save.assert_not_awaited()
+        self.scheduler.status_callback.assert_called_once()
+        self.front.scheduled_movie.assert_not_awaited()
+        self.front.native_off.assert_not_awaited()
+        self.front.resume_movie.assert_not_awaited()
+
+    async def test_next_tick_updates_brightness_without_resetting_rotation(self):
+        state=self.scheduler.state(self.key)
+        state.update(override=500,next=200,mode="normal")
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.clear_brightness_override(self.call)
+            await self.scheduler.tick()
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: A",191,expected_generation=0)
+        self.assertEqual(state["next"],200)
+        self.assertEqual(state["override"],0)
+        self.back.scheduled_movie.assert_not_awaited()
+
+    async def test_off_display_is_not_revived(self):
+        self.front.native_effect=None
+        self.scheduler.state(self.key)["override"]=500
+        await self.scheduler.clear_brightness_override(self.call)
+        await self.scheduler.tick()
+        self.front.scheduled_movie.assert_not_awaited()
+        self.front.resume_movie.assert_not_awaited()
+        self.front.native_off.assert_not_awaited()
+        self.assertEqual(self.scheduler.state(self.key)["override"],0)
+
+    async def test_show_or_maintenance_keeps_exclusive_control(self):
+        for status,maintenance in (("running",False),("idle",True)):
+            self.show.status=status
+            self.maintenance.enabled=maintenance
+            self.scheduler.state(self.key)["override"]=500
+            await self.scheduler.clear_brightness_override(self.call)
+            await self.scheduler.tick()
+            self.assertEqual(self.scheduler.state(self.key)["override"],0)
+        self.front.scheduled_movie.assert_not_awaited()
+        self.front.native_off.assert_not_awaited()
+
+    async def test_active_flourish_and_pending_recovery_unchanged(self):
+        state=self.scheduler.state(self.key)
+        token=object()
+        pending=("Movie: A",80)
+        self.front._flourish_recovery=pending
+        self.front.flourish_render=(token,"Grand illumination",[],[],0,30,255,pending)
+        state.update(override=500,custom=token,custom_end=200,until=300,
+                     custom_previous_level=80)
+        await self.scheduler.clear_brightness_override(self.call)
+        self.assertIs(state["custom"],token)
+        self.assertEqual(state["until"],300)
+        self.assertIs(self.front._flourish_recovery,pending)
+        self.assertIs(self.front.flourish_render[0],token)
+        self.front.scheduled_movie.assert_not_awaited()
+
+    async def test_new_manual_override_after_clear_still_wins(self):
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.clear_brightness_override(self.call)
+            self.scheduler.manual(self.key,brightness=True)
+            await self.scheduler.tick()
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: B",80,expected_generation=0)
+        self.assertEqual(self.scheduler.state(self.key)["override"],3700)
+
+    async def test_unknown_or_individual_entity_is_rejected_without_changes(self):
+        for key in ("light.nonexistent","light.twinkly_lounge"):
+            with self.assertRaisesRegex(ValueError,"discovered physical group"):
+                await self.scheduler.clear_brightness_override(types.SimpleNamespace(data={"entity_id":key}))
+        self.assertEqual(self.scheduler.runtime,{})
+        self.scheduler.status_callback.assert_not_called()
+        self.scheduler.store.async_save.assert_not_awaited()
+
+    async def test_clear_does_not_enable_disabled_profile_or_modify_duration(self):
+        profile=DisplayProfile(enabled=False,override_minutes=45)
+        self.scheduler.profiles[self.key]=profile
+        self.scheduler.state(self.key)["override"]=500
+        await self.scheduler.clear_brightness_override(self.call)
+        await self.scheduler.tick()
+        self.assertIs(self.scheduler.profile(self.key),profile)
+        self.front.scheduled_movie.assert_not_awaited()
+        self.assertEqual(self.scheduler.state(self.key)["override"],0)
+

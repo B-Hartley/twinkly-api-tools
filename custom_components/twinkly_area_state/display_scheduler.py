@@ -117,6 +117,20 @@ class DisplayScheduler:
         elif brightness:
             state["override"] = monotonic() + self.profile(key).override_minutes * 60
 
+    async def clear_brightness_override(self, call):
+        """Return only the selected display's brightness to automatic control.
+
+        This is a local intent update, not a playback command. The next normal
+        scheduler tick applies it under the existing generation, lifecycle,
+        daylight and communication guards. Do not force rotation, wake an off
+        display, end a flourish or change the stored override duration.
+        """
+        key = call.data["entity_id"]
+        if key not in dict(self.groups()):
+            raise ValueError("Expected a discovered physical group")
+        self.state(key)["override"] = 0
+        self.notify()
+
     async def flourish(self, call=None):
         if not self.idle():
             if call:

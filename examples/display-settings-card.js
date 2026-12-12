@@ -27,6 +27,14 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const lux=this._hass.states[p.daylight_sensor]?.state ?? "unavailable";
     const on=this._hass.states[this.config.entity]?.state;
     el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (on below ${p.daylight_lux ?? "—"} / off at ${p.daylight_off_lux || p.daylight_lux || "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${p.flourish_start}–${p.flourish_end}`;
+    const override=this.shadowRoot.querySelector(".brightness-override");
+    if(override){
+      const remaining=Math.max(0,Number(d.override_remaining_seconds)||0);
+      const scheduled=d.scheduled_brightness_pct;
+      override.textContent=(scheduled==null?"Scheduled brightness unavailable":"Scheduled brightness: "+scheduled+"%")+
+        (remaining>0?" · Manual override: "+Math.ceil(remaining/60)+" min remaining":" · Automatic brightness (no override)");
+    }
+    this.updateResumeButton();
     const health=this.shadowRoot.querySelector(".controller-health");
     if(health){
       const records=d.controller_health||[];
@@ -44,6 +52,29 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     }
     const note=this.shadowRoot.querySelector(".flourish-hours");
     if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+p.flourish_start+"–"+p.flourish_end+".";
+  }
+  updateResumeButton() {
+    const button=this.shadowRoot.querySelector(".resume-brightness");
+    if(!button)return;
+    const available=!!this._hass.services?.twinkly_area_state?.clear_brightness_override;
+    button.disabled=this.resumingBrightness||!available||!(Number(this.display?.override_remaining_seconds)>0);
+    button.title=available?"Clear the temporary override without restarting the display":"Update Area Manager to enable this action";
+  }
+  async resumeBrightness() {
+    if(this.resumingBrightness||!this._hass.services?.twinkly_area_state?.clear_brightness_override||
+       !(Number(this.display?.override_remaining_seconds)>0))return;
+    this.resumingBrightness=true;
+    this.updateResumeButton();
+    const message=()=>this.shadowRoot.querySelector(".brightness-message");
+    try {
+      await this._hass.callService("twinkly_area_state","clear_brightness_override",{entity_id:this.config.entity});
+      if(message())message().textContent="Override cleared. Scheduled brightness resumes on the next eligible display update.";
+    }catch(e){
+      if(message())message().textContent="Unable to clear override: "+(e.message||String(e));
+    }finally{
+      this.resumingBrightness=false;
+      this.updateResumeButton();
+    }
   }
   stopPreview() {
     this.previewGeneration=(this.previewGeneration||0)+1;
@@ -159,8 +190,9 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="brightness-override hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
+    root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
     const fields = {};
     const section = (name) => {
@@ -206,7 +238,10 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     input(row,"daylight_sensor","Outdoor illuminance sensor","text");
     input(row,"daylight_lux","Switch on below (lux)","number",1,100000);
     input(row,"daylight_off_lux","Switch off at (lux; 0 = same as on)","number",0,100000);
-    input(row,"daylight_minutes","Sustained daylight/darkness (minutes)","number",1,60);
+    input(row,"daylight_minutes","Sustained darkness before resuming (minutes)","number",1,60);
+    input(row,"daylight_off_minutes","Sustained daylight before switching off (minutes)","number",0,60);
+    input(row,"daylight_min_on_minutes","Minimum daylight-controlled on time (minutes)","number",0,60);
+    input(row,"daylight_min_off_minutes","Minimum daylight-controlled off time (minutes)","number",0,60);
     row=section("Stored movie playlists");
     for(const [key,title] of [["movies","Normal movies"],["flourish_movies","Flourish movies"]]) {
       const label=document.createElement("label"); label.textContent=title;
