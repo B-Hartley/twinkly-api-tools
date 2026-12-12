@@ -155,6 +155,8 @@ class DisplayStatus(SensorEntity):
                 "retry_seconds": max(0, round(scheduler.state(key).get("retry_at", 0)-clock)),
                 "transport_failure_seconds": max(0, round(clock-scheduler.state(key)["transport_failure_since"])) if "transport_failure_since" in scheduler.state(key) else 0,
                 "controller_health": group.controller_health() if hasattr(group, "controller_health") else [],
+                "stream_recovery": getattr(group, "_stream_recovery", None),
+                "topology_changed": bool(getattr(group, "_stream_topology_changed", None)),
                 "profile": asdict(scheduler.profile(key)),
             } for key, group in scheduler.groups()
         }}
