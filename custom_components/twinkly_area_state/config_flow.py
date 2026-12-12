@@ -6,7 +6,8 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers import selector
 
-from .const import DOMAIN, CONF_DEVICES_JSON
+from .const import DOMAIN, CONF_DEVICES_JSON, CONF_INVENTORY_EXPLICIT
+from .inventory import removed_controller_ips
 
 
 def validate_devices(raw: str) -> list[dict[str, str]]:
@@ -25,11 +26,12 @@ def validate_devices(raw: str) -> list[dict[str, str]]:
         address = ipaddress.ip_address(ip)
         if address.version != 4 or not address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified:
             raise ValueError("Only private LAN IPv4 addresses are accepted")
+        name = name.strip()
         if name.casefold() in names or str(address) in ips:
             raise ValueError("Names and IP addresses must be unique")
         names.add(name.casefold())
         ips.add(str(address))
-        result.append({"name": name.strip(), "ip": str(address)})
+        result.append({"name": name, "ip": str(address)})
     return result
 
 
@@ -96,7 +98,7 @@ class TwinklyAreaStateConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if picked and len(picked) == len(set(selected)):
                     return self.async_create_entry(
                         title="Twinkly Area Manager",
-                        data={CONF_DEVICES_JSON: json.dumps(picked)})
+                        data={CONF_DEVICES_JSON: json.dumps(picked), CONF_INVENTORY_EXPLICIT: True})
             errors["base"] = "invalid_devices"
         options = [{"label": d["name"] + " (" + d["ip"] + ")",
                     "value": d["ip"]} for d in devices]
@@ -122,7 +124,7 @@ class TwinklyAreaStateConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 return self.async_create_entry(
                     title="Twinkly Area Manager",
-                    data={CONF_DEVICES_JSON: json.dumps(devices)})
+                    data={CONF_DEVICES_JSON: json.dumps(devices), CONF_INVENTORY_EXPLICIT: True})
         example = '[{"name":"Office Left","ip":"192.168.21.90"},{"name":"Office Right","ip":"192.168.21.93"}]'
         return self.async_show_form(
             step_id="manual",
@@ -165,10 +167,16 @@ class TwinklyCloudOptionsFlow(config_entries.OptionsFlow):
                         failed_result=lambda result: result.endswith(': unreachable'))
                     return self.async_show_form(step_id="controllers",data_schema=self.controller_schema(raw),
                         description_placeholders={"results":"; ".join(results)})
-                self.hass.config_entries.async_update_entry(self.config_entry,data={
-                    **self.config_entry.data,CONF_DEVICES_JSON:json.dumps(devices)})
-                self.hass.async_create_task(self.hass.config_entries.async_reload(self.config_entry.entry_id))
-                return self.async_create_entry(title="",data=dict(self.config_entry.options))
+                current = validate_devices(self.config_entry.data[CONF_DEVICES_JSON])
+                if removed_controller_ips(current, devices) and not user_input.get("confirm_removal"):
+                    errors["base"] = "confirm_removal"
+                else:
+                    self.hass.config_entries.async_update_entry(self.config_entry,data={
+                        **self.config_entry.data, CONF_DEVICES_JSON: json.dumps(devices),
+                        CONF_INVENTORY_EXPLICIT: True})
+                    if current != devices:
+                        self.hass.async_create_task(self.hass.config_entries.async_reload(self.config_entry.entry_id))
+                    return self.async_create_entry(title="",data=dict(self.config_entry.options))
         return self.async_show_form(step_id="controllers",data_schema=self.controller_schema(raw),
             errors=errors,description_placeholders={"results":""})
 
@@ -182,6 +190,7 @@ class TwinklyCloudOptionsFlow(config_entries.OptionsFlow):
             vol.Required(CONF_DEVICES_JSON,default=raw):selector.TextSelector(
                 selector.TextSelectorConfig(multiline=True)),
             vol.Optional("test_only",default=False):bool,
+            vol.Optional("confirm_removal",default=False):bool,
         })
 
     async def async_step_cloud(self,user_input=None):
