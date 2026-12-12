@@ -75,20 +75,22 @@ class Maintenance:
                 async with self.ctx["lock"]:
                     groups = list(self.ctx.get("virtual_groups", []))
                     for group in groups:
-                        group.active = False
-                        group.hold_idle = False
-                        if group.task:
-                            group.task.cancel()
-                            await asyncio.gather(group.task, return_exceptions=True)
-                            group.task = None
+                        task = group.detach_stream()
+                        if task is not None:
+                            await asyncio.gather(task, return_exceptions=True)
+                        group.clear_stream_state()
+                        group.cancel_flourish_recovery()
+                        group.flourish_render = None
                         try:
                             await group.validate()
                             await group.mode("off")
+                            group.error = False
                         except Exception as exc:
+                            group.error = True
                             self.errors.append("Controller off: " + str(exc))
                         finally:
+                            group.close_udp()
                             group.native_effect = None
-                            group.error = False
                             group.tokens.clear()
                             group.expiry.clear()
                     self.draining = False

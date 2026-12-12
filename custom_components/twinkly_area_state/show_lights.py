@@ -133,6 +133,9 @@ class ShowLights:
                     }
                 self._owned.update(self.groups)
                 for group in self.groups:
+                    group.claim_control()
+                    group.cancel_flourish_recovery()
+                    group.flourish_render = None
                     self._detach(group)
                     self._black(group)
                     group.native_effect = None
@@ -217,6 +220,10 @@ class ShowLights:
         async with self._locked():
             try:
                 for group in tuple(self._owned):
+                    if group.stream_release_reason():
+                        await self._stop_group(group)
+                        unrestorable_groups += 1
+                        continue
                     group.guard()
                     snapshot = self._display_snapshot.get(group, {})
                     kind = snapshot.get("kind")
@@ -266,17 +273,11 @@ class ShowLights:
 
     @staticmethod
     def _detach(group):
-        group.active = False
-        if group.task:
-            group.task.cancel()
-            group.task = None
+        group.detach_stream()
 
     @staticmethod
     def _black(group):
-        group.state = {key: (False, value[1], value[2]) for key, value in group.state.items()}
-        group.pane_overrides.clear()
-        group.pane_states.clear()
-        group.combined_selected.clear()
+        group.clear_stream_state()
 
     @classmethod
     def _snapshot_display(cls, group):
@@ -533,18 +534,20 @@ class ShowLights:
         group.error = False
 
     async def _stop_group(self, group):
-        group.hold_idle = False
-        self._detach(group)
-        self._black(group)
-        group.native_effect = None
-        try:
-            await group.shutdown("off")
-            group.error = False
-        except Exception:
-            group.error = True
-            raise
-        finally:
+        reason = group.stream_release_reason()
+        if reason:
+            # Recovery already relinquished ownership. Do not switch off
+            # externally controlled or changed hardware during old cleanup.
+            group.detach_stream()
+            group.clear_stream_state()
+            group.close_udp()
+            group.cancel_flourish_recovery()
+            group.flourish_render = None
             group.notify()
+            _LOGGER.warning("Released show group without physical off confirmation: %s", reason)
+            return False
+        await group.finish_idle()
+        return True
 
     async def _stop_locked(self, raise_errors=False):
         groups = list(self._owned)

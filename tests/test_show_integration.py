@@ -78,6 +78,7 @@ class Simulation:
                                     async_create_background_task=self.background)
         timer = SimpleNamespace(monotonic=lambda: self.now)
         transport_asyncio = SimpleNamespace(gather=asyncio.gather, get_running_loop=lambda: self,
+                                           current_task=asyncio.current_task,
                                            sleep=self.sleep, wait_for=asyncio.wait_for, TimeoutError=asyncio.TimeoutError)
         light_ns = {"asyncio": transport_asyncio, "time": timer, "HomeAssistantError": RuntimeError,
                     "LightEntity": type("LightEntity", (), {}), "LightEntityFeature": Features,

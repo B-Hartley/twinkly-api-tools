@@ -409,22 +409,46 @@ class Group:
             return
         await self.finish_idle()
 
-    async def finish_idle(self):
-        """Called under lock after committing the last off request."""
-        self.cancel_flourish_recovery()
-        self.flourish_render=None
+    def detach_stream(self):
+        """Stop the local frame worker without issuing controller commands."""
         self.active=False
-        if self.task:
-            self.task.cancel()
-            self.task=None
+        self.hold_idle=False
+        task=self.task
+        self.task=None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+        return task
+
+    def clear_stream_state(self):
+        """Clear local illumination selections, preserving maps and effects."""
         self.state={k:(False,v[1],v[2]) for k,v in self.state.items()}
         self.pane_overrides.clear()
         self.pane_states.clear()
+        self.combined_selected.clear()
+
+    def stream_release_reason(self):
+        return (getattr(self,"_stream_topology_changed",None)
+                or getattr(self,"_stream_release_reason",None))
+
+    def claim_control(self):
+        """New explicit ownership, after successful preflight."""
+        self.guard_topology()
+        self._stream_release_reason=None
+
+    async def finish_idle(self,value="off"):
+        """Commit local stop before attempting physical shutdown, under lock."""
+        self.cancel_flourish_recovery()
+        self.flourish_render=None
+        self.detach_stream()
+        self.clear_stream_state()
+        if value=="off":
+            self.native_effect=None
         try:
-            await self.shutdown("off")
+            await self.shutdown(value)
             self.error=False
-        except Exception:
-            # Never restart streaming just because the physical off failed.
+        except BaseException:
+            # Cancellation or failed off does not prove physical shutdown.
+            # Keep retryable error state, never restart the frame worker.
             self.error=True
             raise
         finally:
@@ -498,14 +522,9 @@ class Group:
         level = previous_level if brightness is None else brightness
         self.guard()
         self.flourish_render = None
-        self.active = False
-        if self.task:
-            self.task.cancel()
-            self.task = None
+        self.detach_stream()
         self.close_udp()
-        self.state = {k: (False, v[1], v[2]) for k, v in self.state.items()}
-        self.pane_overrides.clear()
-        self.pane_states.clear()
+        self.clear_stream_state()
         previous_resilience = getattr(self, "_flourish_resilience", False)
         self._flourish_resilience = True
         try:
@@ -556,6 +575,7 @@ class Group:
             except BaseException:
                 self._flourish_resilience = previous_resilience
                 raise
+            self.claim_control()
             token = object()
             previous = (expected, self.native_brightness)
             self._flourish_recovery = previous
@@ -695,16 +715,16 @@ class Group:
             self.close_udp()
 
     async def shutdown(self,value):
-        self.guard_wire()
         try:
-            if self.master["role"]!="none":
-                await self.all_members(self.ensure_login)
-                await self.black_frames(1)
-        finally:
+            self.guard_wire()
             try:
-                await self.all_members(lambda m:self.member_mode(m,value))
+                if self.master["role"]!="none":
+                    await self.all_members(self.ensure_login)
+                    await self.black_frames(1)
             finally:
-                self.close_udp()
+                await self.all_members(lambda m:self.member_mode(m,value))
+        finally:
+            self.close_udp()
 
     async def restore(self):
         await self.shutdown(self.previous or "off")
@@ -933,6 +953,7 @@ class Group:
         mac=self.master["mac"]
         paths={mac:await self.movie_current_path(self.master)}
         already_movie=bool(self.native_effect) and not self.active and not self.error
+        self.claim_control()
         if self.active or self.error:
             await self.finish_idle()
         try:
@@ -986,17 +1007,28 @@ class Group:
                 self._flourish_resilience = previous_resilience
 
     async def prepare_start(self):
-        self.cancel_flourish_recovery()
+        """Read-only preflight; do not change playback or brightness yet."""
+        self.guard()
         await self.validate()
-        self.previous=(await self.call(self.master,MODE,token=self.tokens[self.master["mac"]]))["mode"]
+        response=await self.authenticated_read(self.master,MODE)
+        previous=response.get("mode") if isinstance(response,dict) else None
+        if previous not in ("off","movie","playlist","color","effect"):
+            raise HomeAssistantError("Group already in unsupported mode; stop external streaming first")
+        return previous
+
+    async def activate_start(self,previous):
+        """Apply a successfully prepared start under the common wire lock."""
+        self.guard()
+        self.claim_control()
+        self.cancel_flourish_recovery()
+        self.flourish_render=None
+        self.previous=previous
         if self.native_effect is not None:
-            await self.mode("off")
-            self.native_effect=None
             self.previous="off"
+            self.native_effect=None
+            await self.mode("off")
         if getattr(self,"_native_level_pct",None)!=100:
             await self.native_level(100)
-        if self.previous not in ("off","movie","playlist","color","effect"):
-            raise HomeAssistantError("Group already in unsupported mode; stop external streaming first")
 
     async def update(self,m,on,kwargs):
         await update_together([(self,[m])],on,kwargs)
@@ -1005,17 +1037,19 @@ class Group:
         mac=m["mac"]
         async with self.lock:
             self.guard()
-            self.cancel_flourish_recovery()
-            self.flourish_render=None
             if mac not in self.pane_maps:
                 raise HomeAssistantError("Capture a valid pane map first")
+            if type(index) is not int or not 0<=index<len(self.pane_maps[mac]):
+                raise HomeAssistantError("Invalid pane index")
             if not on and not self.active:
+                self.cancel_flourish_recovery()
+                self.flourish_render=None
                 if self.error:
                     await self.finish_idle()
                 return
             starting=not self.active
-            if starting:
-                await self.prepare_start()
+            previous=await self.prepare_start() if starting else None
+            activation_attempted=False
             old_states=self.pane_states.copy()
             old_overrides=self.pane_overrides.copy()
             old_effects=self.pane_effects.copy()
@@ -1035,7 +1069,11 @@ class Group:
                     raise HomeAssistantError("Effect requires a captured pane map")
                 self.pane_effects[key]=effect
                 self.pane_states[key]=(on,kwargs.get("brightness",old[1]),color)
+                self.cancel_flourish_recovery()
+                self.flourish_render=None
                 if starting:
+                    activation_attempted=True
+                    await self.activate_start(previous)
                     await self.mode("rt")
                 if self.any_on():
                     await self.send()
@@ -1043,7 +1081,7 @@ class Group:
                 self.pane_states=old_states
                 self.pane_overrides=old_overrides
                 self.pane_effects=old_effects
-                if starting:
+                if activation_attempted:
                     await asyncio.gather(self.restore(),return_exceptions=True)
                 raise
             if not self.any_on():
@@ -1073,22 +1111,15 @@ class Group:
         """Release local ownership only; never send off or restoration commands."""
         if topology_changed:
             self._stream_topology_changed=reason
-        self.active=False
-        self.hold_idle=False
-        task=self.task
-        self.task=None
-        if task is not None and task is not asyncio.current_task():
-            task.cancel()
+        self._stream_release_reason=reason
+        self.detach_stream()
         self.close_udp()
         self.cancel_flourish_recovery()
         self.flourish_render=None
         self.native_effect=None
         self._native_level_pct=None
         self._movie_catalogue_cache=None
-        self.state={k:(False,v[1],v[2]) for k,v in self.state.items()}
-        self.pane_overrides.clear()
-        self.pane_states.clear()
-        self.combined_selected.clear()
+        self.clear_stream_state()
         self.error=topology_changed
         self._stream_recovery={"outcome":"topology_changed" if topology_changed else "external_mode",
                                "reason":reason,"checked_at":time.time()}
@@ -1145,19 +1176,11 @@ class Group:
                 # Explicit rediscovery/unload must not send to stale hardware.
                 self.abandon_stream(self._stream_topology_changed,topology_changed=True)
                 return
-            self.cancel_flourish_recovery()
             if not self.active and not self.error:
+                self.cancel_flourish_recovery()
+                self.flourish_render=None
                 return
-            self.active=False
-            if self.task:
-                self.task.cancel()
-                self.task=None
-            await self.shutdown("movie" if movie else "off")
-            self.error=False
-            self.state={k:(False,v[1],v[2]) for k,v in self.state.items()}
-            self.pane_overrides.clear()
-            self.pane_states.clear()
-            self.notify()
+            await self.finish_idle("movie" if movie else "off")
 
 async def update_together(targets,on,kwargs,combined=False):
     """Stage all zones under the common lock; start/send concurrently."""
@@ -1166,8 +1189,6 @@ async def update_together(targets,on,kwargs,combined=False):
     async with targets[0][0].lock:
         for group, _ in targets:
             group.guard()
-            group.cancel_flourish_recovery()
-            group.flourish_render=None
         targets=[(g,members) for g,members in targets if on or g.active or g.error]
         if not targets:
             return
@@ -1178,10 +1199,18 @@ async def update_together(targets,on,kwargs,combined=False):
         for result in results:
             if isinstance(result,BaseException):
                 raise result
+        prepared=list(zip(starting,results))
+        for group,_ in changes:
+            group.cancel_flourish_recovery()
+            group.flourish_render=None
         old=[(g,{k:(g.state[k],g.effects[k],k in g.combined_selected) for k in values}) for g,values in changes]
         old_panes=[(g,g.pane_overrides.copy()) for g,_ in changes]
         old_chase=[(g,g.chase_started) for g,_ in changes]
         try:
+            results=await asyncio.gather(*(g.activate_start(previous) for g,previous in prepared),return_exceptions=True)
+            for result in results:
+                if isinstance(result,BaseException):
+                    raise result
             results=await asyncio.gather(*(g.mode("rt") for g in starting),return_exceptions=True)
             for result in results:
                 if isinstance(result,BaseException):
