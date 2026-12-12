@@ -1590,7 +1590,10 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 group.entities=[VirtualLight(group,m) for m in members]
                 group.entities.extend(PaneLight(group,m,i) for m in members for i in range(DEFAULTS.get(" ".join(m["name"].casefold().split()),0)))
                 if len(members)>1:
-                    name=items[0][2].get("name") or ("Front" if len(members)==15 else "Group "+uid[:8])
+                    name=items[0][2].get("name")
+                    if not isinstance(name,str) or not name.strip():
+                        name="Front" if len(members)==15 else "Group "+uid[:8]
+                    name=name.strip()
                     entity=PhysicalGroupLight(group,name)
                     entity.display_scheduler=ctx.get("display_scheduler")
                     group.entities.append(entity)
@@ -1620,7 +1623,7 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 DEFAULTS.get(" ".join(member["name"].casefold().split()),0)))
             placeholders.add(ip)
         group_records=select_group_records(cached_groups,verified_groups,identities,
-                                           observed_membership)
+                                           observed_membership,name_key=slugify)
         group_placeholders=set(group_records)-set(verified_groups)
         for uid in sorted(group_placeholders):
             unavailable.append(UnavailablePhysicalGroup(uid,group_records[uid]))
