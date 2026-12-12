@@ -23,6 +23,7 @@ class DisplayScheduler:
         self.house_task = None
         self.house_controller = None
         self.house_stop = None
+        self.house_retry_at = 0
 
     async def load(self):
         data = await self.store.async_load() or {}
@@ -110,6 +111,7 @@ class DisplayScheduler:
         if off:
             state.pop("daylight_resume", None)
             state.pop("custom", None)
+            state.pop("recovery_shutdown", None)
             state.pop("transport_failure_since", None)
             state.update(until=0, override=0, next=0, mode="off", communication_failures=0, retry_at=0)
         elif brightness:
@@ -151,11 +153,27 @@ class DisplayScheduler:
         if self.house_stop is not None:
             self.house_stop.set()
         if self.house_task is not None:
-            await self.house_task
+            # A cancelled or failed child must not cancel the scheduler or
+            # prevent the retained controller from restoring its lights.
+            result, = await asyncio.gather(self.house_task, return_exceptions=True)
             self.house_task = None
+            if isinstance(result, Exception):
+                _LOGGER.error("House flourish worker failed: %s", result)
         if self.house_controller is not None:
             await self.house_controller.stop()
             self.house_controller = None
+        self.house_stop = None
+        self.house_retry_at = 0
+
+    async def _try_stop_house_flourish(self):
+        """Optional room-light cleanup must not prevent outdoor restoration."""
+        if monotonic() < self.house_retry_at:
+            return
+        try:
+            await self.stop_house_flourish()
+        except Exception:
+            self.house_retry_at = monotonic() + 15
+            _LOGGER.exception("House flourish cleanup will retry independently")
 
     def start_house_flourish(self, key, group, token, name, palette, duration):
         from .house_flourish import permitted
@@ -214,11 +232,12 @@ class DisplayScheduler:
         show = self.ctx["show"]
         # Serialize with preparation/start/stop, but never hold the lock across sleeps.
         async with show._lifecycle_lock:
-            if self.house_task is not None and self.house_task.done():
-                await self.stop_house_flourish()
             if not self.idle():
                 await self.stop_house_flourish()
                 return
+            if ((self.house_task is not None and self.house_task.done())
+                    or (self.house_task is None and self.house_controller is not None)):
+                await self._try_stop_house_flourish()
             now, clock = self.now(), monotonic()
             for key, group in self.groups():
                 p, state = self.profile(key), self.state(key)
@@ -227,17 +246,32 @@ class DisplayScheduler:
                 pending = getattr(group, "_flourish_recovery", None)
                 if pending:
                     state.update(custom=None, until=0, mode="recovering")
-                    if not p.enabled:
+                    if not p.enabled and not state.get("recovery_shutdown"):
                         group.cancel_flourish_recovery()
                         continue
                     in_hours = p.morning_start <= now.strftime("%H:%M") < p.evening_end
-                    if blocked or not in_hours:
-                        if blocked and in_hours:
+                    if blocked or not in_hours or state.get("recovery_shutdown"):
+                        # Once an off transition starts, finish it even if the
+                        # daylight signal changes while a controller is offline.
+                        if not state.get("recovery_shutdown") and blocked and in_hours and p.enabled:
                             state["daylight_resume"] = pending[0]
+                        if not in_hours or not p.enabled:
+                            state.pop("daylight_resume", None)
+                        state["recovery_shutdown"] = True
+                        if clock < state.get("retry_at", 0):
+                            continue
                         try:
-                            await group.native_off()
-                        except Exception:
+                            applied = await group.native_off(expected_recovery=pending)
+                        except Exception as exc:
                             _LOGGER.exception("Could not switch off recovering display %s", key)
+                            self.record_failure(group, state, exc)
+                            continue
+                        state.pop("recovery_shutdown", None)
+                        state.pop("transport_failure_since", None)
+                        if applied is False:
+                            state.pop("daylight_resume", None)
+                        state.update(mode="daylight" if blocked else "off", next=0,
+                                     communication_failures=0, retry_at=0)
                         continue
                     if clock < state.get("retry_at", 0):
                         continue
@@ -252,6 +286,7 @@ class DisplayScheduler:
                         state.update(mode="normal", next=monotonic()+p.movie_seconds,
                                      communication_failures=0, retry_at=0)
                     continue
+                state.pop("recovery_shutdown", None)
                 if state.get("custom") is not None:
                     if not render or render[0] is not state["custom"]:
                         state.update(custom=None, until=0, next=0)
@@ -259,17 +294,29 @@ class DisplayScheduler:
                     if blocked or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
                         level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
                         if key == "light.twinkly_front":
-                            await self.stop_house_flourish()
+                            await self._try_stop_house_flourish()
+                        if blocked:
+                            state["recovery_shutdown"] = True
+                            state["daylight_resume"] = render[-1][0]
                         try:
-                            await group.end_flourish(state["custom"], level, restore=not blocked)
+                            if blocked:
+                                ended = await group.end_flourish(state["custom"], level, restore=False, retry_off=True)
+                            else:
+                                ended = await group.end_flourish(state["custom"], level, restore=True)
                         except Exception as exc:
                             _LOGGER.exception("Custom flourish cleanup failed for %s", key)
                             state.update(custom=None, until=0)
                             self.record_failure(group, state, exc)
                             continue
+                        state.pop("recovery_shutdown", None)
+                        if ended is False:
+                            # An explicit command superseded the token while
+                            # cleanup was waiting for the controller lock.
+                            state.pop("daylight_resume", None)
+                            state.update(custom=None, until=0, next=0)
+                            continue
                         state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
                         if blocked:
-                            state["daylight_resume"] = render[-1][0]
                             state["until"] = 0
                     else:
                         state["mode"] = "flourish"

@@ -524,7 +524,7 @@ class Group:
             finally:
                 self._flourish_resilience = previous_resilience
 
-    async def end_flourish(self, token, brightness, restore=True):
+    async def end_flourish(self, token, brightness, restore=True, *, retry_off=False):
         async with self.lock:
             render = getattr(self, "flourish_render", None)
             if not render or render[0] is not token:
@@ -534,7 +534,14 @@ class Group:
                 self._flourish_recovery = render[-1]
                 await self._restore_flourish_locked(brightness)
             elif self.active or self.error:
-                await self.finish_idle()
+                try:
+                    await self.finish_idle()
+                except BaseException:
+                    if retry_off:
+                        # The scheduler has committed to off, not to restoring
+                        # this movie. Keep the identity for a guarded off retry.
+                        self._flourish_recovery = render[-1]
+                    raise
             return True
 
     async def send_member(self,m,now):
@@ -900,18 +907,32 @@ class Group:
         self.native_brightness=brightness
         self.notify_registered()
 
-    async def native_off(self):
+    async def native_off(self, *, expected_recovery=None):
         async with self.lock:
             self.guard()
             pending = getattr(self, "_flourish_recovery", None)
-            self.cancel_flourish_recovery()
+            if expected_recovery is not None:
+                if pending is not expected_recovery:
+                    # A manual command superseded the scheduler's retry.
+                    return False
+            else:
+                # An explicit off supersedes any automatic restoration.
+                self.cancel_flourish_recovery()
             if self.native_effect is None and pending is None:
-                return
-            await self.validate()
-            await self.mode("off")
-            self.error=False
-            self.native_effect=None
-            self.notify_registered()
+                return False
+            previous_resilience = getattr(self, "_flourish_resilience", False)
+            if expected_recovery is not None:
+                self._flourish_resilience = True
+            try:
+                await self.validate()
+                await self.mode("off")
+                self.cancel_flourish_recovery()
+                self.error=False
+                self.native_effect=None
+                self.notify_registered()
+                return True
+            finally:
+                self._flourish_resilience = previous_resilience
 
     async def prepare_start(self):
         self.cancel_flourish_recovery()

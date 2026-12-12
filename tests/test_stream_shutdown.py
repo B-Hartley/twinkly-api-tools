@@ -333,3 +333,40 @@ class FlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await g.end_flourish(token,150))
         g.mode.assert_awaited_once_with("movie")
         self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+
+    async def test_guarded_recovery_off_failure_retains_intent_until_success(self):
+        g=self.make_group()
+        g.native_effect=None
+        pending=g._flourish_recovery=("Movie: Bright Twinkle",180)
+        g.mode.side_effect=[RuntimeError("TimeoutError"),None]
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await g.native_off(expected_recovery=pending)
+        self.assertIs(g._flourish_recovery,pending)
+        self.assertFalse(g._flourish_resilience)
+        self.assertTrue(await g.native_off(expected_recovery=pending))
+        self.assertIsNone(g._flourish_recovery)
+        self.assertEqual(g.mode.await_count,2)
+
+    async def test_guarded_recovery_off_ignores_superseded_request(self):
+        g=self.make_group()
+        pending=("Movie: Bright Twinkle",180)
+        g.cancel_flourish_recovery()
+        self.assertFalse(await g.native_off(expected_recovery=pending))
+        g.mode.assert_not_awaited()
+        self.assertEqual(g.native_effect,"Movie: Bright Twinkle")
+
+    async def test_failed_flourish_shutdown_preserves_guarded_off_intent(self):
+        g=self.make_group()
+        g.native_effect=None
+        g.active=True
+        token=object()
+        pending=("Movie: Bright Twinkle",180)
+        g.flourish_render=(token,"Grand illumination",[],[],0,10,255,pending)
+        g.finish_idle.side_effect=RuntimeError("TimeoutError")
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await g.end_flourish(token,150,restore=False,retry_off=True)
+        self.assertIs(g._flourish_recovery,pending)
+        self.assertIsNone(g.flourish_render)
+        self.assertTrue(await g.native_off(expected_recovery=pending))
+        g.mode.assert_awaited_once_with("off")
+        self.assertIsNone(g._flourish_recovery)
