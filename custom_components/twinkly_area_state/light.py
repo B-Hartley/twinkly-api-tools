@@ -2,9 +2,7 @@
 import asyncio
 import aiohttp
 import time
-import base64
 import logging
-import os
 import socket
 from homeassistant.util import slugify
 
@@ -13,10 +11,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
 from .const import DOMAIN
+from .controller_auth import authenticate_controller
+from .discovery import observed_group_uid
 from .parallel import ControllerBatch, communication_error
 from .panes import DEFAULTS, pane_indices, pane_label, composite
 from .window_chase import WINDOW_CHASE, HOUSE_CHASE, SLIDE_CHASE, CHASE_EFFECTS, chase_zones, house_zones, chase_frame, slide_geometry, slide_frame
-from .realtime import packets, pixel_width, mapped_rainbow, spiral_geometry, spiral_frame, SPIRAL_EFFECTS, MOVING_SPIRALS, combined_bush_map
+from .realtime import packets, pixel_width, standalone_member, mapped_rainbow, spiral_geometry, spiral_frame, SPIRAL_EFFECTS, MOVING_SPIRALS, combined_bush_map
 
 _LOGGER=logging.getLogger(__name__)
 MODE="/xled/v1/led/mode"
@@ -24,6 +24,9 @@ MODE="/xled/v1/led/mode"
 class Group:
     class AuthenticationRejected(HomeAssistantError):
         """A direct controller response rejected the request's credentials."""
+
+    class TopologyChanged(HomeAssistantError):
+        """Verified hardware or grouping metadata differs from discovery."""
 
     def __init__(self,hass,members,lock,query,batch=None):
         self.hass=hass
@@ -68,12 +71,18 @@ class Group:
         self.state={m["mac"]:(False,255,(255,255,255,0)) for m in members}
 
     def guard(self):
+        self.guard_topology()
         if getattr(self, "ctx", {}).get("recovery_reloading"):
             raise HomeAssistantError("Twinkly recovery in progress")
         if getattr(self, "maintenance", None) is not None:
             self.maintenance.guard()
 
+    def guard_topology(self):
+        if getattr(self,"_stream_topology_changed",None):
+            raise self.TopologyChanged("Controller topology changed; rescan controllers")
+
     def guard_wire(self):
+        self.guard_topology()
         if getattr(self, "maintenance", None) is not None:
             self.maintenance.guard_wire()
 
@@ -210,29 +219,13 @@ class Group:
         self.expiry.pop(mac,None)
         for attempt in range(3):
             try:
-                # A fresh challenge for each attempt; never replay a verify request.
-                challenge=base64.b64encode(os.urandom(32)).decode()
-                d=await self.call(m,"/xled/v1/login",method="POST",payload={"challenge":challenge})
-                from math import isfinite
-                if not isinstance(d,dict):
-                    raise HomeAssistantError("Invalid authentication response")
-                token,answer=d.get("authentication_token"),d.get("challenge-response")
-                if not isinstance(token,str) or not token.strip() or not isinstance(answer,str) or not answer.strip():
-                    raise HomeAssistantError("Invalid authentication response")
-                try:
-                    raw=d.get("authentication_token_expires_in",14400)
-                    if isinstance(raw,bool):
-                        raise ValueError("Invalid lifetime")
-                    lifetime=float(raw)
-                except (ValueError,TypeError,OverflowError):
-                    raise HomeAssistantError("Invalid authentication lifetime") from None
-                if not isfinite(lifetime) or lifetime<=0:
-                    raise HomeAssistantError("Invalid authentication lifetime")
-                await self.call(m,"/xled/v1/verify",method="POST",token=token,
-                                payload={"challenge-response":answer})
+                token,expiry=await authenticate_controller(
+                    lambda path,**kw:self.call(m,path,**kw),clock=time.monotonic)
                 self.tokens[mac]=token
-                self.expiry[mac]=time.monotonic()+lifetime-min(30,lifetime/2)
+                self.expiry[mac]=expiry
                 return
+            except ValueError as exc:
+                raise HomeAssistantError(str(exc)) from exc
             except HomeAssistantError as exc:
                 if attempt==2 or not self._transient_transport(exc):
                     raise
@@ -263,19 +256,48 @@ class Group:
 
     async def validate_member(self,m):
         g=await self.call(m,"/xled/v1/gestalt")
-        if str(g.get("mac","")).lower().replace(":","").replace("-","")!=m["mac"] or g.get("number_of_led")!=m["led_count"] or pixel_width(g)!=m["width"]:
-            raise HomeAssistantError("Controller identity or pixel format changed")
+        try:
+            identity=standalone_member(m,g,{"mode":"none"})
+        except (ValueError,TypeError,AttributeError) as exc:
+            raise HomeAssistantError("Invalid controller identity or pixel format") from exc
+        if any(identity[key]!=m[key] for key in ("mac","led_count","width")):
+            raise self.TopologyChanged(f"{m['name']}: controller identity or pixel format changed")
         d=await self.authenticated_read(m,"/xled/v1/application/group")
-        group=d["group"]
-        if m["role"]=="none":
-            if group.get("mode")!="none":
-                raise HomeAssistantError("Standalone controller joined a group; reload integration")
+        group=d.get("group") if isinstance(d,dict) else None
+        role=group.get("mode") if isinstance(group,dict) else None
+        if role=="none":
+            if m["role"]!="none":
+                raise self.TopologyChanged(f"{m['name']}: controller left its group")
             return
-        if (str(group.get("uid","")).lower()!=m["uid"] or group.get("mode")!=m["role"] or group.get("size")!=sum(x["led_count"] for x in self.members) or (0 if group.get("offset") is None and m["role"]=="master" else group.get("offset"))!=m["offset"]):
-            raise HomeAssistantError("Group changed; reload integration before streaming")
+        uid=observed_group_uid(group)
+        if uid is None:
+            raise HomeAssistantError("Invalid controller group response")
+        offset=group.get("offset")
+        if offset is None and role=="master":
+            offset=0
+        size=group.get("size")
+        if (type(offset) is not int or offset<0 or type(size) is not int
+                or size<=0 or offset+m["led_count"]>size):
+            raise HomeAssistantError("Invalid controller group size or offset")
+        if (uid!=m["uid"] or role!=m["role"]
+                or size!=sum(x["led_count"] for x in self.members) or offset!=m["offset"]):
+            raise self.TopologyChanged(f"{m['name']}: controller group changed")
 
     async def validate(self):
-        await self.all_members(self.validate_member)
+        # Inspect all completed observations: a timeout on one controller
+        # must not mask a verified topology change on another.
+        results=await self._batch.run(self.members,self.validate_member,return_exceptions=True)
+        changed=next((result for result in results if isinstance(result,self.TopologyChanged)),None)
+        if changed is not None:
+            self.abandon_stream(str(changed),topology_changed=True)
+        for result in results:
+            if isinstance(result,asyncio.CancelledError):
+                raise result
+        if changed is not None:
+            raise changed
+        for result in results:
+            if isinstance(result,BaseException):
+                raise result
 
     async def batch_members(self, callback, members=None, *, stop_on_error=False):
         selected=self.members if members is None else members
@@ -502,6 +524,9 @@ class Group:
             self.error = False
             self.cancel_flourish_recovery()
             return True
+        except self.TopologyChanged as exc:
+            self.abandon_stream(str(exc),topology_changed=True)
+            raise
         except BaseException:
             # A lost response does not prove the hardware is off.
             self.error = self.native_effect is None
@@ -670,6 +695,7 @@ class Group:
             self.close_udp()
 
     async def shutdown(self,value):
+        self.guard_wire()
         try:
             if self.master["role"]!="none":
                 await self.all_members(self.ensure_login)
@@ -1029,37 +1055,85 @@ class Group:
                 self.task=self.hass.async_create_background_task(self.run(),"Twinkly virtual pane frames")
             self.notify()
 
+    def frame_delay(self,failures):
+        """Keep the established timing without unbounded exponential arithmetic."""
+        if failures:
+            return min(10,2**min(failures,4))
+        if self.master["role"]!="none":
+            now=time.monotonic()
+            return max(0,(getattr(self,"_last_frame_start",None) or now)+1/15-now)
+        moving=any(self.state[k][0] and effect in MOVING_SPIRALS
+                   for k,effect in self.effects.items()) or any(
+            key[0] in self.pane_overrides and state[0]
+            and self.pane_effects.get(key) in MOVING_SPIRALS
+            for key,state in self.pane_states.items())
+        return .2 if moving else .75
+
+    def abandon_stream(self,reason,*,topology_changed=False):
+        """Release local ownership only; never send off or restoration commands."""
+        if topology_changed:
+            self._stream_topology_changed=reason
+        self.active=False
+        self.hold_idle=False
+        task=self.task
+        self.task=None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+        self.close_udp()
+        self.cancel_flourish_recovery()
+        self.flourish_render=None
+        self.native_effect=None
+        self._native_level_pct=None
+        self._movie_catalogue_cache=None
+        self.state={k:(False,v[1],v[2]) for k,v in self.state.items()}
+        self.pane_overrides.clear()
+        self.pane_states.clear()
+        self.combined_selected.clear()
+        self.error=topology_changed
+        self._stream_recovery={"outcome":"topology_changed" if topology_changed else "external_mode",
+                               "reason":reason,"checked_at":time.time()}
+        self.notify()
+
+    async def recover_stream_locked(self):
+        """Revalidate before resuming; an external mode change wins."""
+        await self.validate()
+        current=await self.authenticated_read(self.master,MODE)
+        mode=current.get("mode") if isinstance(current,dict) else None
+        if mode not in ("rt","off","movie","playlist","color","effect"):
+            raise HomeAssistantError("Invalid realtime mode readback")
+        if mode!="rt":
+            self.abandon_stream(f"External mode: {mode}")
+            return False
+        return True
+
     async def run(self):
         failures=0
         while self.active:
-            moving=any(self.state[k][0] and effect in MOVING_SPIRALS for k,effect in self.effects.items()) or any(key[0] in self.pane_overrides and state[0] and self.pane_effects.get(key) in MOVING_SPIRALS for key,state in self.pane_states.items())
-            await asyncio.sleep((max(0,(getattr(self,"_last_frame_start",None) or time.monotonic())+1/15-time.monotonic()) if self.master["role"]!="none" else (.2 if moving else .75)) if failures==0 else min(10,2**failures))
+            await asyncio.sleep(self.frame_delay(failures))
             async with self.lock:
                 if not self.active:
                     return
                 try:
-                    if failures:
-                        await self.validate()
-                        current=await self.call(self.master,MODE,token=self.tokens[self.master["mac"]])
-                        if current.get("mode")!="rt":
-                            self.active=False
-                            self.close_udp()
-                            self.task=None
-                            self.state={k:(False,v[1],v[2]) for k,v in self.state.items()}
-                            self.pane_overrides.clear()
-                            self.pane_states.clear()
-                            self.error=False
-                            self.notify()
-                            return
+                    if failures and not await self.recover_stream_locked():
+                        return
                     await self.send()
+                    recovered=bool(failures)
                     failures=0
-                    if self.error:
+                    if recovered:
+                        self._stream_recovery={"outcome":"resumed","checked_at":time.time()}
+                    if recovered or self.error:
                         self.error=False
                         self.notify()
                 except asyncio.CancelledError:
                     raise
+                except self.TopologyChanged as exc:
+                    if not getattr(self,"_stream_topology_changed",None):
+                        self.abandon_stream(str(exc),topology_changed=True)
+                    return
                 except Exception as exc:
                     failures+=1
+                    self._stream_recovery={"outcome":"retrying","failures":failures,
+                                           "error_type":type(exc).__name__,"checked_at":time.time()}
                     _LOGGER.warning("Twinkly virtual frame failure %s: %s",failures,exc)
                     if failures>=3 and not self.error:
                         self.error=True
@@ -1067,6 +1141,10 @@ class Group:
 
     async def stop(self,movie=False):
         async with self.lock:
+            if getattr(self,"_stream_topology_changed",None):
+                # Explicit rediscovery/unload must not send to stale hardware.
+                self.abandon_stream(self._stream_topology_changed,topology_changed=True)
+                return
             self.cancel_flourish_recovery()
             if not self.active and not self.error:
                 return
@@ -1206,7 +1284,8 @@ class CombinedBush(LightEntity):
 
     @property
     def available(self):
-        return all(not g.error for g,_ in self.parts)
+        return all(not g.error and not getattr(g,"_stream_topology_changed",None)
+                   for g,_ in self.parts)
 
     @property
     def is_on(self):
@@ -1279,7 +1358,7 @@ class VirtualLight(LightEntity):
         return self.group.native_effect if self.member["role"]=="none" and self.group.native_effect else self.group.effects[self.member["mac"]]
     @property
     def available(self):
-        return not self.group.error
+        return not self.group.error and not getattr(self.group,"_stream_topology_changed",None)
     @property
     def is_on(self):
         mac=self.member["mac"]
@@ -1479,7 +1558,7 @@ class PhysicalGroupLight(LightEntity):
 
     @property
     def available(self):
-        return not self.group.error
+        return not self.group.error and not getattr(self.group,"_stream_topology_changed",None)
 
     @property
     def effect_list(self):
@@ -1588,17 +1667,14 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 # accepting any claim about actual group membership.
                 live[ip]=identity_record(standalone_member(m,gestalt,{"mode":"none"}))
                 stage="authentication"
-                login=await read(m,"/xled/v1/login",method="POST",
-                    payload={"challenge":base64.b64encode(os.urandom(32)).decode()})
-                token=login["authentication_token"]
-                await read(m,"/xled/v1/verify",method="POST",token=token,
-                    payload={"challenge-response":login["challenge-response"]})
+                token,expiry=await authenticate_controller(
+                    lambda path,**kw:read(m,path,**kw),clock=time.monotonic)
                 stage="group"
                 group=(await read(m,"/xled/v1/application/group",token=token))["group"]
                 uid=observed_group_uid(group)
                 if isinstance(group,dict):
                     observed_membership[ip]=uid
-                auth[m["ip"]]=(token,time.monotonic()+max(1,float(login.get("authentication_token_expires_in",14400))-30))
+                auth[m["ip"]]=(token,expiry)
                 if uid is not None:
                     return uid,(m,gestalt,group)
                 if group.get("mode")=="none":

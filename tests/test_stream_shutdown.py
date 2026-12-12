@@ -6,17 +6,29 @@ import asyncio
 import time
 from pathlib import Path
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 source=Path(__file__).resolve().parents[1]/"custom_components/twinkly_area_state/light.py"
 spec=importlib.util.spec_from_file_location("shutdown_parallel",source.with_name("parallel.py"))
 parallel=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
+auth_spec=importlib.util.spec_from_file_location("shutdown_auth",source.with_name("controller_auth.py"))
+auth=importlib.util.module_from_spec(auth_spec)
+auth_spec.loader.exec_module(auth)
+rt_spec=importlib.util.spec_from_file_location("shutdown_rt",source.with_name("realtime.py"))
+rt=importlib.util.module_from_spec(rt_spec)
+rt_spec.loader.exec_module(rt)
+discovery_spec=importlib.util.spec_from_file_location("shutdown_discovery",source.with_name("discovery.py"))
+discovery=importlib.util.module_from_spec(discovery_spec)
+discovery_spec.loader.exec_module(discovery)
 tree=ast.parse(source.read_text(encoding="utf-8"))
 nodes=[n for n in tree.body if getattr(n,"name",None) in ("Group","update_together")]
 ns={"asyncio":asyncio,"base64":base64,"os":os,"HomeAssistantError":RuntimeError,"_LOGGER":Mock(),"time":time,"WINDOW_CHASE":"Window Chase","HOUSE_CHASE":"House and Garden Chase","SLIDE_CHASE":"Bush and Window Chase V2","CHASE_EFFECTS":("Window Chase","House and Garden Chase","Bush and Window Chase V2")}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(source),"exec"),ns)
-ns.update({"communication_error":parallel.communication_error,"MODE":"/xled/v1/led/mode"})
+ns.update({"communication_error":parallel.communication_error,"MODE":"/xled/v1/led/mode",
+           "authenticate_controller":auth.authenticate_controller,
+           "standalone_member":rt.standalone_member,"observed_group_uid":discovery.observed_group_uid,
+           "MOVING_SPIRALS":rt.MOVING_SPIRALS})
 Group=ns["Group"]
 update=ns["update_together"]
 
@@ -497,3 +509,174 @@ class RuntimeAuthenticationTests(unittest.IsolatedAsyncioTestCase):
             await g.native_level(80)
         self.assertEqual(g.query.await_count,1)
         self.assertIsNone(g._native_level_pct)
+
+class StreamRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    def make_group(self):
+        g=group()
+        g.master.update(mac="000000000001",width=4,led_count=100,ip="192.0.2.1",
+                        uid="standalone:000000000001",size=100,offset=0)
+        g.state={"000000000001":(True,100,(255,0,0,0))}
+        g.effects={"000000000001":"Solid"}
+        g.tokens={"000000000001":"old"}
+        g.expiry={"000000000001":time.monotonic()+600}
+        g.session=object()
+        g.close_udp=Mock()
+        g.shutdown=AsyncMock()
+        g.native_effect=None
+        g.hold_idle=False
+        return g
+
+    def gestalt(self,**kwargs):
+        return {"mac":"00:00:00:00:00:01","number_of_led":100,
+                "bytes_per_led":4,**kwargs}
+
+    async def test_verified_identity_change_quarantines_group_and_prevents_shutdown(self):
+        g=self.make_group()
+        g.call=AsyncMock(return_value=self.gestalt(mac="00:00:00:00:00:02"))
+        g.authenticated_read=AsyncMock()
+        with self.assertRaises(Group.TopologyChanged):
+            await g.validate()
+        self.assertFalse(g.active)
+        self.assertTrue(g.error)
+        self.assertEqual(g._stream_recovery["outcome"],"topology_changed")
+        g.authenticated_read.assert_not_awaited()
+        with self.assertRaises(Group.TopologyChanged):
+            g.guard_wire()
+        await g.stop()
+        g.shutdown.assert_not_awaited()
+
+    async def test_malformed_identity_is_not_treated_as_confirmed_change(self):
+        g=self.make_group()
+        g.call=AsyncMock(return_value=self.gestalt(mac="invalid"))
+        with self.assertRaisesRegex(RuntimeError,"Invalid controller identity"):
+            await g.validate()
+        self.assertTrue(g.active)
+        self.assertFalse(getattr(g,"_stream_topology_changed",None))
+
+    async def test_confirmed_group_change_is_quarantined(self):
+        g=self.make_group()
+        g.call=AsyncMock(return_value=self.gestalt())
+        g.authenticated_read=AsyncMock(return_value={"group":{"mode":"master",
+            "uid":"8a32287b-59ef-4edc-8b36-e563c62e79aa","size":200,"offset":0}})
+        with self.assertRaises(Group.TopologyChanged):
+            await g.validate()
+        self.assertTrue(g.error)
+        self.assertFalse(g.active)
+
+    async def test_malformed_group_is_retryable_not_quarantined(self):
+        g=self.make_group()
+        g.call=AsyncMock(return_value=self.gestalt())
+        g.authenticated_read=AsyncMock(return_value={"group":{"mode":"master","uid":"invalid"}})
+        with self.assertRaisesRegex(RuntimeError,"Invalid controller group"):
+            await g.validate()
+        self.assertTrue(g.active)
+        self.assertFalse(getattr(g,"_stream_topology_changed",None))
+
+    async def test_external_mode_abandons_flourish_without_any_write(self):
+        g=self.make_group()
+        g.validate=AsyncMock()
+        g.authenticated_read=AsyncMock(return_value={"mode":"movie"})
+        g.flourish_render=(object(),)
+        g._flourish_recovery=("Movie: A",100)
+        self.assertFalse(await g.recover_stream_locked())
+        self.assertFalse(g.active)
+        self.assertFalse(g.error)
+        self.assertIsNone(g.flourish_render)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertIsNone(g.task)
+        self.assertEqual(g._stream_recovery["outcome"],"external_mode")
+        g.shutdown.assert_not_awaited()
+        g.mode.assert_not_awaited()
+        g.send.assert_not_awaited()
+
+    async def test_unknown_mode_is_not_safe_to_resume_or_abandon(self):
+        g=self.make_group()
+        g.validate=AsyncMock()
+        for response in ({},None,{"mode":"unknown"}):
+            g.authenticated_read=AsyncMock(return_value=response)
+            with self.assertRaisesRegex(RuntimeError,"Invalid realtime mode readback"):
+                await g.recover_stream_locked()
+        self.assertTrue(g.active)
+        g.send.assert_not_awaited()
+        g.shutdown.assert_not_awaited()
+
+    async def test_recovery_uses_authenticated_mode_read(self):
+        g=self.make_group()
+        g.validate=AsyncMock()
+        g.authenticated_read=AsyncMock(return_value={"mode":"rt"})
+        self.assertTrue(await g.recover_stream_locked())
+        g.validate.assert_awaited_once()
+        g.authenticated_read.assert_awaited_once_with(g.master,ns["MODE"])
+        self.assertTrue(g.active)
+
+    async def test_stream_loop_recovers_only_after_revalidation(self):
+        g=self.make_group()
+        events=[]
+        async def send():
+            events.append("send")
+            if len(events)==1:
+                raise RuntimeError("TimeoutError")
+            g.active=False
+        async def validate():
+            events.append("validate")
+        async def read(*args):
+            events.append("mode")
+            return {"mode":"rt"}
+        g.send=AsyncMock(side_effect=send)
+        g.validate=AsyncMock(side_effect=validate)
+        g.authenticated_read=AsyncMock(side_effect=read)
+        with patch.object(asyncio,"sleep",new=AsyncMock()):
+            await g.run()
+        self.assertEqual(events,["send","validate","mode","send"])
+        self.assertEqual(g._stream_recovery["outcome"],"resumed")
+        g.mode.assert_not_awaited()
+
+    async def test_stream_loop_stops_on_confirmed_topology_change(self):
+        g=self.make_group()
+        g.send=AsyncMock(side_effect=RuntimeError("TimeoutError"))
+        g.validate=AsyncMock(side_effect=Group.TopologyChanged("Group changed"))
+        g.authenticated_read=AsyncMock()
+        with patch.object(asyncio,"sleep",new=AsyncMock()):
+            await g.run()
+        g.send.assert_awaited_once()
+        g.authenticated_read.assert_not_awaited()
+        self.assertFalse(g.active)
+        self.assertTrue(g.error)
+        g.shutdown.assert_not_awaited()
+
+    async def test_frame_timing_preserves_existing_policy_and_caps_backoff(self):
+        g=self.make_group()
+        self.assertEqual(g.frame_delay(0),.75)
+        g.effects["000000000001"]=next(iter(rt.MOVING_SPIRALS))
+        self.assertEqual(g.frame_delay(0),.2)
+        self.assertEqual([g.frame_delay(i) for i in (1,2,3,4,10000)],[2,4,8,10,10])
+        g.master["role"]="master"
+        g._last_frame_start=100
+        with patch.object(time,"monotonic",return_value=100.02):
+            self.assertAlmostEqual(g.frame_delay(0),1/15-.02)
+
+    async def test_timeout_does_not_mask_another_controller_topology_change(self):
+        g=self.make_group()
+        other=dict(g.master,mac="000000000002",ip="192.0.2.2",name="Other")
+        g.members.append(other)
+        g.validate_member=AsyncMock(side_effect=[
+            RuntimeError("TimeoutError"),Group.TopologyChanged("Other: group changed")])
+        with self.assertRaises(Group.TopologyChanged):
+            await g.validate()
+        self.assertFalse(g.active)
+        self.assertTrue(g.error)
+        self.assertEqual(g._stream_recovery["outcome"],"topology_changed")
+        g.shutdown.assert_not_awaited()
+
+    async def test_flourish_master_change_discards_pending_restore(self):
+        g=self.make_group()
+        g._flourish_recovery=("Movie: A",100)
+        g.validate_member=AsyncMock(side_effect=Group.TopologyChanged("Master changed"))
+        g.notify_registered=Mock()
+        with self.assertRaises(Group.TopologyChanged):
+            await g.recover_flourish()
+        self.assertTrue(g.error)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertEqual(g._stream_recovery["outcome"],"topology_changed")
+        g.mode.assert_not_awaited()
+        g.shutdown.assert_not_awaited()

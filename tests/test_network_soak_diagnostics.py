@@ -1,6 +1,7 @@
 """Offline regression tests for read-only network soak."""
 import ast
 import csv
+import importlib.util
 from pathlib import Path
 import tempfile
 import types
@@ -11,8 +12,11 @@ SOURCE = Path(__file__).resolve().parents[1] / "custom_components/twinkly_area_s
 tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
 # Avoid loading Home Assistant in the pure-Python test suite.
 tree.body = [n for n in tree.body if not (
-    isinstance(n, ast.ImportFrom) and n.module == "homeassistant.exceptions")]
-ns = {"HomeAssistantError": RuntimeError}
+    isinstance(n, ast.ImportFrom) and n.module in ("homeassistant.exceptions", "controller_auth"))]
+auth_spec = importlib.util.spec_from_file_location("soak_auth", SOURCE.with_name("controller_auth.py"))
+auth = importlib.util.module_from_spec(auth_spec)
+auth_spec.loader.exec_module(auth)
+ns = {"HomeAssistantError": RuntimeError, "authenticate_query": auth.authenticate_query}
 exec(compile(tree, str(SOURCE), "exec"), ns)
 NetworkSoak = ns["NetworkSoak"]
 ENDPOINTS = ns["ENDPOINTS"]

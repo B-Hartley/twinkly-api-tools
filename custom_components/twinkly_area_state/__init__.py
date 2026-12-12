@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import aiohttp
-import base64
 import hashlib
 import ipaddress
 import json
@@ -29,6 +28,7 @@ from .const import DOMAIN, CONF_DEVICES_JSON, CONF_INVENTORY_EXPLICIT
 from .config_flow import validate_devices, configured_twinkly_devices
 from .inventory import effective_controller_inventory
 from .parallel import ControllerBatch, communication_error
+from .controller_auth import authenticate_query
 
 _LOGGER = logging.getLogger(__name__)
 ENDPOINTS = {
@@ -159,23 +159,12 @@ async def capture(session, device, *, layout_dump=None):
     if not probe["ok"]:
         return {"ip": ip, "name": device["name"], "status": "skipped",
                 "reason": probe["error"], "responses": {}}
-    challenge = base64.b64encode(os.urandom(32)).decode("ascii")
-    login = await query(session, ip, "/xled/v1/login", method="POST", payload={"challenge": challenge})
     token = None
     auth_error = None
-    if login["ok"] and isinstance(login.get("data"), dict):
-        token = login["data"].get("authentication_token")
-        answer = login["data"].get("challenge-response")
-        if token and answer:
-            verify = await query(session, ip, "/xled/v1/verify", method="POST",
-                                 payload={"challenge-response": answer}, token=token)
-            if not verify["ok"]:
-                auth_error, token = verify["error"], None
-        else:
-            token = None
-            auth_error = "Authentication response incomplete"
-    else:
-        auth_error = login.get("error", "Login failed")
+    try:
+        token, _ = await authenticate_query(query, session, ip)
+    except ValueError as exc:
+        auth_error = str(exc)
     responses = {"gestalt": redact(probe)}
     for label, endpoint in ENDPOINTS.items():
         if label == "gestalt":

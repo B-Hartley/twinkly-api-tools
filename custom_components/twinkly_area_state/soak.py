@@ -1,15 +1,13 @@
 """Read-only network soak, including configured controllers not discovered as groups."""
 import asyncio
-import base64
-import os
 import csv
 from datetime import datetime, timezone
 import logging
-from math import isfinite
 from pathlib import Path
 from time import monotonic
 
 from homeassistant.exceptions import HomeAssistantError
+from .controller_auth import authenticate_query
 
 _LOGGER = logging.getLogger(__name__)
 ENDPOINTS = (
@@ -153,28 +151,7 @@ class NetworkSoak:
             return group.tokens[member["mac"]]
         ip = member["ip"]
         session = self.ctx["soak_session"]
-        challenge = base64.b64encode(os.urandom(32)).decode("ascii")
-        login = await self.query(session, ip, "/xled/v1/login", method="POST",
-                                 payload={"challenge": challenge})
-        if not login["ok"]:
-            raise HomeAssistantError(str(login.get("error", "Authentication login failed")))
-        data = login.get("data")
-        if not isinstance(data, dict):
-            raise HomeAssistantError("Authentication response incomplete")
-        token, answer = data.get("authentication_token"), data.get("challenge-response")
-        if not isinstance(token, str) or not token or not isinstance(answer, str) or not answer:
-            raise HomeAssistantError("Authentication response incomplete")
-        try:
-            lifetime = float(data.get("authentication_token_expires_in", 14400))
-        except (TypeError, ValueError, OverflowError):
-            raise HomeAssistantError("Authentication expiry invalid") from None
-        if not isfinite(lifetime) or lifetime <= 0:
-            raise HomeAssistantError("Authentication expiry invalid")
-        verify = await self.query(session, ip, "/xled/v1/verify", method="POST",
-                                  payload={"challenge-response": answer}, token=token)
-        if not verify["ok"]:
-            raise HomeAssistantError(str(verify.get("error", "Authentication verify failed")))
-        expiry = monotonic() + max(0, lifetime - 30)
+        token, expiry = await authenticate_query(self.query, session, ip, clock=monotonic)
         self.credentials[ip] = (token, expiry)
         return token
 
