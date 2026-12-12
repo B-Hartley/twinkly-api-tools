@@ -179,6 +179,13 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       await next();
     };
   }
+  profilePatch(values) {
+    // Compare against the profile from which the form was built, not the
+    // changing live sensor snapshot. Send only explicitly edited fields.
+    const baseline=JSON.parse(this.renderedProfile||"{}");
+    return Object.fromEntries(Object.entries(values).filter(([key,value])=>
+      JSON.stringify(value)!==JSON.stringify(baseline[key])));
+  }
   render() {
     this.stopPreview();
     const p = this.display.profile;
@@ -295,20 +302,31 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         message.textContent="Cannot save until profile storage has been restored and the integration reloaded.";
         return;
       }
-      const profile={};
+      const values={};
       for(const [key,el] of Object.entries(fields)) {
-        profile[key]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.multiple?[...el.selectedOptions].map(o=>o.value):el.value;
+        values[key]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.multiple?[...el.selectedOptions].map(o=>o.value):el.value;
+      }
+      const profile=this.profilePatch(values);
+      const baseline=JSON.parse(this.renderedProfile||"{}");
+      if(!Object.keys(profile).length && this.display?.profile_status!=="invalid"){
+        this.dirty=false;save.disabled=true;cancel.disabled=true;
+        message.textContent="No settings changed.";
+        return;
       }
       this.saving=true;save.disabled=true;cancel.disabled=true;
+      for(const el of Object.values(fields))el.disabled=true;
       try {
         await this._hass.callService("twinkly_area_state","configure_display",{entity_id:this.config.entity,profile});
         this.dirty=false;
-        this.renderedProfile=JSON.stringify(profile);
+        this.renderedProfile=JSON.stringify({...baseline,...profile});
         message.textContent="Settings saved.";
       } catch(error) {
         message.textContent="Unable to save: "+(error.message||String(error));
         save.disabled=false;cancel.disabled=false;
-      } finally {this.saving=false;}
+      } finally {
+        this.saving=false;
+        for(const el of Object.values(fields))el.disabled=false;
+      }
     };
   }
   getCardSize(){return 12;}

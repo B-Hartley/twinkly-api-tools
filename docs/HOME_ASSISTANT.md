@@ -60,7 +60,9 @@ saved profiles are retained. Refresh the browser after updating the bundled
 dashboard resource; no dashboard YAML changes are needed.
 
 Profile changes are saved before being applied, and overlapping partial updates
-are serialized with scheduler ticks. Brightness-only changes do not restart
+are serialized with scheduler ticks. The dashboard sends only edited fields,
+so unrelated settings changed by another client are not overwritten.
+Brightness-only changes do not restart
 the movie rotation timer or daylight confirmation. A changed daylight policy
 starts a fresh confirmation while retaining the existing minimum dwell time.
 

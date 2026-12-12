@@ -80,3 +80,19 @@ test("invalid or unreadable saved profile is visible instead of reporting automa
   f.card.updateStatus();
   assert.equal(f.warning.textContent,"");
 });
+
+test("profile patch preserves changes made elsewhere while the form is dirty",()=>{
+  const f=fixture();
+  f.card.renderedProfile=JSON.stringify({evening_min:25,movie_seconds:60,movies:["Movie: A"],enabled:true});
+  f.card.display.profile={evening_min:25,movie_seconds:90,movies:["Movie: A","Movie: B"],enabled:true};
+  const patch=f.card.profilePatch({evening_min:30,movie_seconds:60,movies:["Movie: A"],enabled:true});
+  assert.equal(JSON.stringify(patch),JSON.stringify({evening_min:30}));
+});
+
+test("reverted changes are omitted and explicit false, zero and empty lists are preserved",()=>{
+  const f=fixture();
+  f.card.renderedProfile=JSON.stringify({enabled:true,override_minutes:60,movies:["Movie: A"],evening_min:25});
+  assert.equal(JSON.stringify(f.card.profilePatch({enabled:false,override_minutes:0,movies:[],evening_min:25})),
+    JSON.stringify({enabled:false,override_minutes:0,movies:[]}));
+  assert.equal(JSON.stringify(f.card.profilePatch({evening_min:25})), "{}");
+});
