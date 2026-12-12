@@ -1335,7 +1335,15 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       const remaining=Math.max(0,Number(d.override_remaining_seconds)||0);
       const scheduled=d.scheduled_brightness_pct;
       override.textContent=(scheduled==null?"Scheduled brightness unavailable":"Scheduled brightness: "+scheduled+"%")+
-        (remaining>0?" · Manual override: "+Math.ceil(remaining/60)+" min remaining":" · Automatic brightness (no override)");
+        (remaining>0?" · Manual override: "+Math.ceil(remaining/60)+" min remaining":p.enabled===false?" · Automatic brightness disabled":" · Automatic brightness (no override)");
+    }
+    const warning=this.shadowRoot.querySelector(".profile-warning");
+    if(warning){
+      warning.textContent=d.profile_status==="storage_unreadable"
+        ?"Automatic scheduling suspended: profile storage could not be read. Restore the saved profiles and reload before saving."
+        :d.profile_status==="invalid"
+          ?"Automatic scheduling suspended: saved settings are invalid. Review and save this display's settings to repair them."
+          :"";
     }
     this.updateResumeButton();
     const health=this.shadowRoot.querySelector(".controller-health");
@@ -1474,6 +1482,13 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       await next();
     };
   }
+  profilePatch(values) {
+    // Compare against the profile from which the form was built, not the
+    // changing live sensor snapshot. Send only explicitly edited fields.
+    const baseline=JSON.parse(this.renderedProfile||"{}");
+    return Object.fromEntries(Object.entries(values).filter(([key,value])=>
+      JSON.stringify(value)!==JSON.stringify(baseline[key])));
+  }
   render() {
     this.stopPreview();
     const p = this.display.profile;
@@ -1493,7 +1508,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="brightness-override hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
@@ -1586,20 +1601,35 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     cancel.onclick=()=>{this.dirty=false;this.render();};
     form.onsubmit=async(event)=>{
       event.preventDefault(); if(this.saving)return;
-      const profile={};
+      if(this.display?.profile_status==="storage_unreadable"){
+        message.textContent="Cannot save until profile storage has been restored and the integration reloaded.";
+        return;
+      }
+      const values={};
       for(const [key,el] of Object.entries(fields)) {
-        profile[key]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.multiple?[...el.selectedOptions].map(o=>o.value):el.value;
+        values[key]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.multiple?[...el.selectedOptions].map(o=>o.value):el.value;
+      }
+      const profile=this.profilePatch(values);
+      const baseline=JSON.parse(this.renderedProfile||"{}");
+      if(!Object.keys(profile).length && this.display?.profile_status!=="invalid"){
+        this.dirty=false;save.disabled=true;cancel.disabled=true;
+        message.textContent="No settings changed.";
+        return;
       }
       this.saving=true;save.disabled=true;cancel.disabled=true;
+      for(const el of Object.values(fields))el.disabled=true;
       try {
         await this._hass.callService("twinkly_area_state","configure_display",{entity_id:this.config.entity,profile});
         this.dirty=false;
-        this.renderedProfile=JSON.stringify(profile);
+        this.renderedProfile=JSON.stringify({...baseline,...profile});
         message.textContent="Settings saved.";
       } catch(error) {
         message.textContent="Unable to save: "+(error.message||String(error));
         save.disabled=false;cancel.disabled=false;
-      } finally {this.saving=false;}
+      } finally {
+        this.saving=false;
+        for(const el of Object.values(fields))el.disabled=false;
+      }
     };
   }
   getCardSize(){return 12;}

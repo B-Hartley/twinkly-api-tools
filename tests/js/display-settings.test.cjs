@@ -10,16 +10,17 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
-    ".brightness-message":message,".live-status":status,".brightness-override":override}[selector]||null)};
+    ".brightness-message":message,".live-status":status,".brightness-override":override,
+    ".profile-warning":warning}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override};
+  return {card,button,message,override,warning};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -63,4 +64,35 @@ test("pending service disables repeated clicks and failure remains visible",asyn
   await pending;
   assert.match(f.message.textContent,/Unable to clear override: offline/);
   assert.equal(f.button.disabled,false);
+});
+
+test("invalid or unreadable saved profile is visible instead of reporting automatic control",()=>{
+  const f=fixture(0);
+  f.card.display.profile.enabled=false;
+  f.card.display.profile_status="storage_unreadable";
+  f.card.updateStatus();
+  assert.match(f.warning.textContent,/storage could not be read/);
+  assert.match(f.override.textContent,/Automatic brightness disabled/);
+  f.card.display.profile_status="invalid";
+  f.card.updateStatus();
+  assert.match(f.warning.textContent,/Review and save/);
+  f.card.display.profile_status="ok";
+  f.card.updateStatus();
+  assert.equal(f.warning.textContent,"");
+});
+
+test("profile patch preserves changes made elsewhere while the form is dirty",()=>{
+  const f=fixture();
+  f.card.renderedProfile=JSON.stringify({evening_min:25,movie_seconds:60,movies:["Movie: A"],enabled:true});
+  f.card.display.profile={evening_min:25,movie_seconds:90,movies:["Movie: A","Movie: B"],enabled:true};
+  const patch=f.card.profilePatch({evening_min:30,movie_seconds:60,movies:["Movie: A"],enabled:true});
+  assert.equal(JSON.stringify(patch),JSON.stringify({evening_min:30}));
+});
+
+test("reverted changes are omitted and explicit false, zero and empty lists are preserved",()=>{
+  const f=fixture();
+  f.card.renderedProfile=JSON.stringify({enabled:true,override_minutes:60,movies:["Movie: A"],evening_min:25});
+  assert.equal(JSON.stringify(f.card.profilePatch({enabled:false,override_minutes:0,movies:[],evening_min:25})),
+    JSON.stringify({enabled:false,override_minutes:0,movies:[]}));
+  assert.equal(JSON.stringify(f.card.profilePatch({evening_min:25})), "{}");
 });

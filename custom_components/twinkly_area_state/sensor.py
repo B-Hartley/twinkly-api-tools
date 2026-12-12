@@ -157,6 +157,7 @@ class DisplayStatus(SensorEntity):
                 "controller_health": group.controller_health() if hasattr(group, "controller_health") else [],
                 "stream_recovery": getattr(group, "_stream_recovery", None),
                 "topology_changed": bool(getattr(group, "_stream_topology_changed", None)),
+                "profile_status": scheduler.profile_status(key),
                 "profile": asdict(scheduler.profile(key)),
             } for key, group in scheduler.groups()
         }}
