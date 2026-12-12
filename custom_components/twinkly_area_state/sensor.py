@@ -133,7 +133,8 @@ class DisplayStatus(SensorEntity):
             discovery = {**discovery, "status": "maintenance"}
         return {"discovery": discovery,
                 "recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,
-                             "storage_error": recovery.storage_error} if recovery else {}, "displays": {
+                             "storage_error": recovery.storage_error,
+                             "last_discovery_probe": recovery.last_probe} if recovery else {}, "displays": {
             key: {
                 "mode": scheduler.state(key)["mode"],
                 "movie": group.native_effect,
