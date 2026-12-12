@@ -1,0 +1,66 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const vm=require("node:vm");
+const source=fs.readFileSync(path.join(__dirname,"../../examples/display-settings-card.js"),"utf8");
+function fixture(remaining=120,available=true,callService=async()=>{}){
+  let Card;
+  const customElements={get:()=>false,define:(_name,klass)=>{Card=klass;}};
+  vm.runInNewContext(source,{HTMLElement:class{},customElements});
+  const card=new Card();
+  const button={disabled:false,title:""},message={textContent:""};
+  const status={textContent:""},override={textContent:""};
+  card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
+    ".brightness-message":message,".live-status":status,".brightness-override":override}[selector]||null)};
+  card.config={entity:"light.twinkly_front"};
+  card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
+    mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
+    brightness_pct:100};
+  card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
+    services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
+  return {card,button,message,override};
+}
+test("status distinguishes scheduled and overridden brightness",()=>{
+  const f=fixture();
+  f.card.updateStatus();
+  assert.match(f.override.textContent,/Scheduled brightness: 52%.*2 min remaining/);
+  assert.equal(f.button.disabled,false);
+  f.card.display.override_remaining_seconds=0;
+  f.card.updateStatus();
+  assert.match(f.override.textContent,/Automatic brightness/);
+  assert.equal(f.button.disabled,true);
+});
+test("resume targets only the selected group without changing form state",async()=>{
+  const calls=[];
+  const f=fixture(120,true,async(...args)=>calls.push(args));
+  f.card.dirty=true;
+  await f.card.resumeBrightness();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],"twinkly_area_state");
+  assert.equal(calls[0][1],"clear_brightness_override");
+  assert.equal(JSON.stringify(calls[0][2]),JSON.stringify({entity_id:"light.twinkly_front"}));
+  assert.equal(f.card.dirty,true);
+  assert.match(f.message.textContent,/Override cleared/);
+});
+test("no override or older backend cannot trigger action",async()=>{
+  let calls=0;
+  for(const f of [fixture(0,true,async()=>calls++),fixture(120,false,async()=>calls++)]){
+    f.card.updateResumeButton();
+    assert.equal(f.button.disabled,true);
+    await f.card.resumeBrightness();
+  }
+  assert.equal(calls,0);
+});
+test("pending service disables repeated clicks and failure remains visible",async()=>{
+  let reject,calls=0;
+  const f=fixture(120,true,()=>{calls++;return new Promise((_,r)=>{reject=r;});});
+  const pending=f.card.resumeBrightness();
+  assert.equal(f.button.disabled,true);
+  await f.card.resumeBrightness();
+  assert.equal(calls,1);
+  reject(new Error("offline"));
+  await pending;
+  assert.match(f.message.textContent,/Unable to clear override: offline/);
+  assert.equal(f.button.disabled,false);
+});

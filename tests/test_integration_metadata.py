@@ -24,6 +24,17 @@ class ServiceMetadataTests(unittest.TestCase):
                     self.assertIsInstance(field, dict)
                     self.assertIsInstance(field.get("selector", {}), dict)
 
+    def test_clear_override_requires_exact_display_without_profile_changes(self):
+        service=self.services["clear_brightness_override"]
+        self.assertEqual(set(service["fields"]),{"entity_id"})
+        field=service["fields"]["entity_id"]
+        self.assertTrue(field["required"])
+        self.assertEqual(field["selector"],{"entity":{"domain":"light"}})
+        source=(ROOT / "__init__.py").read_text(encoding="utf-8")
+        self.assertIn('"clear_brightness_override", scheduler.clear_brightness_override',source)
+        unload=source.split("async def async_unload_entry",1)[1]
+        self.assertIn('"clear_brightness_override"',unload)
+
     def test_overwrite_option_belongs_to_group_capture_not_countdown_stop(self):
         overwrite = self.services["capture_groups"]["fields"]["overwrite"]
         self.assertIs(overwrite["default"], False)

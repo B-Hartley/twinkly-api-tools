@@ -496,6 +496,16 @@ configure_display:
       description: Mapping of brightness times and percentages, movie lists, durations and flourish settings.
       selector:
         object: {}
+clear_brightness_override:
+  name: Resume automatic brightness
+  description: Clear the selected display's temporary manual brightness override. The normal scheduler restores its scheduled level when eligible; does not switch lights on or off, interrupt a flourish or change saved settings.
+  fields:
+    entity_id:
+      name: Display
+      required: true
+      selector:
+        entity:
+          domain: light
 display_flourish:
   name: Start display flourish
   description: Run mapped custom flourishes on enabled displays that are already playing, during their configured flourish hours.

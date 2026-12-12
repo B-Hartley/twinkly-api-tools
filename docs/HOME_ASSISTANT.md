@@ -37,6 +37,28 @@ This repository currently supplies updates from `main`, without tagged releases.
 
 Area Manager retains its saved configuration and mapping archives across this update. The native Twinkly integration is not required for playback.
 
+## Return a display to automatic brightness
+
+The Display Settings card shows current and scheduled brightness and the
+remaining manual brightness override. Press **Resume automatic brightness**
+to clear that display's override without turning it off or changing its movie.
+The next eligible scheduler tick applies the configured brightness; active
+flourishes and shows retain their normal control, and off displays stay off.
+The configured duration for future manual overrides is unchanged.
+
+The same action is available in Developer Tools → Actions:
+
+```yaml
+action: twinkly_area_state.clear_brightness_override
+data:
+  entity_id: light.twinkly_front
+```
+
+For the conservatory, use `light.twinkly_conservatory`. The Display Settings
+card also exposes all four daylight delay and minimum dwell settings. Existing
+saved profiles are retained. Refresh the browser after updating the bundled
+dashboard resource; no dashboard YAML changes are needed.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in
