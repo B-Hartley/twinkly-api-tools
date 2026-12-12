@@ -98,6 +98,38 @@ Daylight resumption only applies to the current daylight suspension.
 Shows, maintenance and manually controlled realtime effects retain their own
 lifecycle; disabling automatic rotation also disables this cutoff and startup.
 
+## Independent weekday and weekend schedules
+
+Each display keeps its existing daily timing and brightness profile unless
+**Use separate weekend schedule** is selected. Saturday and Sunday then use
+the weekend overrides; Monday to Friday use the original settings. Any empty
+weekend time or percentage inherits the corresponding weekday value. Both
+resolved schedules must have strictly increasing brightness times, valid
+brightness percentages and a valid flourish window.
+
+Automatic startup, daylight protection, movie selection, flourish duration
+and manual-Off holds remain independent per display and shared across that
+display's two schedules. The integration uses Home Assistant's local date,
+not the browser timezone. The live dashboard shows today's effective schedule
+and flourish window. No additional automations or dashboard YAML are required.
+
+For example, to start the Front later at weekends without changing its
+weekday schedule (only an illustration, not a default):
+
+```yaml
+action: twinkly_area_state.configure_display
+data:
+  entity_id: light.twinkly_front
+  profile:
+    weekend_enabled: true
+    weekend_morning_start: "08:00"
+    weekend_morning_peak: "09:00"
+    weekend_evening_end: "23:00"
+```
+
+Set an override to null to inherit again. Disabling the weekend schedule
+retains its overrides for later use.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in

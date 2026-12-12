@@ -146,6 +146,8 @@ class DisplayStatus(SensorEntity):
                 "daylight_blocked": scheduler.state(key).get("daylight_block", scheduler.state(key).get("daylight_candidate", False)),
                 "flourish_allowed_now": scheduler.profile(key).permits_flourish(now),
                 "brightness_pct": round(group.native_brightness * 100 / 255) if group.native_effect else (scheduler.profile(key).flourish_brightness if getattr(group, "flourish_render", None) else None),
+                "schedule_kind": scheduler.profile(key).schedule_kind(now),
+                "active_schedule": asdict(scheduler.profile(key).schedule_for(now)),
                 "within_display_hours": scheduler.profile(key).permits_display(now),
                 "manual_off_today": scheduler.manual_hold_active(key, now),
                 "startup_storage_status": scheduler.hold_storage_status,
