@@ -21,7 +21,10 @@ def safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
         task = getattr(ctx.get(name), "task", None)
         if task is not None and not task.done():
             return False
-    if getattr(ctx["maintenance"], "draining", False):
+    maintenance = ctx["maintenance"]
+    transition = getattr(maintenance, "transition", None)
+    if (getattr(maintenance, "enabled", False) or getattr(maintenance, "draining", False)
+            or (transition is not None and transition.locked())):
         return False
     lock = ctx.get("lock")
     if lock is not None and lock.locked():
@@ -62,6 +65,11 @@ def eligible(ctx, scheduler, clock, wall, last_attempt):
 def discovery_candidates(ctx, scheduler, clock, wall, last_attempt):
     """Select only startup transport failures, never configuration errors."""
     if not safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
+        return []
+    # A startup retry is less urgent than preserving a healthy native movie.
+    # Reuse the last-resort reload policy, but wait for quiet displays.
+    if any(getattr(group, "native_effect", None)
+           for group in ctx.get("virtual_groups", [])):
         return []
     snapshot = ctx.get("discovery", {})
     since = ctx.get("discovery_retry_since")
