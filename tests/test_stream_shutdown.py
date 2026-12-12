@@ -12,11 +12,15 @@ source=Path(__file__).resolve().parents[1]/"custom_components/twinkly_area_state
 spec=importlib.util.spec_from_file_location("shutdown_parallel",source.with_name("parallel.py"))
 parallel=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parallel)
+auth_spec=importlib.util.spec_from_file_location("shutdown_auth",source.with_name("controller_auth.py"))
+auth=importlib.util.module_from_spec(auth_spec)
+auth_spec.loader.exec_module(auth)
 tree=ast.parse(source.read_text(encoding="utf-8"))
 nodes=[n for n in tree.body if getattr(n,"name",None) in ("Group","update_together")]
 ns={"asyncio":asyncio,"base64":base64,"os":os,"HomeAssistantError":RuntimeError,"_LOGGER":Mock(),"time":time,"WINDOW_CHASE":"Window Chase","HOUSE_CHASE":"House and Garden Chase","SLIDE_CHASE":"Bush and Window Chase V2","CHASE_EFFECTS":("Window Chase","House and Garden Chase","Bush and Window Chase V2")}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(source),"exec"),ns)
-ns.update({"communication_error":parallel.communication_error,"MODE":"/xled/v1/led/mode"})
+ns.update({"communication_error":parallel.communication_error,"MODE":"/xled/v1/led/mode",
+           "authenticate_controller":auth.authenticate_controller})
 Group=ns["Group"]
 update=ns["update_together"]
 

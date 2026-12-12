@@ -2,9 +2,7 @@
 import asyncio
 import aiohttp
 import time
-import base64
 import logging
-import os
 import socket
 from homeassistant.util import slugify
 
@@ -13,6 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
 from .const import DOMAIN
+from .controller_auth import authenticate_controller
 from .parallel import ControllerBatch, communication_error
 from .panes import DEFAULTS, pane_indices, pane_label, composite
 from .window_chase import WINDOW_CHASE, HOUSE_CHASE, SLIDE_CHASE, CHASE_EFFECTS, chase_zones, house_zones, chase_frame, slide_geometry, slide_frame
@@ -210,29 +209,13 @@ class Group:
         self.expiry.pop(mac,None)
         for attempt in range(3):
             try:
-                # A fresh challenge for each attempt; never replay a verify request.
-                challenge=base64.b64encode(os.urandom(32)).decode()
-                d=await self.call(m,"/xled/v1/login",method="POST",payload={"challenge":challenge})
-                from math import isfinite
-                if not isinstance(d,dict):
-                    raise HomeAssistantError("Invalid authentication response")
-                token,answer=d.get("authentication_token"),d.get("challenge-response")
-                if not isinstance(token,str) or not token.strip() or not isinstance(answer,str) or not answer.strip():
-                    raise HomeAssistantError("Invalid authentication response")
-                try:
-                    raw=d.get("authentication_token_expires_in",14400)
-                    if isinstance(raw,bool):
-                        raise ValueError("Invalid lifetime")
-                    lifetime=float(raw)
-                except (ValueError,TypeError,OverflowError):
-                    raise HomeAssistantError("Invalid authentication lifetime") from None
-                if not isfinite(lifetime) or lifetime<=0:
-                    raise HomeAssistantError("Invalid authentication lifetime")
-                await self.call(m,"/xled/v1/verify",method="POST",token=token,
-                                payload={"challenge-response":answer})
+                token,expiry=await authenticate_controller(
+                    lambda path,**kw:self.call(m,path,**kw),clock=time.monotonic)
                 self.tokens[mac]=token
-                self.expiry[mac]=time.monotonic()+lifetime-min(30,lifetime/2)
+                self.expiry[mac]=expiry
                 return
+            except ValueError as exc:
+                raise HomeAssistantError(str(exc)) from exc
             except HomeAssistantError as exc:
                 if attempt==2 or not self._transient_transport(exc):
                     raise
@@ -1588,17 +1571,14 @@ async def async_setup_entry(hass,entry,async_add_entities):
                 # accepting any claim about actual group membership.
                 live[ip]=identity_record(standalone_member(m,gestalt,{"mode":"none"}))
                 stage="authentication"
-                login=await read(m,"/xled/v1/login",method="POST",
-                    payload={"challenge":base64.b64encode(os.urandom(32)).decode()})
-                token=login["authentication_token"]
-                await read(m,"/xled/v1/verify",method="POST",token=token,
-                    payload={"challenge-response":login["challenge-response"]})
+                token,expiry=await authenticate_controller(
+                    lambda path,**kw:read(m,path,**kw),clock=time.monotonic)
                 stage="group"
                 group=(await read(m,"/xled/v1/application/group",token=token))["group"]
                 uid=observed_group_uid(group)
                 if isinstance(group,dict):
                     observed_membership[ip]=uid
-                auth[m["ip"]]=(token,time.monotonic()+max(1,float(login.get("authentication_token_expires_in",14400))-30))
+                auth[m["ip"]]=(token,expiry)
                 if uid is not None:
                     return uid,(m,gestalt,group)
                 if group.get("mode")=="none":
