@@ -126,7 +126,13 @@ class DisplayStatus(SensorEntity):
         now, clock = scheduler.now(), monotonic()
         from .flourish_library import DURATIONS, PALETTES, zones_for
         recovery = scheduler.ctx.get("recovery")
-        return {"recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,
+        # Discovery is a snapshot, not a live heartbeat. During maintenance
+        # report suspension rather than presenting old devices as managed.
+        discovery = scheduler.ctx.get("discovery", {"status": "not_scanned"})
+        if scheduler.ctx["maintenance"].enabled:
+            discovery = {**discovery, "status": "maintenance"}
+        return {"discovery": discovery,
+                "recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,
                              "storage_error": recovery.storage_error} if recovery else {}, "displays": {
             key: {
                 "mode": scheduler.state(key)["mode"],
