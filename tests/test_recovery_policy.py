@@ -96,3 +96,75 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch(PACKAGE+".recovery.monotonic",return_value=700),patch(PACKAGE+".recovery.time",return_value=10000):
             await self.recovery.reload()
         self.hass.config_entries.async_reload.assert_not_awaited()
+
+    def test_pending_transition_on_other_group_prevents_reload(self):
+        other = types.SimpleNamespace(native_effect=None, active=False, error=False)
+        self.ctx["virtual_groups"].append(other)
+        other_state = {}
+        self.scheduler.groups = lambda: [("front", self.group), ("conservatory", other)]
+        self.scheduler.state = lambda key: self.state if key == "front" else other_state
+        self.assertTrue(self.check())
+        for attribute in ("_flourish_recovery", "flourish_render"):
+            setattr(other, attribute, object())
+            self.assertFalse(self.check())
+            setattr(other, attribute, None)
+        for name, value in (("daylight_resume", "Movie: B"), ("recovery_shutdown", True),
+                            ("custom", object()), ("until", 701), ("override", 701)):
+            other_state[name] = value
+            self.assertFalse(self.check(), name)
+            other_state.clear()
+        other_state.update(until=700, override=699)
+        self.assertTrue(self.check())
+
+    async def test_load_failure_defers_reload_without_preventing_setup(self):
+        self.store.async_load.side_effect = OSError("storage unavailable")
+        with patch(PACKAGE+".recovery.time", return_value=10000):
+            await self.recovery.load()
+        self.assertEqual(self.recovery.last_attempt, 10000)
+        self.assertTrue(self.recovery.storage_error)
+        self.assertEqual(self.recovery.outcome, "storage_failed")
+        self.assertFalse(self.check(wall=10000, last=self.recovery.last_attempt))
+        self.assertTrue(self.check(wall=13600, last=self.recovery.last_attempt))
+
+    async def test_corrupt_recovery_state_defers_reload(self):
+        for data in ([], "bad", {"last_attempt": True}, {"last_attempt": "bad"},
+                     {"last_attempt": float("nan")}, {"last_attempt": -1},
+                     {"outcome": "bad"}):
+            self.store.async_load.return_value = data
+            with patch(PACKAGE+".recovery.time", return_value=10000):
+                await self.recovery.load()
+            self.assertTrue(self.recovery.storage_error, data)
+            self.assertEqual(self.recovery.last_attempt, 10000)
+
+    async def test_final_save_failure_preserves_success_and_publishes_to_new_instance(self):
+        new = Recovery(self.hass, self.ctx, self.scheduler, self.store, "entry")
+        self.store.async_save.side_effect = [None, OSError("disk unavailable")]
+        async def reload(entry):
+            self.hass.data = {DOMAIN: {"entry": {"recovery": new}}}
+            return True
+        self.hass.config_entries.async_reload.side_effect = reload
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):
+            await self.recovery.reload()
+        self.assertEqual(new.last_attempt, 10000)
+        self.assertEqual(new.outcome, "reloaded")
+        self.assertTrue(new.storage_error)
+        self.assertFalse(self.ctx["recovery_reloading"])
+        self.scheduler.notify.assert_called_once()
+
+    async def test_reload_cancellation_releases_guard_and_records_outcome(self):
+        self.hass.config_entries.async_reload.side_effect = asyncio.CancelledError
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.recovery.reload()
+        self.assertFalse(self.ctx["recovery_reloading"])
+        self.assertEqual(self.recovery.outcome, "cancelled")
+        self.store.async_save.assert_awaited_with({"last_attempt": 10000, "outcome": "cancelled"})
+
+    async def test_failed_reload_is_not_retried_within_cooldown(self):
+        self.hass.config_entries.async_reload.return_value = False
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):
+            await self.recovery.reload()
+            await self.recovery.reload()
+        self.hass.config_entries.async_reload.assert_awaited_once()
+        self.assertEqual(self.recovery.outcome, "failed")
+        self.assertFalse(self.recovery.storage_error)
