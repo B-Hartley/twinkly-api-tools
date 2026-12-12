@@ -221,15 +221,16 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
     async def test_hold_black_between_cues(self):
         g=group()
         g.hold_idle=True
-        await update([(g,g.members)],False,{})
+        g.clear_stream_state()
+        await g.idle_or_hold()
         self.assertTrue(g.active)
         self.assertFalse(g.any_on())
         g.member_mode.assert_not_awaited()
         g.send.assert_awaited_once()
         await update([(g,g.members)],True,{"rgb_color":(0,255,0)})
         self.assertTrue(g.any_on())
+        self.assertFalse(g.hold_idle)
         g.login.assert_not_awaited()
-        g.hold_idle=False
         await update([(g,g.members)],False,{})
         self.assertFalse(g.active)
 
@@ -820,3 +821,25 @@ class PlaybackLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(g.error)
         self.assertFalse(g.active)
         g.notify.assert_called_once()
+
+    async def test_manual_active_scene_takes_new_ownership(self):
+        g=group()
+        old=g.claim_control()
+        await update([(g,g.members)],True,{"brightness":90})
+        self.assertEqual(g.control_generation(),old+1)
+        self.assertFalse(g.hold_idle)
+        self.assertTrue(g.active)
+
+    async def test_invalid_pane_effect_does_not_change_ownership(self):
+        g=group()
+        old=g.claim_control()
+        with self.assertRaisesRegex(RuntimeError,"captured pane map"):
+            await g.update_pane(g.master,0,True,{"effect":"Unknown effect"})
+        self.assertEqual(g.control_generation(),old)
+
+    async def test_valid_pane_change_takes_new_ownership(self):
+        g=group()
+        old=g.claim_control()
+        await g.update_pane(g.master,0,True,{"brightness":90})
+        self.assertEqual(g.control_generation(),old+1)
+        self.assertTrue(g.active)

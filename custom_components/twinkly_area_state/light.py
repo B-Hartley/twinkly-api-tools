@@ -430,10 +430,16 @@ class Group:
         return (getattr(self,"_stream_topology_changed",None)
                 or getattr(self,"_stream_release_reason",None))
 
+    def control_generation(self):
+        return getattr(self,"_control_generation",0)
+
     def claim_control(self):
-        """New explicit ownership, after successful preflight."""
+        """New ownership after preflight; old sessions must never reclaim it."""
         self.guard_topology()
+        self._control_generation=self.control_generation()+1
         self._stream_release_reason=None
+        self.hold_idle=False
+        return self._control_generation
 
     async def finish_idle(self,value="off"):
         """Commit local stop before attempting physical shutdown, under lock."""
@@ -1006,6 +1012,8 @@ class Group:
             try:
                 await self.validate()
                 await self.mode("off")
+                # An uncertain off still needs the existing owner's cleanup.
+                self.claim_control()
                 self.cancel_flourish_recovery()
                 self.error=False
                 self.native_effect=None
@@ -1092,6 +1100,10 @@ class Group:
                 if activation_attempted:
                     await asyncio.gather(self.restore(),return_exceptions=True)
                 raise
+            if not starting:
+                # The old scene remains authoritative when the send rolls back.
+                # Commit ownership only once its replacement has succeeded.
+                self.claim_control()
             if not self.any_on():
                 await self.idle_or_hold()
                 return
@@ -1260,6 +1272,11 @@ async def update_together(targets,on,kwargs,combined=False):
             await asyncio.gather(*(g.restore() for g in starting),return_exceptions=True)
             # Active streams resend their previous state on the next tick.
             raise
+        # Every active scene rolls back together on send failure. Keep its
+        # previous owner until the complete replacement has been committed.
+        for group,_ in changes:
+            if group not in starting:
+                group.claim_control()
         # Off operations are committed before hardware shutdown; never roll back
         # to a streaming state if an off command fails.
         idle=[g for g,_ in changes if not g.any_on()]
