@@ -165,3 +165,39 @@ def group_report(records, verified, observed, devices, placeholders):
              "reason": None if uid in verified else "Complete group validation not established",
              "placeholder": uid in placeholders}
             for uid, record in sorted(records.items())]
+
+# The two named logical bushes have stable entity identities, independent
+# of the physical groups to which their top and bottom controllers belong.
+COMBINED_BUSHES = (
+    ("Front Left Bush", "front_left_bush",
+     ({"front left top"}, {"front left bottom"})),
+    ("Back Right Bush", "back_right_bush",
+     ({"back bush top", "backr bush top", "back right bush top"},
+      {"back bush bottom", "backr bush bottom", "back right bush bottom"})),
+)
+
+
+def resolve_combined_bush(devices, identities, managed, aliases):
+    """Resolve both halves from configured inventory, not just online members.
+
+    Returns a diagnostic state and the ordered top/bottom devices. Only
+    'managed' may construct a controllable entity. An 'unavailable' pair has
+    verified hardware identities but lacks complete current group validation.
+    """
+    matches = [[device for device in devices
+                if " ".join(device["name"].casefold().split()) in names]
+               for names in aliases]
+    if any(len(match) > 1 for match in matches):
+        return "ambiguous", []
+    if any(not match for match in matches):
+        return "unconfigured", []
+    parts = [match[0] for match in matches]
+    ips = [part["ip"] for part in parts]
+    records = [identities.get(ip) for ip in ips]
+    if (len(set(ips)) != 2 or not all(records)
+            or len({record["mac"] for record in records}) != 2):
+        return "unverified", parts
+    if all(ip in managed and managed[ip]["mac"] == record["mac"]
+           for ip, record in zip(ips, records)):
+        return "managed", parts
+    return "unavailable", parts
