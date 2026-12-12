@@ -253,7 +253,7 @@ class DisplayScheduler:
                     if blocked or not in_hours or state.get("recovery_shutdown"):
                         # Once an off transition starts, finish it even if the
                         # daylight signal changes while a controller is offline.
-                        if blocked and in_hours and p.enabled:
+                        if not state.get("recovery_shutdown") and blocked and in_hours and p.enabled:
                             state["daylight_resume"] = pending[0]
                         if not in_hours or not p.enabled:
                             state.pop("daylight_resume", None)
@@ -300,18 +300,23 @@ class DisplayScheduler:
                             state["daylight_resume"] = render[-1][0]
                         try:
                             if blocked:
-                                await group.end_flourish(state["custom"], level, restore=False, retry_off=True)
+                                ended = await group.end_flourish(state["custom"], level, restore=False, retry_off=True)
                             else:
-                                await group.end_flourish(state["custom"], level, restore=True)
+                                ended = await group.end_flourish(state["custom"], level, restore=True)
                         except Exception as exc:
                             _LOGGER.exception("Custom flourish cleanup failed for %s", key)
                             state.update(custom=None, until=0)
                             self.record_failure(group, state, exc)
                             continue
                         state.pop("recovery_shutdown", None)
+                        if ended is False:
+                            # An explicit command superseded the token while
+                            # cleanup was waiting for the controller lock.
+                            state.pop("daylight_resume", None)
+                            state.update(custom=None, until=0, next=0)
+                            continue
                         state.update(custom=None, next=clock+p.flourish_movie_seconds, mode="daylight" if blocked else "normal")
                         if blocked:
-                            state["daylight_resume"] = render[-1][0]
                             state["until"] = 0
                     else:
                         state["mode"] = "flourish"
