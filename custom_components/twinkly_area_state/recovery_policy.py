@@ -3,8 +3,11 @@ from math import isfinite
 
 FAILURE_SECONDS = 600
 RELOAD_COOLDOWN = 3600
+DISCOVERY_GRACE = 60
+DISCOVERY_PROBE_INTERVAL = 60
 
-def eligible(ctx, scheduler, clock, wall, last_attempt):
+
+def safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
     if not scheduler.idle() or ctx.get("recovery_reloading"):
         return False
     show = ctx["show"]
@@ -41,11 +44,32 @@ def eligible(ctx, scheduler, clock, wall, last_attempt):
     if last_attempt is not None:
         if not isfinite(last_attempt) or wall - last_attempt < RELOAD_COOLDOWN:
             return False
+    return True
+
+
+def eligible(ctx, scheduler, clock, wall, last_attempt):
+    if not safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
+        return False
     return any(
         scheduler.profile(key).enabled and group.native_effect
         and not scheduler.state(key).get("daylight_block", False)
         and scheduler.state(key).get("transport_failure_since") is not None
         and clock - scheduler.state(key)["transport_failure_since"] >= FAILURE_SECONDS
         and scheduler.state(key).get("communication_failures", 0) >= 3
-        for key, group in groups
+        for key, group in scheduler.groups()
     )
+
+def discovery_candidates(ctx, scheduler, clock, wall, last_attempt):
+    """Select only startup transport failures, never configuration errors."""
+    if not safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
+        return []
+    snapshot = ctx.get("discovery", {})
+    since = ctx.get("discovery_retry_since")
+    if (snapshot.get("status") != "complete" or since is None
+            or clock - since < DISCOVERY_GRACE):
+        return []
+    configured = {device["ip"] for device in ctx.get("devices", [])}
+    return [row for row in snapshot.get("controllers", [])
+            if row.get("status") == "unavailable"
+            and row.get("stage") == "gestalt" and row.get("retryable") is True
+            and row.get("ip") in configured]
