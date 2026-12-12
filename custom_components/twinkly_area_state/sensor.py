@@ -126,7 +126,8 @@ class DisplayStatus(SensorEntity):
         now, clock = scheduler.now(), monotonic()
         from .flourish_library import DURATIONS, PALETTES, zones_for
         recovery = scheduler.ctx.get("recovery")
-        return {"recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome} if recovery else {}, "displays": {
+        return {"recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,
+                             "storage_error": recovery.storage_error} if recovery else {}, "displays": {
             key: {
                 "mode": scheduler.state(key)["mode"],
                 "movie": group.native_effect,
