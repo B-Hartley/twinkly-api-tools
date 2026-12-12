@@ -800,3 +800,23 @@ class PlaybackLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(g.pane_states)
         self.assertEqual(g.native_effect,"Movie: A")
         self.assertEqual(g._flourish_recovery,("Movie: A",100))
+
+    async def test_manual_off_cancels_idle_pending_flourish(self):
+        g=self.make_idle_group()
+        g.native_effect=None
+        g.flourish_render=(object(),)
+        await update([(g,g.members)],False,{})
+        self.assertIsNone(g._flourish_recovery)
+        self.assertIsNone(g.flourish_render)
+        g.mode.assert_not_awaited()
+        g.send.assert_not_awaited()
+
+    async def test_failed_start_rollback_keeps_error_for_explicit_retry(self):
+        g=self.make_idle_group()
+        g.shutdown=AsyncMock(side_effect=RuntimeError("offline"))
+        g.previous="off"
+        with self.assertRaisesRegex(RuntimeError,"offline"):
+            await g.restore()
+        self.assertTrue(g.error)
+        self.assertFalse(g.active)
+        g.notify.assert_called_once()

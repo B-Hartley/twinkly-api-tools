@@ -727,7 +727,15 @@ class Group:
             self.close_udp()
 
     async def restore(self):
-        await self.shutdown(self.previous or "off")
+        """Roll back a failed stream start; retain uncertainty on failure."""
+        try:
+            await self.shutdown(self.previous or "off")
+            self.error=False
+        except BaseException:
+            self.error=True
+            raise
+        finally:
+            self.notify()
 
     def prepare(self,members,on,kwargs):
         """Compute all requested changes before sending any frame."""
@@ -1189,6 +1197,12 @@ async def update_together(targets,on,kwargs,combined=False):
     async with targets[0][0].lock:
         for group, _ in targets:
             group.guard()
+        if not on:
+            # A manual off also supersedes recovery on already idle groups.
+            for group,_ in targets:
+                if not group.active and not group.error:
+                    group.cancel_flourish_recovery()
+                    group.flourish_render=None
         targets=[(g,members) for g,members in targets if on or g.active or g.error]
         if not targets:
             return
