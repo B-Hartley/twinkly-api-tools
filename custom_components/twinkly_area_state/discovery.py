@@ -1,6 +1,7 @@
 """Pure identity and discovery helpers; cached identity never authorizes I/O."""
 from collections import Counter
 import re
+from uuid import UUID
 
 
 def identity_record(member):
@@ -81,3 +82,80 @@ def report(devices, managed, problems, identities, live, placeholders, *,
     return {"status": "complete", "checked_at": checked_at, "configured": len(devices),
             "managed": len(managed), "unavailable": len(devices) - len(managed),
             "identity_storage_error": storage_error, "controllers": rows}
+
+def observed_group_uid(group):
+    """Return a canonical UID only for a valid reported physical group role."""
+    if not isinstance(group, dict) or group.get("mode") not in ("master", "slave"):
+        return None
+    try:
+        return str(UUID(str(group.get("uid"))))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def group_record(name, members):
+    """Record a previously verified physical group; never store playback data."""
+    return {"name": name.strip(),
+            "members": {m["ip"]: m["mac"] for m in members}}
+
+
+def read_group_cache(data):
+    """Read bounded display identity records from the shared identity store."""
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), dict):
+        return {}
+    records = {}
+    for uid, raw in data["groups"].items():
+        if (not isinstance(uid, str) or
+                observed_group_uid({"mode": "master", "uid": uid}) != uid or
+                not isinstance(raw, dict)):
+            continue
+        name, members = raw.get("name"), raw.get("members")
+        if (not isinstance(name, str) or not name.strip() or
+                not isinstance(members, dict) or len(members) < 2 or
+                any(not isinstance(ip, str) or not isinstance(mac, str) or
+                    not re.fullmatch(r"[0-9a-f]{12}", mac)
+                    for ip, mac in members.items()) or
+                len(set(members.values())) != len(members)):
+            continue
+        records[uid] = {"name": name.strip(), "members": dict(members)}
+    return records
+
+
+def select_group_records(cached, verified, identities, observed):
+    """Keep old aggregate identities only when current evidence agrees.
+
+    An unavailable group is display metadata, not a Group object. A confirmed
+    removal, replacement MAC, changed membership or ambiguous cached group
+    invalidates the old record. No network action is authorized by this cache.
+    """
+    result = dict(verified)
+    occupied = {ip for record in verified.values() for ip in record["members"]}
+    candidates = {}
+    for uid, record in cached.items():
+        if uid in verified:
+            continue
+        members = record["members"]
+        if any(ip in occupied or identities.get(ip, {}).get("mac") != mac
+               or (ip in observed and observed[ip] != uid)
+               for ip, mac in members.items()):
+            continue
+        if any(value == uid and ip not in members for ip, value in observed.items()):
+            continue
+        candidates[uid] = record
+    counts = Counter(ip for record in candidates.values() for ip in record["members"])
+    result.update({uid: record for uid, record in candidates.items()
+                   if all(counts[ip] == 1 for ip in record["members"])})
+    return result
+
+
+def group_report(records, verified, observed, devices, placeholders):
+    """Summarize verified groups and unavailable aggregate placeholders."""
+    names = {device["ip"]: device["name"] for device in devices}
+    return [{"name": record["name"], "group_uid": uid,
+             "status": "managed" if uid in verified else "unavailable",
+             "member_count": len(record["members"]),
+             "observed_members": sum(observed.get(ip) == uid for ip in record["members"]),
+             "unverified_controllers": [names[ip] for ip in record["members"]
+                                        if observed.get(ip) != uid],
+             "placeholder": uid in placeholders}
+            for uid, record in sorted(records.items())]
