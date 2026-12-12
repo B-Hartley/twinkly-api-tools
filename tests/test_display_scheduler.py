@@ -269,7 +269,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.now=lambda: datetime(2026,12,3,23)
         await self.scheduler.tick()
         self.front.recover_flourish.assert_not_awaited()
-        self.front.native_off.assert_awaited_once()
+        self.front.native_off.assert_awaited_once_with(expected_recovery=self.front._flourish_recovery)
 
 
     async def test_daylight_off_failure_does_not_block_other_group(self):
@@ -294,3 +294,105 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
             await self.scheduler.tick()
         self.front.end_flourish.assert_awaited_once_with(token,191,restore=True)
+
+    async def test_cancelled_house_worker_does_not_cancel_scheduler(self):
+        self.scheduler.house_task = asyncio.create_task(asyncio.sleep(100))
+        self.scheduler.house_task.cancel()
+        controller = types.SimpleNamespace(stop=AsyncMock())
+        self.scheduler.house_controller = controller
+        await self.scheduler.stop_house_flourish()
+        controller.stop.assert_awaited_once()
+        self.assertIsNone(self.scheduler.house_task)
+        self.assertIsNone(self.scheduler.house_controller)
+
+    async def test_house_cleanup_failure_does_not_block_either_display(self):
+        self.back.native_effect = "Movie: A"
+        controller = types.SimpleNamespace(stop=AsyncMock(side_effect=[RuntimeError("offline"), None]))
+        self.scheduler.house_controller = controller
+        for clock, count in [(100, 1), (105, 1), (115, 2)]:
+            with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(controller.stop.await_count, count)
+        self.assertIsNone(self.scheduler.house_controller)
+        self.assertEqual(self.front.scheduled_movie.await_count, 3)
+        self.assertEqual(self.back.scheduled_movie.await_count, 3)
+
+    async def test_failed_house_cleanup_does_not_prevent_front_movie_restore(self):
+        token = object()
+        self.front.native_effect = None
+        self.front.active = True
+        self.front.flourish_render = (token, "Grand illumination", [], [], 0, 30, 255, ("Movie: A",80))
+        self.front.end_flourish = AsyncMock()
+        self.scheduler.state(self.key).update(custom=token, custom_end=100, until=100, custom_previous_level=80)
+        self.scheduler.house_controller = types.SimpleNamespace(stop=AsyncMock(side_effect=RuntimeError("offline")))
+        self.back.native_effect = "Movie: A"
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once_with(token,191,restore=True)
+        self.back.scheduled_movie.assert_awaited_once()
+
+    async def test_recovery_shutdown_retries_and_finishes_before_resume(self):
+        self.front.native_effect = None
+        pending = self.front._flourish_recovery = ("Movie: A",80)
+        self.front.recover_flourish = AsyncMock()
+        async def off(*, expected_recovery):
+            self.assertIs(expected_recovery, pending)
+            if self.front.native_off.await_count == 1:
+                raise RuntimeError("TimeoutError")
+            self.front._flourish_recovery = None
+            return True
+        self.front.native_off = AsyncMock(side_effect=off)
+        self.front.play_movie = AsyncMock()
+        self.back.native_effect = "Movie: A"
+        for clock, blocked, count in [(100,True,1),(105,False,1),(115,False,2),(120,False,2)]:
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                with patch.object(self.scheduler,"daylight_blocked",side_effect=lambda key: blocked and key == self.key):
+                    await self.scheduler.tick()
+            self.assertEqual(self.front.native_off.await_count,count)
+        self.front.recover_flourish.assert_not_awaited()
+        self.front.play_movie.assert_awaited_once_with("Movie: A",191)
+        self.assertEqual(self.back.scheduled_movie.await_count,4)
+        self.assertNotIn("recovery_shutdown",self.scheduler.state(self.key))
+
+    async def test_overnight_recovery_shutdown_never_resumes_next_morning(self):
+        self.front.native_effect = None
+        pending = self.front._flourish_recovery = ("Movie: A",80)
+        self.front.recover_flourish = AsyncMock()
+        async def off(*, expected_recovery):
+            if self.front.native_off.await_count == 1:
+                raise RuntimeError("TimeoutError")
+            self.front._flourish_recovery = None
+            return True
+        self.front.native_off = AsyncMock(side_effect=off)
+        self.front.play_movie = AsyncMock()
+        for clock, hour in [(100,23),(115,6),(120,6)]:
+            self.scheduler.now = lambda: datetime(2026,12,3,hour)
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+        self.front.native_off.assert_awaited_with(expected_recovery=pending)
+        self.assertEqual(self.front.native_off.await_count,2)
+        self.front.recover_flourish.assert_not_awaited()
+        self.front.play_movie.assert_not_awaited()
+
+    async def test_failed_daylight_flourish_end_retains_shutdown_request(self):
+        token=object()
+        pending=("Movie: A",80)
+        self.front.native_effect=None
+        self.front.active=True
+        self.front.flourish_render=(token,"Grand illumination",[],[],0,30,255,pending)
+        async def end(*args, **kwargs):
+            self.front._flourish_recovery=pending
+            self.front.active=False
+            self.front.flourish_render=None
+            raise RuntimeError("TimeoutError")
+        self.front.end_flourish=AsyncMock(side_effect=end)
+        self.front.native_off=AsyncMock(return_value=True)
+        self.scheduler.state(self.key).update(custom=token,custom_end=200,until=200,custom_previous_level=80)
+        with patch.object(self.scheduler,"daylight_blocked",side_effect=lambda key:key==self.key):
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+                await self.scheduler.tick()
+            self.front.end_flourish.assert_awaited_once_with(token,191,restore=False,retry_off=True)
+            self.assertTrue(self.scheduler.state(self.key)["recovery_shutdown"])
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
+                await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once_with(expected_recovery=pending)
