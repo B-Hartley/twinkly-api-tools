@@ -23,8 +23,21 @@ def eligible(ctx, scheduler, clock, wall, last_attempt):
     lock = ctx.get("lock")
     if lock is not None and lock.locked():
         return False
-    if any(g.active or g.error for g in ctx.get("virtual_groups", [])):
+    # Reload would discard scheduler-owned, in-memory transition intent.
+    # Never abandon a pending restoration, shutdown or daylight resume, even
+    # if the persistent failure belongs to a different physical group.
+    if any(g.active or g.error or getattr(g, "_flourish_recovery", None)
+           or getattr(g, "flourish_render", None)
+           for g in ctx.get("virtual_groups", [])):
         return False
+    groups = list(scheduler.groups())
+    for key, group in groups:
+        state = scheduler.state(key)
+        if (state.get("daylight_resume") or state.get("recovery_shutdown")
+                or state.get("custom") is not None
+                or state.get("until", 0) > clock
+                or state.get("override", 0) > clock):
+            return False
     if last_attempt is not None:
         if not isfinite(last_attempt) or wall - last_attempt < RELOAD_COOLDOWN:
             return False
@@ -34,5 +47,5 @@ def eligible(ctx, scheduler, clock, wall, last_attempt):
         and scheduler.state(key).get("transport_failure_since") is not None
         and clock - scheduler.state(key)["transport_failure_since"] >= FAILURE_SECONDS
         and scheduler.state(key).get("communication_failures", 0) >= 3
-        for key, group in scheduler.groups()
+        for key, group in groups
     )
