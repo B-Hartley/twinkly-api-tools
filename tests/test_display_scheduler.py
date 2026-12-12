@@ -365,10 +365,11 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             return True
         self.front.native_off = AsyncMock(side_effect=off)
         self.front.play_movie = AsyncMock()
-        for clock, hour in [(100,23),(115,6),(120,6)]:
+        for clock, hour, blocked in [(100,23,False),(115,6,True),(120,6,False)]:
             self.scheduler.now = lambda: datetime(2026,12,3,hour)
             with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
-                await self.scheduler.tick()
+                with patch.object(self.scheduler,"daylight_blocked",side_effect=lambda key: blocked and key==self.key):
+                    await self.scheduler.tick()
         self.front.native_off.assert_awaited_with(expected_recovery=pending)
         self.assertEqual(self.front.native_off.await_count,2)
         self.front.recover_flourish.assert_not_awaited()
@@ -396,3 +397,24 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
                 await self.scheduler.tick()
         self.front.native_off.assert_awaited_once_with(expected_recovery=pending)
+
+    async def test_superseded_flourish_token_does_not_schedule_daylight_resume(self):
+        token=object()
+        self.front.native_effect=None
+        self.front.active=True
+        self.front.flourish_render=(token,"Grand illumination",[],[],0,30,255,("Movie: A",80))
+        async def end(*args, **kwargs):
+            self.scheduler.manual(self.key,off=True)
+            self.front.flourish_render=None
+            self.front.active=False
+            return False
+        self.front.end_flourish=AsyncMock(side_effect=end)
+        self.front.play_movie=AsyncMock()
+        self.scheduler.state(self.key).update(custom=token,custom_end=200,until=200,custom_previous_level=80)
+        with patch.object(self.scheduler,"daylight_blocked",side_effect=lambda key:key==self.key):
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+                await self.scheduler.tick()
+        self.assertNotIn("daylight_resume",self.scheduler.state(self.key))
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=115):
+            await self.scheduler.tick()
+        self.front.play_movie.assert_not_awaited()
