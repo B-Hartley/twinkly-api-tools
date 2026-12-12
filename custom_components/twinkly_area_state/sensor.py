@@ -83,7 +83,13 @@ class NetworkSoakStatus(SensorEntity):
         return {"progress_pct": s.progress, "controllers": s.controller_count,
                 "requests": sum(r["requests"] for r in s.summary),
                 "errors": sum(r["errors"] for r in s.summary),
-                "results": s.summary, "report": s.report, "last_error": s.error}
+                "network_errors": sum(r["network_errors"] for r in s.summary),
+                "auth_errors": sum(r["auth_errors"] for r in s.summary),
+                "api_errors": sum(r["api_errors"] for r in s.summary),
+                "unsupported": sum(r["unsupported"] for r in s.summary),
+                "skipped": sum(r["skipped"] for r in s.summary),
+                "results": s.summary, "endpoint_results": s.endpoint_summary,
+                "report": s.report, "last_error": s.error}
 
 
 class DisplayStatus(SensorEntity):
