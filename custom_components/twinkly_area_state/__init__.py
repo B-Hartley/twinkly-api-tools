@@ -983,7 +983,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await scheduler.load()
     from .recovery import Recovery
     recovery = ctx["recovery"] = Recovery(hass, ctx, scheduler,
-        Store(hass, 1, f"{DOMAIN}.recovery.{entry.entry_id}"), entry.entry_id)
+        Store(hass, 1, f"{DOMAIN}.recovery.{entry.entry_id}"), entry.entry_id, query=query)
     await recovery.load()
     hass.services.async_register(DOMAIN, "configure_display", scheduler.configure, schema=vol.Schema({vol.Required("entity_id"): str, vol.Required("profile"): dict}))
     hass.services.async_register(DOMAIN, "display_flourish", scheduler.flourish, schema=vol.Schema({vol.Optional("entity_id"): str, vol.Optional("flourish"): str}))
@@ -1023,6 +1023,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await hass.data[DOMAIN][entry.entry_id]["recovery"].close()
     await hass.data[DOMAIN][entry.entry_id]["display_scheduler"].close()
     await hass.data[DOMAIN][entry.entry_id]["soak"].stop()
     await hass.data[DOMAIN][entry.entry_id]["visitor"].close()
