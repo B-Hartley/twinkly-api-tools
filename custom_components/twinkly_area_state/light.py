@@ -1485,7 +1485,8 @@ async def async_setup_entry(hass,entry,async_add_entities):
         storage_error=False
         identity_store=Store(hass, 1, f"{DOMAIN}.identities.{entry.entry_id}")
         try:
-            cached=read_identity_cache(await identity_store.async_load(), selected)
+            stored_identities=await identity_store.async_load()
+            cached=read_identity_cache(stored_identities, selected)
         except Exception:
             storage_error=True
             cached={}
@@ -1583,7 +1584,7 @@ async def async_setup_entry(hass,entry,async_add_entities):
             unavailable.extend(UnavailableController(member,reason,i) for i in range(
                 DEFAULTS.get(" ".join(member["name"].casefold().split()),0)))
             placeholders.add(ip)
-        if not storage_error and identities != cached:
+        if not storage_error and stored_identities != {"identities":identities}:
             try:
                 await identity_store.async_save({"identities":identities})
             except Exception:
