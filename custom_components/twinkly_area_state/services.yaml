@@ -493,7 +493,7 @@ configure_display:
     profile:
       name: Display profile
       required: true
-      description: Mapping of brightness times and percentages, movie lists, durations and flourish settings.
+      description: Mapping of brightness times and percentages, optional weekend_enabled and nullable weekend_ timing overrides, movie lists, durations and flourish settings.
       selector:
         object: {}
 clear_brightness_override:

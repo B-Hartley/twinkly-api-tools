@@ -414,18 +414,21 @@ class DisplayScheduler:
         if not movie:
             state.update(mode="waiting_movies", retry_at=clock+60)
             return True
+        requested_day = self.now().date()
+        def still_requested():
+            return self.now().date() == requested_day and self.startup_requested(key, revision)
         try:
             applied = await group.scheduled_start(
                 movie, round(p.brightness(self.now())*255/100),
                 expected_generation=generation,
-                still_requested=lambda: self.startup_requested(key, revision))
+                still_requested=still_requested)
         except Exception as exc:
             _LOGGER.exception("Scheduled startup failed for %s", key)
             if state.get("manual_revision", 0) == revision:
                 state["mode"] = "startup_pending"
                 self.record_failure(group, state, exc)
             return True
-        if not self.startup_requested(key, revision):
+        if not still_requested():
             return True
         if applied:
             state.pop("transport_failure_since", None)
@@ -458,6 +461,15 @@ class DisplayScheduler:
                 p, state = self.profile(key), self.state(key)
                 generation = group.control_generation()
                 in_hours = p.permits_display(now)
+                today = now.date()
+                if state.get("schedule_date", today) != today:
+                    # Never carry yesterday's daylight-resume or flourish request
+                    # into a different day's schedule, even after a paused tick.
+                    state.pop("daylight_resume", None)
+                    state.pop("flourish_intent", None)
+                    state.pop("requested_flourish", None)
+                    state["until"] = 0
+                state["schedule_date"] = today
                 blocked = self.daylight_blocked(key)
                 if p.enabled and p.auto_start:
                     self.startup_dark_ready(key, clock, blocked)
@@ -613,7 +625,10 @@ class DisplayScheduler:
                         try:
                             applied = await group.resume_movie(movie, round(p.brightness(now)*255/100),
                                                                expected_generation=suspended_generation,
-                                                               still_requested=lambda: state.get("daylight_resume") is resume)
+                                                               still_requested=lambda: (state.get("daylight_resume") is resume
+                                                                   and self.now().date() == today
+                                                                   and p.permits_display(self.now())
+                                                                   and not self.daylight_blocked(key)))
                         except Exception:
                             _LOGGER.exception("Daylight movie resume failed for %s", key)
                             if state.get("daylight_resume") is resume:

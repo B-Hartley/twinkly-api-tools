@@ -1327,9 +1327,10 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const d=this.display, p=d?.profile;
     const el=this.shadowRoot.querySelector(".live-status");
     if (!el || !p) return;
+    const timing=d.active_schedule||p;
     const lux=this._hass.states[p.daylight_sensor]?.state ?? "unavailable";
     const on=this._hass.states[this.config.entity]?.state;
-    el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (on below ${p.daylight_lux ?? "—"} / off at ${p.daylight_off_lux || p.daylight_lux || "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${p.flourish_start}–${p.flourish_end}`;
+    el.textContent=`Display: ${on} · ${d.mode} · Outside: ${lux} lux (on below ${p.daylight_lux ?? "—"} / off at ${p.daylight_off_lux || p.daylight_lux || "—"})${p.daylight_enabled && d.daylight_blocked?" · Daylight blocked":""}\n${d.active_flourish ? d.active_flourish+" / "+d.active_palette : d.movie || "No movie"} · ${d.brightness_pct ?? "—"}% · Flourish remaining: ${d.flourish_remaining_seconds}s\nHourly flourish: ${p.hourly_flourish?"On":"Off"} · Allowed ${timing.flourish_start}–${timing.flourish_end}`;
     const override=this.shadowRoot.querySelector(".brightness-override");
     if(override){
       const remaining=Math.max(0,Number(d.override_remaining_seconds)||0);
@@ -1338,6 +1339,12 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         ?"Outside display hours · scheduled off"
         :scheduled==null?"Scheduled brightness unavailable":"Scheduled brightness: "+scheduled+"%")+
         (remaining>0?" · Manual override: "+Math.ceil(remaining/60)+" min remaining":p.enabled===false?" · Automatic brightness disabled":" · Automatic brightness (no override)");
+    }
+    const schedule=this.shadowRoot.querySelector(".schedule-status");
+    if(schedule){
+      const kind={weekday:"Weekday",weekend:"Weekend",daily:"Daily"}[d.schedule_kind];
+      schedule.textContent=kind&&timing.morning_start&&timing.evening_end
+        ?kind+" schedule today · "+timing.morning_start+"–"+timing.evening_end:"";
     }
     const startup=this.shadowRoot.querySelector(".startup-status");
     if(startup){
@@ -1372,7 +1379,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       }
     }
     const note=this.shadowRoot.querySelector(".flourish-hours");
-    if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+p.flourish_start+"–"+p.flourish_end+".";
+    if(note) note.textContent=d.flourish_allowed_now?"Within flourish hours.":"Outside flourish hours — available "+timing.flourish_start+"–"+timing.flourish_end+".";
   }
   updateResumeButton() {
     const button=this.shadowRoot.querySelector(".resume-brightness");
@@ -1492,6 +1499,13 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       await next();
     };
   }
+  fieldValue(el) {
+    if(el.type==="checkbox")return el.checked;
+    if(el.dataset?.inherit==="true"&&el.value==="")return null;
+    if(el.type==="number")return Number(el.value);
+    if(el.multiple)return [...el.selectedOptions].map(o=>o.value);
+    return el.value;
+  }
   profilePatch(values) {
     // Compare against the profile from which the form was built, not the
     // changing live sensor snapshot. Send only explicitly edited fields.
@@ -1518,7 +1532,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
@@ -1527,24 +1541,48 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       const heading = document.createElement("h4"); heading.textContent = name; form.append(heading);
       const row = document.createElement("div"); row.className="fields"; form.append(row); return row;
     };
-    const input = (row,key,title,type,min,max) => {
+    const input = (row,key,title,type,min,max,inherit=false) => {
       if (!(key in p)) return;
       const label=document.createElement("label"); label.textContent=title;
       const el=document.createElement("input"); el.type=type; el.name=key;
-      if(type==="checkbox") el.checked=p[key]; else el.value=p[key];
+      if(type==="checkbox") el.checked=p[key]; else el.value=p[key]??"";
       if(min!==undefined) el.min=min; if(max!==undefined) el.max=max;
-      el.required=type!=="checkbox"; label.append(el); row.append(label); fields[key]=el;
+      el.required=type!=="checkbox"&&!inherit;
+      if(inherit)el.dataset.inherit="true";
+      label.append(el);
+      if(inherit){
+        const hint=document.createElement("span");
+        hint.className="hint";hint.textContent="Blank uses weekday setting";
+        label.append(hint);
+      }
+      row.append(label); fields[key]=el;
     };
     let row=section("General");
     input(row,"enabled","Automatic movie rotation","checkbox");
     input(row,"auto_start","Automatic startup within display hours (manual Off pauses today)","checkbox");
     input(row,"override_minutes","Manual brightness override (minutes)","number",0,1440);
-    row=section("Morning brightness");
+    row=section("Morning brightness (daily / weekdays)");
     input(row,"morning_start","Start time","time"); input(row,"morning_min","Starting brightness (%)","number",1,100);
     input(row,"morning_peak","Peak time","time"); input(row,"morning_max","Peak brightness (%)","number",1,100);
-    row=section("Evening brightness");
+    row=section("Evening brightness (daily / weekdays)");
     input(row,"evening_start","Start time","time"); input(row,"evening_max","Starting brightness (%)","number",1,100);
     input(row,"evening_end","Switch-off time","time"); input(row,"evening_min","Ending brightness (%)","number",1,100);
+    if("weekend_enabled" in p){
+      row=section("Weekend schedule · Saturday and Sunday");
+      input(row,"weekend_enabled","Use separate weekend schedule","checkbox");
+      const detail=document.createElement("span");
+      detail.className="hint";
+      detail.textContent="Override only the times and brightness you want to change. Empty fields follow the normal weekday values. Daylight and automatic startup settings are shared.";
+      row.append(detail);
+      for(const [key,title,type] of [
+        ["morning_start","Morning start","time"],["morning_min","Starting brightness (%)","number"],
+        ["morning_peak","Morning peak","time"],["morning_max","Peak brightness (%)","number"],
+        ["evening_start","Evening dimming starts","time"],["evening_max","Evening brightness (%)","number"],
+        ["evening_end","Switch-off time","time"],["evening_min","Ending brightness (%)","number"],
+        ["flourish_start","Flourishes allowed from","time"],["flourish_end","Flourishes allowed until","time"]]){
+        input(row,"weekend_"+key,title,type,type==="number"?1:undefined,type==="number"?100:undefined,true);
+      }
+    }
     row=section("Movie rotation and flourishes");
     input(row,"movie_seconds","Normal movie duration (seconds)","number",5,3600);
     input(row,"flourish_start","Flourishes allowed from","time"); input(row,"flourish_end","Flourishes allowed until","time");
@@ -1593,7 +1631,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     const run=document.createElement("button");run.type="button";run.textContent="Flourish now";row.append(run);
     run.onclick=async()=>{
       const d=this.display;
-      if(!d.flourish_allowed_now){message.textContent="Outside flourish hours: "+d.profile.flourish_start+"–"+d.profile.flourish_end;return;}
+      if(!d.flourish_allowed_now){const timing=d.active_schedule||d.profile;message.textContent="Outside flourish hours: "+timing.flourish_start+"–"+timing.flourish_end;return;}
       run.disabled=true;
       try{const data={entity_id:this.config.entity};if(test.value!=="Random flourish")data.flourish=test.value;
         await this._hass.callService("twinkly_area_state","display_flourish",data);
@@ -1618,7 +1656,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       }
       const values={};
       for(const [key,el] of Object.entries(fields)) {
-        values[key]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.multiple?[...el.selectedOptions].map(o=>o.value):el.value;
+        values[key]=this.fieldValue(el);
       }
       const profile=this.profilePatch(values);
       const baseline=JSON.parse(this.renderedProfile||"{}");

@@ -10,17 +10,18 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
     ".brightness-message":message,".live-status":status,".brightness-override":override,
-    ".profile-warning":warning,".startup-status":startup}[selector]||null)};
+    ".profile-warning":warning,".startup-status":startup,".schedule-status":schedule,
+    ".flourish-hours":hours}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override,warning,startup};
+  return {card,button,message,override,warning,startup,schedule,hours,status};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -125,4 +126,32 @@ test("startup status distinguishes opt-in, paused, unavailable storage and outsi
   f.card.display.within_display_hours=true;
   f.card.updateStatus();
   assert.match(f.startup.textContent,/waits for eligible darkness/);
+});
+
+test("today's effective weekend schedule and flourish hours are shown",()=>{
+  const f=fixture(0);
+  f.card.display.schedule_kind="weekend";
+  f.card.display.active_schedule={morning_start:"08:00",evening_end:"23:00",flourish_start:"17:00",flourish_end:"22:30"};
+  f.card.display.flourish_allowed_now=false;
+  f.card.updateStatus();
+  assert.match(f.schedule.textContent,/Weekend schedule today.*08:00.*23:00/);
+  assert.match(f.status.textContent,/Allowed 17:00.*22:30/);
+  assert.match(f.hours.textContent,/17:00.*22:30/);
+});
+
+test("blank weekend override is null, not zero or an invalid time",()=>{
+  const f=fixture();
+  assert.equal(f.card.fieldValue({type:"number",value:"",dataset:{inherit:"true"}}),null);
+  assert.equal(f.card.fieldValue({type:"time",value:"",dataset:{inherit:"true"}}),null);
+  assert.equal(f.card.fieldValue({type:"number",value:"40",dataset:{inherit:"true"}}),40);
+  assert.equal(f.card.fieldValue({type:"time",value:"08:00",dataset:{inherit:"true"}}),"08:00");
+  assert.equal(f.card.fieldValue({type:"checkbox",checked:false}),false);
+  assert.equal(f.card.fieldValue({type:"number",value:"0"}),0);
+});
+
+test("removing a weekend override sends only that null field",()=>{
+  const f=fixture();
+  f.card.renderedProfile=JSON.stringify({weekend_enabled:true,weekend_evening_min:40,weekend_evening_end:"23:00"});
+  const patch=f.card.profilePatch({weekend_enabled:true,weekend_evening_min:null,weekend_evening_end:"23:00"});
+  assert.equal(JSON.stringify(patch),JSON.stringify({weekend_evening_min:null}));
 });

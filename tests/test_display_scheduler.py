@@ -1099,3 +1099,106 @@ class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
             with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
                 await self.scheduler.tick()
             self.assertEqual(self.front.scheduled_start.await_count,count)
+
+class WeekendScheduleTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.saturday=datetime(2026,12,12,18)
+        self.scheduler.now=lambda:self.saturday
+        self.front.native_off=AsyncMock(return_value=True)
+        self.back.native_off=AsyncMock(return_value=True)
+        self.front.resume_movie=AsyncMock(return_value=True)
+        self.front.scheduled_start=AsyncMock(return_value=True)
+        self.back.scheduled_start=AsyncMock(return_value=True)
+        self.scheduler.hold_storage_status="ok"
+        self.scheduler.profiles[self.key]=DisplayProfile(
+            auto_start=True,daylight_enabled=False,weekend_enabled=True,
+            weekend_morning_start="08:00",weekend_morning_peak="09:00",
+            weekend_evening_end="23:00",weekend_evening_max=50,
+            weekend_evening_min=25,weekend_flourish_start="17:00",
+            weekend_flourish_end="22:30")
+
+    async def test_weekend_cutoffs_are_independent(self):
+        self.back.native_effect="Movie: B"
+        self.saturday=datetime(2026,12,12,22)
+        await self.scheduler.tick()
+        self.front.native_off.assert_not_awaited()
+        self.front.scheduled_movie.assert_awaited_once()
+        self.back.native_off.assert_awaited_once_with(expected_generation=0)
+        self.saturday=datetime(2026,12,12,23)
+        await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once_with(expected_generation=0)
+
+    async def test_weekend_startup_uses_local_morning_boundary(self):
+        self.front.native_effect=None
+        for when,count in ((datetime(2026,12,12,7,59),0),
+                           (datetime(2026,12,12,8),1)):
+            self.saturday=when
+            await self.scheduler.tick()
+            self.assertEqual(self.front.scheduled_start.await_count,count)
+        self.front.scheduled_start.assert_awaited_once_with("Movie: A",64,
+            expected_generation=0,still_requested=ANY)
+        self.back.scheduled_start.assert_not_awaited()
+
+    async def test_weekend_brightness_is_used_for_movie_rotation(self):
+        await self.scheduler.tick()
+        # 50% to 25% over seven hours from 16:00; at 18:00 rounds to 43%.
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: B",110,
+                                                           expected_generation=0)
+
+    async def test_weekend_flourish_request_uses_effective_hours(self):
+        self.saturday=datetime(2026,12,12,16,30)
+        self.assertFalse(await self.scheduler.flourish())
+        self.saturday=datetime(2026,12,12,22,29)
+        self.assertTrue(await self.scheduler.flourish())
+        self.saturday=datetime(2026,12,12,22,30)
+        self.assertFalse(await self.scheduler.flourish())
+
+    async def test_monday_returns_to_weekday_cutoff(self):
+        self.saturday=datetime(2026,12,13,22,30)
+        await self.scheduler.tick()
+        self.front.native_off.assert_not_awaited()
+        self.saturday=datetime(2026,12,14,22,30)
+        await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once()
+
+    async def test_paused_scheduler_drops_previous_day_daylight_resume(self):
+        self.front.native_effect=None
+        self.scheduler.profiles[self.key]=DisplayProfile(weekend_enabled=True)
+        state=self.scheduler.state(self.key)
+        state["schedule_date"]=datetime(2026,12,11).date()
+        state["daylight_resume"]=("Movie: A",0)
+        state["until"]=1000
+        await self.scheduler.tick()
+        self.assertNotIn("daylight_resume",state)
+        self.assertEqual(state["until"],0)
+        self.front.resume_movie.assert_not_awaited()
+        self.front.scheduled_start.assert_not_awaited()
+
+    async def test_startup_rechecks_weekend_date_after_preflight(self):
+        self.front.native_effect=None
+        async def start(*args,**kwargs):
+            self.assertTrue(kwargs["still_requested"]())
+            self.saturday=datetime(2026,12,14,18)
+            self.assertFalse(kwargs["still_requested"]())
+            return False
+        self.front.scheduled_start.side_effect=start
+        await self.scheduler.tick()
+        self.assertNotEqual(self.scheduler.state(self.key)["mode"],"normal")
+
+    async def test_weekend_partial_save_preserves_other_fields_and_displays(self):
+        self.scheduler.store=types.SimpleNamespace(async_save=AsyncMock())
+        before=self.scheduler.profile(self.key)
+        back_key="light.twinkly_conservatory"
+        back=DisplayProfile(weekend_enabled=True,weekend_evening_end="21:30")
+        self.scheduler.profiles[back_key]=back
+        await self.scheduler.configure(types.SimpleNamespace(data={"entity_id":self.key,
+            "profile":{"weekend_evening_min":None,"weekend_morning_min":40}}))
+        saved=self.scheduler.profile(self.key)
+        self.assertEqual(saved.weekend_morning_min,40)
+        self.assertIsNone(saved.weekend_evening_min)
+        self.assertEqual(saved.weekend_evening_end,before.weekend_evening_end)
+        self.assertEqual(saved.morning_start,before.morning_start)
+        self.assertEqual(self.scheduler.profile(back_key),back)
+        persisted=self.scheduler.store.async_save.await_args.args[0]
+        self.assertEqual(DisplayProfile(**persisted[self.key]),saved)
