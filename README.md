@@ -22,6 +22,25 @@ Add `https://github.com/B-Hartley/twinkly-api-tools` to Home Assistant **Marketp
 
 **Group/Ungroup in HA UI are not yet exposed** because they also require experimental Twinkly cloud authentication, private verified map archives, and careful partial-write recovery. Do not mistake the HA read-only snapshot service for a cloud restore operation. See [Home Assistant setup](docs/HOME_ASSISTANT.md) for the current capabilities and limitations.
 
+## Reliability and diagnostics
+
+The integration maintains its own controller inventory and verifies complete
+physical groups before enabling playback. Previously verified controller,
+pane, physical group and combined bush entities can remain unavailable
+during temporary discovery failures rather than disappearing.
+
+See [controller discovery and automatic recovery](docs/HOME_ASSISTANT.md#controller-discovery-and-automatic-recovery)
+for the diagnostic sensors, safe manual rescan and automatic recovery policy.
+
+The production playback transport uses local HTTP for standalone controllers
+and paced per-controller UDP frame waves for physical groups. Experimental
+master-combined and alternative transport modes are not exposed as production
+settings. UDP frame submission alone does not confirm visible playback.
+
+Keep private controller captures, movie diagnostics and generated map bundles
+in your local backup archive. The ignore rules prevent accidental addition of
+new artifacts; they do not erase already tracked files or Git history.
+
 ## Standalone CLI: separate, guarded operations
 
 ```powershell
