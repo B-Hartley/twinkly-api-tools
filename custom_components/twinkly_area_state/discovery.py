@@ -197,7 +197,9 @@ def resolve_combined_bush(devices, identities, managed, aliases):
     if (len(set(ips)) != 2 or not all(records)
             or len({record["mac"] for record in records}) != 2):
         return "unverified", parts
-    if all(ip in managed and managed[ip]["mac"] == record["mac"]
+    if any(ip in managed and managed[ip]["mac"] != record["mac"]
            for ip, record in zip(ips, records)):
+        return "unverified", parts
+    if all(ip in managed for ip in ips):
         return "managed", parts
     return "unavailable", parts
