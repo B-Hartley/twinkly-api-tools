@@ -7,7 +7,7 @@ DISCOVERY_GRACE = 60
 DISCOVERY_PROBE_INTERVAL = 60
 
 
-def safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
+def safe_to_reload(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=False):
     if not scheduler.idle() or ctx.get("recovery_reloading"):
         return False
     show = ctx["show"]
@@ -27,7 +27,7 @@ def safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
             or (transition is not None and transition.locked())):
         return False
     lock = ctx.get("lock")
-    if lock is not None and lock.locked():
+    if lock is not None and lock.locked() and not own_wire_lock:
         return False
     # Reload would discard scheduler-owned, in-memory transition intent.
     # Never abandon a pending restoration, shutdown or daylight resume, even
@@ -62,9 +62,10 @@ def eligible(ctx, scheduler, clock, wall, last_attempt):
         for key, group in scheduler.groups()
     )
 
-def discovery_candidates(ctx, scheduler, clock, wall, last_attempt):
+def discovery_candidates(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=False):
     """Select only startup transport failures, never configuration errors."""
-    if not safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
+    if not safe_to_reload(ctx, scheduler, clock, wall, last_attempt,
+                          own_wire_lock=own_wire_lock):
         return []
     # A startup retry is less urgent than preserving a healthy native movie.
     # Reuse the last-resort reload policy, but wait for quiet displays.
