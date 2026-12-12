@@ -130,6 +130,23 @@ data:
 Set an override to null to inherit again. Disabling the weekend schedule
 retains its overrides for later use.
 
+## Playback recovery ownership
+
+Daylight resume and opt-in startup both confirm physical mode off immediately
+before starting a movie. An explicit aggregate light command supersedes a
+queued daylight resume. House-light restoration and queued flourish cleanup
+recheck ownership before changing controller playback. A controller whose
+topology has changed is marked `rescan_required`; a released external stream
+is marked `external_control`. Automatic actions stop for that group while
+the other display can continue.
+
+An unsuccessful movie start followed by an unsuccessful off is treated as
+uncertain physical state, not as confirmed idle. Use explicit Off to retry
+cleanup; automatic startup will not overwrite that state. Disabling a
+profile pauses unresolved flourish restoration without silently discarding it.
+A later explicit playback command or re-enabling the profile resolves the
+pending intent under the controller lock.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in

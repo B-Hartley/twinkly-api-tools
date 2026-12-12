@@ -621,10 +621,11 @@ class Group:
             finally:
                 self._flourish_resilience = previous_resilience
 
-    async def end_flourish(self, token, brightness, restore=True, *, retry_off=False):
+    async def end_flourish(self, token, brightness, restore=True, *, retry_off=False, still_requested=None):
         async with self.lock:
             render = getattr(self, "flourish_render", None)
-            if not render or render[0] is not token:
+            if (not render or render[0] is not token
+                    or (still_requested is not None and not still_requested())):
                 return False
             self.flourish_render = None
             if restore:
@@ -913,24 +914,21 @@ class Group:
             await self._play_movie_locked(effect,brightness)
 
     async def resume_movie(self,effect,brightness,*,expected_generation,still_requested=None):
-        """Resume only the unchanged off state left by daylight suspension."""
+        """Resume only the unchanged, physically off state left by suspension."""
         async with self.lock:
             if (self.control_generation()!=expected_generation or self.native_effect
                     or self.active or self.error or self.stream_release_reason()
                     or getattr(self,"_flourish_recovery",None)
                     or (still_requested is not None and not still_requested())):
                 return False
-            return await self._play_movie_locked(effect,brightness,still_requested=still_requested)
-
-    async def scheduled_start(self,effect,brightness,*,expected_generation,still_requested):
-        """Opt-in startup must not interrupt external or newer local playback."""
-        async with self.lock:
-            if (self.control_generation()!=expected_generation or self.native_effect
-                    or self.active or self.error or self.stream_release_reason()
-                    or getattr(self,"_flourish_recovery",None) or not still_requested()):
-                return False
             return await self._play_movie_locked(effect,brightness,
                                                  still_requested=still_requested,require_off=True)
+
+    async def scheduled_start(self,effect,brightness,*,expected_generation,still_requested):
+        """Opt-in startup shares the same physical-off ownership checks."""
+        return await self.resume_movie(effect,brightness,
+                                       expected_generation=expected_generation,
+                                       still_requested=still_requested)
 
     async def _reconcile_native_locked(self):
         """Read actual playback after an uncertain write; never turn lights on."""
@@ -1023,8 +1021,14 @@ class Group:
                 self._native_level_pct=None
                 raise
             self.native_effect=None
+            self._native_level_pct=None
+            # A failed playback write followed by a failed off is not a
+            # confirmed idle controller. Require explicit cleanup instead of
+            # allowing the scheduler to assume it can start another movie.
+            self.error=True
             try:
                 await self.mode("off")
+                self.error=False
             finally:
                 self.notify_registered()
             raise
@@ -1066,6 +1070,13 @@ class Group:
             self.native_effect=None
             self.notify_registered()
             return True
+        except BaseException:
+            if expected_recovery is None and pending is not None and self.native_effect is None:
+                # Explicit Off has cancelled the restoration intent. Retain
+                # uncertainty so the next explicit Off can retry physical cleanup.
+                self.error=True
+                self.notify_registered()
+            raise
         finally:
             self._flourish_resilience = previous_resilience
 
