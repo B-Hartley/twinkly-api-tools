@@ -741,3 +741,132 @@ class FlourishIntentTests(unittest.IsolatedAsyncioTestCase):
             await self.scheduler.tick()
         self.assertEqual(state["until"],deadline)
         self.assertIs(state["flourish_intent"],intent)
+
+class DisplayHoursTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.front.native_off=AsyncMock(side_effect=self.off)
+        self.front.resume_movie=AsyncMock()
+        self.back.native_off=AsyncMock()
+        self.state=self.scheduler.state(self.key)
+
+    async def off(self, **kwargs):
+        self.front.native_effect=None
+        return True
+
+    async def test_cutoff_is_inclusive_and_clears_manual_brightness_override(self):
+        self.scheduler.now=lambda: datetime(2026,12,3,21,59)
+        self.state["override"]=1000
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.tick()
+            self.front.native_off.assert_not_awaited()
+            self.scheduler.now=lambda: datetime(2026,12,3,22)
+            await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once_with(expected_generation=0)
+        self.assertEqual(self.state["mode"],"off")
+        self.assertEqual(self.state["override"],0)
+        self.assertNotIn("daylight_resume",self.state)
+        self.assertIsNone(self.front.native_effect)
+
+    async def test_startup_after_hours_switches_off_without_rotating(self):
+        for hour in (2,23):
+            self.front.native_effect="Movie: A"
+            self.front.native_off.reset_mock()
+            self.scheduler.now=lambda: datetime(2026,12,3,hour)
+            await self.scheduler.tick()
+            self.front.native_off.assert_awaited_once_with(expected_generation=0)
+        self.front.scheduled_movie.assert_not_awaited()
+
+    async def test_independent_end_times_and_disabled_profiles(self):
+        self.back.native_effect="Movie: B"
+        self.scheduler.profiles["light.twinkly_conservatory"]=DisplayProfile(evening_end="23:00")
+        self.scheduler.now=lambda: datetime(2026,12,3,22)
+        await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once()
+        self.back.native_off.assert_not_awaited()
+        self.back.scheduled_movie.assert_awaited_once()
+        self.front.native_effect="Movie: A"
+        self.scheduler.profiles[self.key]=DisplayProfile(enabled=False)
+        await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once()
+
+    async def test_shutdown_retries_after_backoff_even_when_morning_arrives(self):
+        self.front.native_off.side_effect=[RuntimeError("TimeoutError"),True]
+        self.scheduler.now=lambda: datetime(2026,12,3,23)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        self.assertEqual(self.state["window_shutdown_generation"],0)
+        self.assertEqual(self.state["mode"],"shutdown_pending")
+        self.scheduler.now=lambda: datetime(2026,12,4,6)
+        for clock,count in [(114,1),(115,2)]:
+            with patch(PACKAGE+".display_scheduler.monotonic",return_value=clock):
+                await self.scheduler.tick()
+            self.assertEqual(self.front.native_off.await_count,count)
+        self.assertNotIn("window_shutdown_generation",self.state)
+        self.assertNotIn("daylight_resume",self.state)
+        self.front.resume_movie.assert_not_awaited()
+        self.front.scheduled_movie.assert_not_awaited()
+
+    async def test_new_generation_supersedes_previous_night_shutdown_retry(self):
+        self.scheduler.now=lambda: datetime(2026,12,4,6)
+        self.state["window_shutdown_generation"]=0
+        self.front.control_generation.return_value=1
+        await self.scheduler.tick()
+        self.front.native_off.assert_not_awaited()
+        self.front.scheduled_movie.assert_awaited_once()
+        self.assertNotIn("window_shutdown_generation",self.state)
+
+    async def test_off_or_daylight_suspended_display_stays_off_at_next_start(self):
+        self.front.native_effect=None
+        self.state["daylight_resume"]=("Movie: A",0)
+        self.scheduler.now=lambda: datetime(2026,12,3,22)
+        with patch.object(self.scheduler,"daylight_blocked",return_value=True):
+            await self.scheduler.tick()
+        self.assertNotIn("daylight_resume",self.state)
+        self.scheduler.now=lambda: datetime(2026,12,4,6)
+        await self.scheduler.tick()
+        self.front.resume_movie.assert_not_awaited()
+        self.front.native_off.assert_not_awaited()
+
+    async def test_cutoff_stops_custom_flourish_without_restoring_movie(self):
+        token=object()
+        self.front.active=True
+        self.front.native_effect=None
+        self.front.flourish_render=(token,"Grand illumination",[],[],0,30,255,("Movie: A",80))
+        self.front.end_flourish=AsyncMock(return_value=True)
+        self.state.update(custom=token,custom_end=200,until=200,custom_previous_level=80)
+        self.scheduler.now=lambda: datetime(2026,12,3,22)
+        with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
+            await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once_with(token,64,restore=False,retry_off=True)
+        self.assertEqual(self.state["mode"],"off")
+        self.assertNotIn("daylight_resume",self.state)
+        self.front.scheduled_movie.assert_not_awaited()
+
+    async def test_cutoff_respects_show_maintenance_and_manual_realtime(self):
+        self.scheduler.now=lambda: datetime(2026,12,3,23)
+        self.show.status="running"
+        await self.scheduler.tick()
+        self.show.status="idle"
+        self.maintenance.enabled=True
+        await self.scheduler.tick()
+        self.maintenance.enabled=False
+        self.front.native_effect=None
+        self.front.active=True
+        await self.scheduler.tick()
+        self.front.native_off.assert_not_awaited()
+        self.front.scheduled_movie.assert_not_awaited()
+
+    async def test_slow_first_display_does_not_use_stale_time_for_second(self):
+        current=datetime(2026,12,3,21,59)
+        self.scheduler.now=lambda: current
+        self.back.native_effect="Movie: B"
+        async def slow(*args,**kwargs):
+            nonlocal current
+            current=datetime(2026,12,3,22)
+            return True
+        self.front.scheduled_movie.side_effect=slow
+        await self.scheduler.tick()
+        self.back.native_off.assert_awaited_once_with(expected_generation=0)
+        self.back.scheduled_movie.assert_not_awaited()

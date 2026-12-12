@@ -40,6 +40,7 @@ def safe_to_reload(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=F
     for key, group in groups:
         state = scheduler.state(key)
         if (state.get("daylight_resume") or state.get("recovery_shutdown")
+                or state.get("window_shutdown_generation") is not None
                 or state.get("custom") is not None
                 or state.get("until", 0) > clock
                 or state.get("override", 0) > clock):

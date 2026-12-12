@@ -96,3 +96,12 @@ test("reverted changes are omitted and explicit false, zero and empty lists are 
     JSON.stringify({enabled:false,override_minutes:0,movies:[]}));
   assert.equal(JSON.stringify(f.card.profilePatch({evening_min:25})), "{}");
 });
+
+test("outside operating hours shows scheduled off rather than minimum brightness",()=>{
+  const f=fixture(0);
+  f.card.display.within_display_hours=false;
+  f.card.display.profile.enabled=true;
+  f.card.updateStatus();
+  assert.match(f.override.textContent,/Outside display hours.*scheduled off/);
+  assert.doesNotMatch(f.override.textContent,/Scheduled brightness: 52%/);
+});
