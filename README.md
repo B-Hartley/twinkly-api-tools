@@ -43,6 +43,10 @@ new artifacts; they do not erase already tracked files or Git history.
 
 ## Standalone CLI: separate, guarded operations
 
+See the [maintained map and movie tools](docs/GROUPED_MAP_TOOLS.md) for the
+current entry points, separate LAN/cloud map correction phases, resumable
+movie uploads, and the archived specialist recovery scripts.
+
 ```powershell
 python .\area_manager.py capture-group
 python .\area_manager.py capture-3d --devices ".\devices.json"
