@@ -1339,6 +1339,14 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         :scheduled==null?"Scheduled brightness unavailable":"Scheduled brightness: "+scheduled+"%")+
         (remaining>0?" · Manual override: "+Math.ceil(remaining/60)+" min remaining":p.enabled===false?" · Automatic brightness disabled":" · Automatic brightness (no override)");
     }
+    const startup=this.shadowRoot.querySelector(".startup-status");
+    if(startup){
+      startup.textContent=!p.auto_start||p.enabled===false?"Automatic startup disabled"
+        :d.startup_storage_status!=="ok"?"Automatic startup suspended: manual Off storage unavailable"
+        :d.manual_off_today?"Automatic startup paused today by manual Off"
+        :d.within_display_hours===false?"Automatic startup enabled · outside display hours"
+        :"Automatic startup enabled · waits for eligible darkness";
+    }
     const warning=this.shadowRoot.querySelector(".profile-warning");
     if(warning){
       warning.textContent=d.profile_status==="storage_unreadable"
@@ -1510,7 +1518,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
@@ -1529,6 +1537,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     };
     let row=section("General");
     input(row,"enabled","Automatic movie rotation","checkbox");
+    input(row,"auto_start","Automatic startup within display hours (manual Off pauses today)","checkbox");
     input(row,"override_minutes","Manual brightness override (minutes)","number",0,1440);
     row=section("Morning brightness");
     input(row,"morning_start","Start time","time"); input(row,"morning_min","Starting brightness (%)","number",1,100);

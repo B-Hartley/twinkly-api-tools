@@ -922,6 +922,16 @@ class Group:
                 return False
             return await self._play_movie_locked(effect,brightness,still_requested=still_requested)
 
+    async def scheduled_start(self,effect,brightness,*,expected_generation,still_requested):
+        """Opt-in startup must not interrupt external or newer local playback."""
+        async with self.lock:
+            if (self.control_generation()!=expected_generation or self.native_effect
+                    or self.active or self.error or self.stream_release_reason()
+                    or getattr(self,"_flourish_recovery",None) or not still_requested()):
+                return False
+            return await self._play_movie_locked(effect,brightness,
+                                                 still_requested=still_requested,require_off=True)
+
     async def _reconcile_native_locked(self):
         """Read actual playback after an uncertain write; never turn lights on."""
         await self.validate()
@@ -976,7 +986,7 @@ class Group:
             finally:
                 self._scheduled_read_resilience=False
 
-    async def _play_movie_locked(self,effect,brightness,*,still_requested=None):
+    async def _play_movie_locked(self,effect,brightness,*,still_requested=None,require_off=False):
         self.guard()
         await self.validate()
         await self.refresh_movies()
@@ -985,6 +995,13 @@ class Group:
             raise HomeAssistantError("Movie not present on every physical group member")
         mac=self.master["mac"]
         paths={mac:await self.movie_current_path(self.master)}
+        if require_off:
+            response=await self.authenticated_read(self.master,MODE)
+            mode=response.get("mode") if isinstance(response,dict) else None
+            if mode in ("movie","playlist","color","effect","rt"):
+                return False
+            if mode!="off":
+                raise HomeAssistantError("Cannot confirm controller is off for automatic startup")
         already_movie=bool(self.native_effect) and not self.active and not self.error
         if still_requested is not None and not still_requested():
             # Manual off can cancel the scheduler while read-only preflight waits.
@@ -1698,8 +1715,7 @@ class PhysicalGroupLight(LightEntity):
         scheduler=getattr(self,"display_scheduler",None)
         if scheduler and not self.is_on and scheduler.idle() and scheduler.daylight_blocked(self.entity_id):
             raise HomeAssistantError("Display blocked by outdoor daylight; adjust Display Settings to override")
-        if scheduler:
-            scheduler.manual(self.entity_id,brightness="brightness" in kwargs)
+        revision = scheduler.manual(self.entity_id,brightness="brightness" in kwargs) if scheduler else None
         effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)
         if not effect and not kwargs and not self.group.active and self.group.movies and scheduler and scheduler.profile(self.entity_id).enabled:
             effect=scheduler.profile(self.entity_id).next_movie(self.group.movies,None)
@@ -1713,13 +1729,20 @@ class PhysicalGroupLight(LightEntity):
             await update_together([(self.group,self.group.members)],True,kwargs)
             if any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
                 self.group.last_movie=None
+        if scheduler and not await scheduler.manual_on_completed(self.entity_id,revision):
+            raise HomeAssistantError("Lights switched on, but automatic startup hold could not be saved")
 
     async def async_turn_off(self,**kwargs):
         _LOGGER.info("Twinkly command entity=%s context=%s turn_off", self.entity_id, getattr(getattr(self,"_context",None),"id",None))
         scheduler=getattr(self,"display_scheduler",None)
         if scheduler:
             scheduler.manual(self.entity_id,off=True)
-        await self.group.turn_off()
+        try:
+            await self.group.turn_off()
+        finally:
+            saved = await scheduler.save_manual_holds() if scheduler else True
+        if not saved:
+            raise HomeAssistantError("Lights switched off, but the hold could not be saved; automatic startup is suspended until storage is recovered")
 
 
 async def async_setup_entry(hass,entry,async_add_entities):
