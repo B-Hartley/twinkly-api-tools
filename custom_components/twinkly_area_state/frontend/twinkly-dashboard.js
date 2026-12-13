@@ -5,10 +5,11 @@
 (function(global){
   "use strict";
   class SymphonyFrameAdapter {
-    constructor(hass, roles, brightness=1){
+    constructor(hass, roles, brightness=1, archive=null){
       if(!hass || typeof hass.callWS!=="function")throw Error("Home Assistant preview connection required");
       if(!Number.isFinite(brightness)||brightness<0||brightness>1)throw Error("Invalid brightness");
       this.hass=hass;this.roles={...roles};this.brightness=brightness;
+      this.archive=archive?Object.freeze({name:archive.name,revision:archive.revision}):null;
       this.cache=new Map();this.pending=new Map();this.generation=0;
     }
     clear(){this.generation++;this.cache.clear();this.pending.clear();this.prefetchTask=null;}
@@ -58,9 +59,13 @@
       return frame;
     }
     async fetch(start,generation){
-      const data=await this.hass.callWS({type:"twinkly_area_state/symphony_preview",
-        roles:this.roles,start_frame:start,count:15,brightness:this.brightness});
+      const request=this.archive
+        ? {type:"twinkly_area_state/orchestra_seasons",action:"preview",...this.archive}
+        : {type:"twinkly_area_state/symphony_preview",roles:this.roles};
+      const data=await this.hass.callWS({...request,start_frame:start,count:15,brightness:this.brightness});
       if(generation!==this.generation)return;
+      if(this.archive&&(data.season_name!==this.archive.name||data.season_revision!==this.archive.revision))
+        throw Error("Archived season revision differs; select the saved season again");
       if(data.start_frame!==start||data.fps!==15||data.format!=="RGB"||
          !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
       if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
@@ -924,17 +929,18 @@ class SymphonyPreviewCard extends HTMLElement {
     const root=this.attachShadow({mode:"open"});
     root.innerHTML=`<ha-card header="The Great Christmas Symphony — draft rehearsal">
     <style>
-    .body{padding:16px;display:grid;gap:12px}.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+    .body{padding:16px;display:grid;gap:12px}.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.roles[hidden]{display:none}
     label{display:grid;gap:3px}select,button,input{font:inherit;min-width:0;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:6px;border-radius:5px}
     canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
     </style><div class="body">
     <div class="muted">Browser-only simulation · optional soundtrack · draft choreography · countdown uses mapped LEDs when assigned</div>
     <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
-    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="assessProfile">Assess saved profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
+    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="assessProfile">Assess saved profile</button><button id="archiveProfile">Archive matching maps</button><button id="previewProfile">Preview saved maps</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
     <div class="muted">To reuse a season, load its assignments, change the profile name, then save a new draft. Review and activate only after checking the current mapping.</div>
+    <div id="previewSource" class="muted">Preview source: current maps and assignments</div>
     <div id="seasonAssessment" class="muted" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
     <div class="roles" id="roles"></div>
-    <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
+    <div class="row"><button id="load">Load current maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio><label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
     <canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas>
     <div class="row"><label><span><input id="houseEnabled" type="checkbox" checked> Simulate house lights</span></label><label><span><input id="guestEnabled" type="checkbox"> Simulate Jyggy</span></label></div><div id="doorPreview" aria-label="Layered front door preview" style="display:grid;gap:6px"><div class="muted">Front door glazing · kitchen behind hall · approximate visible glow</div><div style="position:relative;height:100px;border:5px solid #444;border-radius:4px;background:#10131a;overflow:hidden"><div id="kitchenGlow" style="position:absolute;inset:0"></div><div id="hallGlow" style="position:absolute;inset:0"></div><div style="position:absolute;inset:0;display:grid;place-items:center;color:white;text-shadow:0 1px 3px black">Front door glazing</div></div><div id="doorExterior" class="muted"></div></div><div id="housePreview" class="roles" aria-label="Simulated house and car lights"></div><label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
@@ -956,7 +962,7 @@ class SymphonyPreviewCard extends HTMLElement {
     this.drawHouse(0);
     this.$("load").onclick=()=>this.load();
     this.$("preflight").onclick=()=>this.preflight();
-    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",assessProfile:"assess",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
+    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",assessProfile:"assess",archiveProfile:"archive",previewProfile:"preview",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
       this.$(id).onclick=()=>this.profileAction(action);
     this.$("season").oninput=()=>{this.$("seasonAssessment").textContent="";};
     this.$("save").onclick=()=>this.saveBindings();
@@ -1007,6 +1013,15 @@ class SymphonyPreviewCard extends HTMLElement {
     }catch(e){this.status("Preflight failed: "+(e.message||String(e)));}
     finally{this.profileBusy=false;}
   }
+  setArchiveMode(archive){
+    this.archivePreview=archive;
+    const source=this.$("previewSource");
+    if(source)source.textContent=archive
+      ?"Preview source: saved "+archive.name+" · revision "+archive.revision+" · historical maps only"
+      :"Preview source: current maps and assignments";
+    const rolePanel=this.$("roles");
+    if(rolePanel)rolePanel.hidden=!!archive;
+  }
   showAssessment(report){
     const names={matches_reviewed:"Saved mapping matches",needs_review:"Draft needs visual review",
       changed:"Mapping changed",blocked:"Blocked"};
@@ -1036,9 +1051,23 @@ class SymphonyPreviewCard extends HTMLElement {
       const data=await this._hass.callWS({type,action:"list"});
       const existing=data.profiles[name];
       if(action==="list"){
-        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none"));return;
+        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none"));return;
       }
       if(!name)throw Error("Enter a season profile name");
+      if(action==="archive"){
+        if(!existing)throw Error("Unknown profile");
+        const result=await this._hass.callWS({type,action:"archive",name,revision:existing.revision});
+        this.status(result.archive_available?"Saved geometry available for "+name+" revision "+result.revision:"Archive unavailable");
+        return;
+      }
+      if(action==="preview"){
+        if(!existing?.archive_available)throw Error("Archive the matching saved maps before previewing");
+        if(this.$("season").value.trim()!==name)return;
+        this.reset();
+        this.setArchiveMode({name,revision:existing.revision});
+        this.status("Saved maps selected. Press Play or seek to rehearse; no physical output.");
+        return;
+      }
       if(action==="assess"){
         if(!existing)throw Error("Unknown profile");
         const report=await this._hass.callWS({type,action:"assess",name,revision:existing.revision});
@@ -1051,6 +1080,7 @@ class SymphonyPreviewCard extends HTMLElement {
         if(!existing)throw Error("Unknown profile");
         if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; load again");
         this.reset();
+        this.setArchiveMode(null);
         const missing=[];
         for(const role of roles){
           const value=existing.roles[role]||"";
@@ -1062,6 +1092,7 @@ class SymphonyPreviewCard extends HTMLElement {
           (missing.length?" Missing fixtures — "+missing.join("; "):""));
         return;
       }
+      if(this.archivePreview)throw Error("Load current maps before saving, reviewing or activating a season");
       if(existing&&(this.loadedProfile?.name!==name||this.loadedProfile.revision!==existing.revision))
         throw Error("Load current profile first to avoid overwriting a newer revision");
       const bindings={};
@@ -1100,7 +1131,7 @@ class SymphonyPreviewCard extends HTMLElement {
     catch(e){this.status(e.message);}
   }
   async load(){
-    this.reset();const generation=this.generation;
+    this.reset();this.setArchiveMode(null);const generation=this.generation;
     try{
       const data=await this._hass.callWS({type:"twinkly_area_state/show_preview",variant:"elf_chase_v3"});
       if(generation!==this.generation)return;
@@ -1118,12 +1149,14 @@ class SymphonyPreviewCard extends HTMLElement {
     if(this.adapter)return this.adapter;
     if(typeof globalThis.SymphonyFrameAdapter!=="function")throw Error("Install symphony-frame-adapter.js dashboard resource first");
     const bindings={};
-    for(const role of roles){
-      const value=this.selects[role].value;
-      if(value)bindings[role]=value;
-      else if(!optional.has(role))throw Error("Assign "+role+" before playback");
+    if(!this.archivePreview){
+      for(const role of roles){
+        const value=this.selects[role].value;
+        if(value)bindings[role]=value;
+        else if(!optional.has(role))throw Error("Assign "+role+" before playback");
+      }
     }
-    this.adapter=new globalThis.SymphonyFrameAdapter(this._hass,bindings,Number(this.$("brightness").value)/100);
+    this.adapter=new globalThis.SymphonyFrameAdapter(this._hass,bindings,Number(this.$("brightness").value)/100,this.archivePreview||null);
     return this.adapter;
   }
   async fetchFrame(index,generation){
