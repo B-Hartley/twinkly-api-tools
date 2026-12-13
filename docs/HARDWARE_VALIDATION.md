@@ -69,8 +69,15 @@ activate or write to controllers. A matching fingerprint cannot establish
 that lights have not been physically rehung. Always check orientation and
 membership visually before confirming review and activation. Saving over
 the active profile deactivates it; prefer a new name to preserve the old one.
-This workflow does not archive independent historical geometry for side-by-side
-simulation yet.
+New saves retain the selected ordered 2D coordinates and role aliases locally
+under the season name. For a legacy profile, use Archive matching maps before
+rehanging the lights: the existing geometry and physical-binding fingerprints
+must both match. Preview saved maps uses that season and revision, without
+current hardware or activation. Return to Load current maps before editing
+or approving a live mapping. Saving over a name replaces its archived
+geometry, so use distinct names to retain both layouts. Historical previews
+use the current score and effect library, not a frozen soundtrack or renderer.
+Simultaneous side-by-side playback is not yet implemented.
 
 ## 6. Recovery and reload
 

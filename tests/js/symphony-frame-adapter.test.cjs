@@ -106,3 +106,41 @@ test('buffer lookup at exact frame boundaries including finale',async()=>{
  assert.equal(f.adapter.cachedFrame(225),null);
  assert.equal(f.adapter.cachedFrame(240),null);
 });
+
+
+test('archived adapter pins every frame request to the saved season and revision',async()=>{
+ const ctx=vm.createContext({atob:s=>Buffer.from(s,'base64').toString('binary')});
+ vm.runInContext(src,ctx);
+ const calls=[];
+ const saved={name:'Christmas_2026',revision:2};
+ const adapter=new ctx.SymphonyFrameAdapter({callWS:async req=>{
+   calls.push(req);
+   return {start_frame:req.start_frame,fps:15,format:'RGB',house_timeline:[],
+     season_name:'Christmas_2026',season_revision:2,
+     leaves:[{key:'leaf',count:1}],points:[[0,0]],frames:Array(15).fill('AQID')};
+ }},{ignored:'current-fixture'},0.5,saved);
+ saved.revision=3;
+ await adapter.prime(0);
+ assert.equal(calls.length,3);
+ for(const req of calls){
+   assert.equal(req.type,'twinkly_area_state/orchestra_seasons');
+   assert.equal(req.action,'preview');
+   assert.equal(req.name,'Christmas_2026');
+   assert.equal(req.revision,2);
+   assert.equal(req.brightness,0.5);
+   assert.equal(Object.hasOwn(req,'roles'),false);
+ }
+ assert.equal((await adapter.frame(0)).leaf.state,'on');
+});
+
+test('archived adapter rejects a response from a different revision without caching',async()=>{
+ const ctx=vm.createContext({atob:s=>Buffer.from(s,'base64').toString('binary')});
+ vm.runInContext(src,ctx);
+ const adapter=new ctx.SymphonyFrameAdapter({callWS:async req=>({
+   start_frame:req.start_frame,fps:15,format:'RGB',house_timeline:[],
+   season_name:'Christmas_2026',season_revision:3,
+   leaves:[{key:'leaf',count:1}],points:[[0,0]],frames:Array(15).fill('AQID')
+ })},{},1,{name:'Christmas_2026',revision:2});
+ await assert.rejects(adapter.frame(0),/revision differs/);
+ assert.equal(adapter.cache.size,0);
+});

@@ -15,7 +15,7 @@ sys.modules[package.__name__] = package
 storage = types.ModuleType("homeassistant.helpers.storage")
 storage.Store = object
 with patch.dict(sys.modules, {"homeassistant.helpers.storage": storage}):
-    from _orchestra_season_tests.orchestra_seasons import SeasonLibrary
+    from _orchestra_season_tests.orchestra_seasons import SeasonLibrary, render_archived_preview
 from _orchestra_season_tests.symphony import draft_score
 
 
@@ -61,6 +61,7 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.connection = types.SimpleNamespace(send_result=Mock(), send_error=Mock())
         namespace = {
             "DOMAIN": "twinkly_area_state", "SeasonLibrary": SeasonLibrary,
+            "render_archived_preview": render_archived_preview,
             "HomeAssistantError": RuntimeError,
             "preview_targets": lambda: set(),
             "loaded_preview_data": lambda ctx, archive, required: self.geometry,
@@ -85,10 +86,11 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mutations_reject_preparing_ready_running_and_stopping(self):
         before = await self.library.list()
+        stored_before = copy.deepcopy(self.library.store.data)
         for status in ("preparing", "ready", "starting", "running", "stopping"):
             for action in ("save", "review", "activate"):
                 with self.subTest(status=status, action=action):
-                    self.library.store.data = copy.deepcopy(before)
+                    self.library.store.data = copy.deepcopy(stored_before)
                     self.show.status = status
                     self.show.prepared = {} if status == "ready" else None
                     self.show.task = Mock(done=lambda: False) if status == "running" else None
@@ -101,9 +103,10 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_task_and_prepared_ownership_apply_even_before_status_update(self):
         before = await self.library.list()
+        stored_before = copy.deepcopy(self.library.store.data)
         for prepared, task in (({}, None), (None, Mock(done=lambda: False))):
             with self.subTest(prepared=prepared is not None):
-                self.library.store.data = copy.deepcopy(before)
+                self.library.store.data = copy.deepcopy(stored_before)
                 self.show.prepared, self.show.task = prepared, task
                 self.connection.send_error.reset_mock()
                 await self.call("save")
@@ -163,12 +166,13 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_finished_or_failed_show_must_release_retained_resources(self):
         before = await self.library.list()
+        stored_before = copy.deepcopy(self.library.store.data)
         self.show.task = Mock(done=lambda: True)
         for status in ("finished", "error"):
             for owner in ("lights", "house_lights", "audio"):
                 for action in ("save", "review", "activate"):
                     with self.subTest(status=status, owner=owner, action=action):
-                        self.library.store.data = copy.deepcopy(before)
+                        self.library.store.data = copy.deepcopy(stored_before)
                         self.show.status = status
                         self.show.lights = types.SimpleNamespace(_owned=set())
                         self.show.house_lights = types.SimpleNamespace(_owned=set())
@@ -282,3 +286,71 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_assessment_requires_current_revision(self):
         with self.assertRaisesRegex(ValueError, "reload"):
             await self.library.assess("season", self.geometry, 2)
+
+
+    async def test_archive_survives_new_season_geometry_and_is_not_in_listing(self):
+        first = await self.library.archived_profile("season", 1)
+        original = render_archived_preview(first, 180, 1, 0.5)
+        self.geometry["maps"]["fixture"]["points"] = [(0, 0), (0, 1), (2, 0), (2, 1)]
+        await self.library.save("next_season", self.roles, self.geometry)
+        old = await self.library.archived_profile("season", 1)
+        new = await self.library.archived_profile("next_season", 1)
+        self.assertEqual(render_archived_preview(old, 180, 1, 0.5), original)
+        self.assertNotEqual(render_archived_preview(new, 180, 1, 0.5)["points"], original["points"])
+        listing = await self.library.list()
+        self.assertEqual(listing["active"], "season")
+        for profile in listing["profiles"].values():
+            self.assertTrue(profile["archive_available"])
+            self.assertNotIn("preview_geometry", profile)
+
+    async def test_legacy_archive_backfill_preserves_approval_and_revision(self):
+        self.library.store.data["profiles"]["season"].pop("preview_geometry")
+        before = await self.library.list()
+        result = await self.library.archive("season", self.geometry, 1)
+        self.assertTrue(result["archive_available"])
+        self.assertTrue(result["reviewed"])
+        self.assertEqual(result["revision"], 1)
+        self.assertEqual((await self.library.list())["active"], before["active"])
+        saves = self.library.store.saves
+        await self.library.archive("season", self.geometry, 1)
+        self.assertEqual(self.library.store.saves, saves)
+
+    async def test_legacy_archive_refuses_changed_geometry_or_physical_binding(self):
+        self.library.store.data["profiles"]["season"].pop("preview_geometry")
+        before = copy.deepcopy(self.library.store.data)
+        changed = copy.deepcopy(self.geometry)
+        changed["maps"]["fixture"]["points"][0] = (0.1, 0.1)
+        with self.assertRaisesRegex(ValueError, "Geometry changed"):
+            await self.library.archive("season", changed, 1)
+        self.library._physical.return_value = "changed"
+        with self.assertRaisesRegex(ValueError, "Physical mapping changed"):
+            await self.library.archive("season", self.geometry, 1)
+        self.assertEqual(self.library.store.data, before)
+
+    async def test_archive_revision_and_fingerprint_are_checked(self):
+        with self.assertRaisesRegex(ValueError, "Profile changed"):
+            await self.library.archived_profile("season", 2)
+        profile = await self.library.archived_profile("season", 1)
+        profile["preview_geometry"]["maps"]["fixture"]["points"][0] = [0.1, 0.1]
+        with self.assertRaisesRegex(ValueError, "fingerprint"):
+            render_archived_preview(profile, 0, 1, 0.5)
+
+    async def test_archived_preview_does_not_acquire_live_show_or_read_current_maps(self):
+        self.show.status = "running"
+        self.show.task = Mock(done=lambda: False)
+        self.show.guard.side_effect = AssertionError("Preview must not guard live output")
+        self.geometry.clear()
+        before = copy.deepcopy(self.library.store.data)
+        await self.show._lifecycle_lock.acquire()
+        try:
+            await self.handler(self.hass, self.connection, {
+                "id": 1, "action": "preview", "name": "season", "revision": 1,
+                "start_frame": 0, "count": 1, "brightness": 0.5})
+        finally:
+            self.show._lifecycle_lock.release()
+        self.connection.send_error.assert_not_called()
+        report = self.connection.send_result.call_args.args[1]
+        self.assertEqual(report["season_name"], "season")
+        self.assertEqual(report["season_revision"], 1)
+        self.assertEqual(len(report["frames"]), 1)
+        self.assertEqual(self.library.store.data, before)
