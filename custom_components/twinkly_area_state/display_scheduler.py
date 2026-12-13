@@ -634,9 +634,25 @@ class DisplayScheduler:
                         continue
                     if clock < state.get("retry_at", 0):
                         continue
-                    level = pending[1] if clock < state["override"] else round(p.brightness(now)*255/100)
+                    override_deadline = state["override"]
+                    overridden = clock < override_deadline
+                    level = pending[1] if overridden else round(p.brightness(now)*255/100)
+
+                    def recovery_requested():
+                        current = self.now()
+                        return (state.get("manual_revision", 0) == revision
+                                and getattr(group, "_flourish_recovery", None) is pending
+                                and not state.get("recovery_shutdown")
+                                and self.idle() and current.date() == today
+                                and p.permits_display(current)
+                                and not self.daylight_blocked(key)
+                                and state["override"] == override_deadline
+                                and (monotonic() < override_deadline) == overridden
+                                and (overridden or round(p.brightness(current)*255/100) == level))
+
                     try:
-                        applied = await group.recover_flourish(level, expected_recovery=pending)
+                        applied = await group.recover_flourish(level, expected_recovery=pending,
+                                                               still_requested=recovery_requested)
                     except Exception as exc:
                         _LOGGER.exception("Native movie recovery failed for %s", key)
                         if state.get("manual_revision", 0) == revision:
