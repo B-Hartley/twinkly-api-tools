@@ -330,19 +330,28 @@ class DisplayScheduler:
             raise ValueError("Unknown custom flourish")
         started = False
         for key, group in self.groups():
-            p = self.profile(key)
-            if ((target is None or target == key) and p.enabled and p.permits_flourish(now)
+            if target is not None and target != key:
+                continue
+            p, state = self.profile(key), self.state(key)
+            generation = group.control_generation()
+            # A committed off transition must finish even when darkness
+            # returns during retry backoff. Do not acknowledge a flourish
+            # that the scheduler is already required to discard.
+            shutting_down = (state.get("recovery_shutdown")
+                             or state.get("window_shutdown_generation") == generation
+                             or state.get("daylight_shutdown_generation") == generation)
+            if (p.enabled and p.permits_flourish(now)
+                    and not shutting_down
                     and not getattr(group, "_stream_topology_changed", None)
                     and not getattr(group, "_stream_release_reason", None)
-                    and (group.native_effect or self.state(key).get("custom"))
+                    and (group.native_effect or state.get("custom"))
                     and not self.daylight_blocked(key)):
-                self.state(key).update(until=monotonic() + p.flourish_seconds, next=0,
-                                       flourish_intent=object())
-                self.state(key)["requested_flourish"] = requested
+                state.update(until=monotonic() + p.flourish_seconds, next=0,
+                             flourish_intent=object(), requested_flourish=requested)
                 started = True
         self.notify()
         if call and not started:
-            raise ValueError("Flourish unavailable: check operating hours, daylight, enabled setting and movie playback")
+            raise ValueError("Flourish unavailable: check operating hours, daylight, enabled setting, movie playback and pending shutdown")
         return started
 
     async def stop_flourish(self, call):
@@ -994,6 +1003,12 @@ class DisplayScheduler:
             state["daylight_shutdown_generation"] = generation
             if not manual_hold:
                 state["daylight_resume"] = (group.native_effect, generation)
+        # Discard the old flourish intent before waiting on controller I/O,
+        # including failed or superseded off writes. Admission above rejects
+        # new requests until this owned transition is complete.
+        state.pop("requested_flourish", None)
+        state.pop("flourish_intent", None)
+        state["until"] = 0
         if clock < state.get("retry_at", 0):
             state["mode"] = "shutdown_pending"
             return

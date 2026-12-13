@@ -1948,7 +1948,7 @@ class QueuedFlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(shutdown_fails=fails):
                 self.setUp()
                 # Native playback may already be restored while brightness
-                # cleanup is still pending, so flourish admission can succeed.
+                # cleanup is still pending, but committed shutdown wins.
                 self.front.active = False
                 self.front.flourish_render = None
                 self.front.native_effect = "Movie: A"
@@ -1962,9 +1962,10 @@ class QueuedFlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(expected_recovery, self.pending)
                     attempts += 1
                     if attempts == 1:
-                        await self.scheduler.flourish(types.SimpleNamespace(data={
-                            "entity_id": self.key, "flourish": "Candy cane"}))
-                        self.assertIn("requested_flourish", self.state)
+                        with self.assertRaisesRegex(ValueError, "pending shutdown"):
+                            await self.scheduler.flourish(types.SimpleNamespace(data={
+                                "entity_id": self.key, "flourish": "Candy cane"}))
+                        self.assertNotIn("requested_flourish", self.state)
                         if fails:
                             raise TimeoutError("controller timed out")
                     self.front._flourish_recovery = None
@@ -2068,6 +2069,59 @@ class DaylightShutdownIntentTests(unittest.IsolatedAsyncioTestCase):
         self.front.scheduled_movie.assert_not_awaited()
         await self.tick_at(120)
         self.front.resume_movie.assert_awaited_once()
+
+    async def test_pending_native_shutdown_rejects_flourish_after_darkness_returns(self):
+        self.blocked = False
+        call = types.SimpleNamespace(data={"entity_id": self.key, "flourish": "Candy cane"})
+        await self.scheduler.flourish(call)
+        self.blocked = True
+        with self.assertLogs(level="ERROR"):
+            await self.tick_at(100)
+        self.assertEqual(self.state["daylight_shutdown_generation"], 0)
+        self.assertNotIn("requested_flourish", self.state)
+        self.assertNotIn("flourish_intent", self.state)
+        self.assertEqual(self.state["until"], 0)
+        self.blocked = False
+        with patch.object(self.scheduler, "daylight_blocked", return_value=False):
+            with self.assertRaisesRegex(ValueError, "pending shutdown"):
+                await self.scheduler.flourish(call)
+            self.back.native_effect = "Movie: B"
+            # An all-display request may still reach the unaffected display.
+            self.assertTrue(await self.scheduler.flourish())
+            self.assertNotIn("requested_flourish", self.state)
+            self.assertIn("requested_flourish", self.scheduler.state("light.twinkly_conservatory"))
+        await self.tick_at(115)
+        self.front.resume_movie.assert_not_awaited()
+        await self.tick_at(120)
+        self.front.resume_movie.assert_awaited_once()
+
+    async def test_pending_native_off_write_rejects_flourish_even_if_refused(self):
+        call = types.SimpleNamespace(data={"entity_id": self.key})
+        async def off(**kwargs):
+            self.blocked = False
+            with self.assertRaisesRegex(ValueError, "pending shutdown"):
+                await self.scheduler.flourish(call)
+            return False
+        self.front.native_off.side_effect = off
+        with patch.object(self.scheduler, "daylight_blocked", return_value=False):
+            await self.scheduler.flourish(call)
+        await self.tick_at(100)
+        self.assertNotIn("daylight_shutdown_generation", self.state)
+        self.assertNotIn("requested_flourish", self.state)
+        self.assertNotIn("flourish_intent", self.state)
+        self.assertEqual(self.state["until"], 0)
+        await self.tick_at(105)
+        self.front.scheduled_movie.assert_awaited_once()
+        self.assertNotEqual(self.state["mode"], "flourish")
+
+    async def test_stale_native_shutdown_generation_does_not_reject_new_owner(self):
+        self.state["window_shutdown_generation"] = 0
+        self.state["daylight_shutdown_generation"] = 0
+        self.front.control_generation.return_value = 1
+        with patch.object(self.scheduler, "daylight_blocked", return_value=False):
+            self.assertTrue(await self.scheduler.flourish(types.SimpleNamespace(
+                data={"entity_id": self.key})))
+        self.assertIn("requested_flourish", self.state)
 
     async def test_daylight_shutdown_crossing_new_day_never_recreates_resume(self):
         with self.assertLogs(level="ERROR"):
