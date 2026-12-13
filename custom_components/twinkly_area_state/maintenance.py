@@ -17,7 +17,12 @@ class Maintenance:
         self.transition = asyncio.Lock()
         self.errors = []
 
+    def guard_unload(self):
+        if self.ctx.get("unloading"):
+            raise HomeAssistantError("Twinkly is unloading; retry after reload")
+
     def guard(self):
+        self.guard_unload()
         if self.enabled:
             raise HomeAssistantError("Twinkly maintenance mode is on")
 
@@ -61,6 +66,7 @@ class Maintenance:
 
     async def enable(self):
         async with self.transition:
+            self.guard_unload()
             self.errors = []
             self.enabled = True
             self.draining = True
@@ -112,6 +118,7 @@ class Maintenance:
 
     async def disable(self):
         async with self.transition:
+            self.guard_unload()
             self.errors = []
             manager = self.hass.config_entries
             for entry_id in sorted(self.owned):

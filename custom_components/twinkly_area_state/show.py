@@ -178,6 +178,8 @@ class Show:
             self.set_status("error")
 
     def guard(self):
+        if self.ctx.get("unloading"):
+            raise HomeAssistantError("Twinkly is unloading; retry after reload")
         if self.ctx.get("recovery_reloading"):
             raise HomeAssistantError("Twinkly is recovering; retry when reload finishes")
         if self.ctx.get("maintenance"):

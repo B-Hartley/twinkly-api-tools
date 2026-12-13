@@ -116,6 +116,8 @@ class DisplayStatus(SensorEntity):
 
     @property
     def native_value(self):
+        if self.scheduler.ctx.get("unloading"):
+            return "unload_pending"
         return "idle" if self.scheduler.idle() else "suspended"
 
     @property
@@ -132,6 +134,8 @@ class DisplayStatus(SensorEntity):
         if scheduler.ctx["maintenance"].enabled:
             discovery = {**discovery, "status": "maintenance"}
         return {"discovery": discovery,
+                "unloading": bool(scheduler.ctx.get("unloading")),
+                "unload_errors": list(scheduler.ctx.get("unload_errors", [])),
                 "recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,
                              "storage_error": recovery.storage_error,
                              "last_discovery_probe": recovery.last_probe} if recovery else {}, "displays": {

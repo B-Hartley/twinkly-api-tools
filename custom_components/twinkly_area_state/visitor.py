@@ -266,7 +266,9 @@ class VisitorColours:
 
     def idle(self):
         show = self.ctx["show"]
-        return (show.status not in BUSY
+        return (not self.ctx.get("unloading")
+                and not self.ctx.get("recovery_reloading")
+                and show.status not in BUSY
                 and not (show.task and not show.task.done())
                 and not self.ctx["maintenance"].enabled
                 and not getattr(self.ctx.get("mapping"), "enabled", False))
@@ -340,11 +342,14 @@ class VisitorColours:
             await self.flourish()
 
     async def close(self):
-        self.unsubscribe()
+        if self.unsubscribe is not None:
+            self.unsubscribe()
+            self.unsubscribe = None
         self.set_enabled(False)
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+            self.task = None
 
     async def _run(self, generation):
         applied = False

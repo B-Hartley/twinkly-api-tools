@@ -147,6 +147,22 @@ profile pauses unresolved flourish restoration without silently discarding it.
 A later explicit playback command or re-enabling the profile resolves the
 pending intent under the controller lock.
 
+## Safe reload and unload
+
+The integration suspends new playback, capture, visitor and maintenance
+operations before draining its background workers. Unload attempts cleanup of
+every independent group even if another controller, speaker or house-light
+cleanup fails. Healthy native movies and relinquished external playback are
+not switched off by group teardown. Owned realtime streams and unresolved
+flourish recovery are closed after topology validation.
+
+If cleanup or platform unload fails, the entry remains suspended with its
+unresolved cleanup state retained. The Display Status sensor reports
+`unload_pending` and `unload_errors`. Restore the unavailable devices or
+storage, then retry the integration reload from Home Assistant. Successful
+unload removes the service registry and entry data. No automatic show restart
+is attempted.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in

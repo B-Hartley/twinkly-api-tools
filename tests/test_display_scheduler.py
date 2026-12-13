@@ -1310,3 +1310,36 @@ class RecoveryIntentTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.profiles[self.key]=DisplayProfile()
         await self.scheduler.tick()
         self.front.recover_flourish.assert_awaited_once_with(191,expected_recovery=pending)
+
+class SchedulerUnloadTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.ctx["unloading"]=True
+        self.scheduler.hold_store=types.SimpleNamespace(async_save=AsyncMock())
+        self.scheduler.hold_storage_status="ok"
+
+    async def test_unloading_rejects_new_intent_and_skips_tick(self):
+        self.assertFalse(self.scheduler.idle())
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            self.scheduler.manual(self.key,off=True)
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.scheduler.configure(types.SimpleNamespace(data={"entity_id":self.key,"profile":{}}))
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.scheduler.clear_brightness_override(types.SimpleNamespace(data={"entity_id":self.key}))
+        await self.scheduler.tick()
+        self.front.scheduled_movie.assert_not_awaited()
+        self.scheduler.start()
+        self.assertIsNone(self.scheduler.task)
+
+    async def test_close_flushes_pending_manual_holds(self):
+        self.scheduler.manual_holds[self.key]="2026-12-03"
+        await self.scheduler.close()
+        self.scheduler.hold_store.async_save.assert_awaited_once_with({self.key:"2026-12-03"})
+        self.assertFalse(self.scheduler.manual_holds_dirty)
+
+    async def test_close_reports_failed_hold_save(self):
+        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.scheduler.hold_store.async_save.side_effect=OSError("disk offline")
+        with self.assertLogs(level="ERROR"),self.assertRaisesRegex(RuntimeError,"not been saved"):
+            await self.scheduler.close()
+        self.assertTrue(self.scheduler.manual_holds_dirty)
