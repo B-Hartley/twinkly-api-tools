@@ -5,6 +5,7 @@ import os
 import asyncio
 import time
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -843,3 +844,144 @@ class PlaybackLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await g.update_pane(g.master,0,True,{"brightness":90})
         self.assertEqual(g.control_generation(),old+1)
         self.assertTrue(g.active)
+
+    async def test_failed_combined_activation_never_rolls_back_unclaimed_group(self):
+        a,b=self.make_idle_group(),self.make_idle_group()
+        b.lock=a.lock
+        a.shutdown=AsyncMock()
+        b.shutdown=AsyncMock()
+        b.activate_start=AsyncMock(side_effect=RuntimeError("not admitted"))
+        with self.assertRaisesRegex(RuntimeError,"not admitted"):
+            await update([(a,a.members),(b,b.members)],True,{},combined=True)
+        a.shutdown.assert_awaited_once_with("off")
+        b.shutdown.assert_not_awaited()
+        b.mode.assert_not_awaited()
+        self.assertEqual(b.native_effect,"Movie: A")
+        self.assertEqual(b._flourish_recovery,("Movie: A",100))
+        self.assertEqual(b.control_generation(),0)
+
+    async def test_cancelled_combined_activation_only_rolls_back_claimed_group(self):
+        a,b=self.make_idle_group(),self.make_idle_group()
+        b.lock=a.lock
+        a.shutdown=AsyncMock()
+        b.shutdown=AsyncMock()
+        entered_a,entered_b=asyncio.Event(),asyncio.Event()
+        async def mode(value):
+            entered_a.set()
+            await asyncio.Event().wait()
+        async def not_yet_claimed(previous):
+            entered_b.set()
+            await asyncio.Event().wait()
+        a.mode.side_effect=mode
+        b.activate_start=not_yet_claimed
+        task=asyncio.create_task(update([(a,a.members),(b,b.members)],True,{}))
+        await asyncio.wait_for(asyncio.gather(entered_a.wait(),entered_b.wait()),1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertGreater(a.control_generation(),0)
+        a.shutdown.assert_awaited_once_with("off")
+        b.shutdown.assert_not_awaited()
+        self.assertEqual(b.native_effect,"Movie: A")
+        self.assertEqual(b._flourish_recovery,("Movie: A",100))
+
+    async def test_pane_activation_guard_failure_does_not_write_rollback(self):
+        g=self.make_idle_group()
+        g.activate_start=AsyncMock(side_effect=RuntimeError("not admitted"))
+        g.shutdown=AsyncMock()
+        render=g.flourish_render=(object(),)
+        with self.assertRaisesRegex(RuntimeError,"not admitted"):
+            await g.update_pane(g.master,0,True,{})
+        g.shutdown.assert_not_awaited()
+        g.mode.assert_not_awaited()
+        self.assertIs(g.flourish_render,render)
+        self.assertEqual(g._flourish_recovery,("Movie: A",100))
+        self.assertFalse(g.pane_overrides)
+
+    async def test_failed_active_scene_restores_flourish_render_and_recovery(self):
+        g=group()
+        token=object()
+        render=g.flourish_render=(token,"Grand illumination",[],[],0,30,255,("Movie: A",100))
+        pending=g._flourish_recovery=("Movie: A",100)
+        old=g.state.copy()
+        generation=g.control_generation()
+        g.send.side_effect=RuntimeError("frame timeout")
+        with self.assertRaisesRegex(RuntimeError,"frame timeout"):
+            await update([(g,g.members)],True,{"brightness":90})
+        self.assertEqual(g.state,old)
+        self.assertIs(g.flourish_render,render)
+        self.assertIs(g._flourish_recovery,pending)
+        self.assertEqual(g.control_generation(),generation)
+        g.send.side_effect=None
+        await update([(g,g.members)],True,{"brightness":90})
+        self.assertIsNone(g.flourish_render)
+        self.assertIsNone(g._flourish_recovery)
+        self.assertEqual(g.control_generation(),generation+1)
+
+    async def test_failed_active_pane_replacement_preserves_flourish(self):
+        g=group()
+        render=g.flourish_render=(object(),)
+        pending=g._flourish_recovery=("Movie: A",100)
+        g.send.side_effect=RuntimeError("frame timeout")
+        with self.assertRaisesRegex(RuntimeError,"frame timeout"):
+            await g.update_pane(g.master,0,True,{"brightness":90})
+        self.assertFalse(g.pane_overrides)
+        self.assertIs(g.flourish_render,render)
+        self.assertIs(g._flourish_recovery,pending)
+        g.send.side_effect=None
+        await g.update_pane(g.master,0,True,{"brightness":90})
+        self.assertIsNone(g.flourish_render)
+        self.assertIsNone(g._flourish_recovery)
+
+    async def test_topology_loss_during_send_does_not_repopulate_old_state(self):
+        g=group()
+        g.native_effect=None
+        g.close_udp=Mock()
+        g.flourish_render=(object(),)
+        g.shutdown=AsyncMock()
+        async def changed():
+            g.abandon_stream("Controller replaced",topology_changed=True)
+            raise Group.TopologyChanged("Controller replaced")
+        g.send.side_effect=changed
+        with self.assertRaises(Group.TopologyChanged):
+            await update([(g,g.members)],True,{"brightness":90})
+        self.assertFalse(g.active)
+        self.assertFalse(g.any_on())
+        self.assertTrue(g.error)
+        self.assertIsNone(g.flourish_render)
+        g.shutdown.assert_not_awaited()
+
+    async def test_worker_creation_failure_rolls_back_all_claimed_starts(self):
+        a,b=self.make_idle_group(),self.make_idle_group()
+        b.lock=a.lock
+        workers=[]
+        def start(coroutine,name):
+            worker=asyncio.create_task(coroutine)
+            workers.append(worker)
+            return worker
+        def reject(coroutine,name):
+            raise RuntimeError("cannot create worker")
+        a.hass=SimpleNamespace(async_create_background_task=start)
+        b.hass=SimpleNamespace(async_create_background_task=reject)
+        for g in (a,b):
+            g.shutdown=AsyncMock()
+        with self.assertRaisesRegex(RuntimeError,"cannot create worker"):
+            await update([(a,a.members),(b,b.members)],True,{})
+        self.assertEqual(len(workers),1)
+        self.assertTrue(workers[0].done())
+        for g in (a,b):
+            self.assertFalse(g.active)
+            self.assertIsNone(g.task)
+            g.shutdown.assert_awaited_once_with("off")
+
+    async def test_failed_pane_worker_creation_closes_realtime_mode(self):
+        g=self.make_idle_group()
+        g.hass=SimpleNamespace(async_create_background_task=Mock(side_effect=RuntimeError("cannot create worker")))
+        g.shutdown=AsyncMock()
+        with self.assertRaisesRegex(RuntimeError,"cannot create worker"):
+            await g.update_pane(g.master,0,True,{})
+        g.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(g.active)
+        self.assertIsNone(g.task)
+        self.assertFalse(g.pane_overrides)
+        self.assertFalse(g.pane_states)

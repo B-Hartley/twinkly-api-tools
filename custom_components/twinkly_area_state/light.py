@@ -609,8 +609,7 @@ class Group:
                 self.pane_overrides.clear()
                 await self.mode("rt")
                 await self.send()
-                self.active = True
-                self.task = self.hass.async_create_background_task(self.run(), "Twinkly flourish frames")
+                self.start_stream_worker("Twinkly flourish frames")
                 self.cancel_flourish_recovery()
                 self.notify()
                 return token
@@ -744,15 +743,34 @@ class Group:
             self.close_udp()
 
     async def restore(self):
-        """Roll back a failed stream start; retain uncertainty on failure."""
+        """Roll back only a claimed stream start; retain uncertainty on failure."""
+        worker=self.detach_stream()
         try:
+            if self.stream_release_reason():
+                self.close_udp()
+                return
             await self.shutdown(self.previous or "off")
             self.error=False
         except BaseException:
             self.error=True
             raise
         finally:
+            if worker is not None and worker is not asyncio.current_task():
+                await asyncio.gather(worker,return_exceptions=True)
             self.notify()
+
+    def start_stream_worker(self,name):
+        """Start under the wire lock, with a rollback-safe task creation boundary."""
+        self.active=True
+        coroutine=self.run()
+        try:
+            self.task=self.hass.async_create_background_task(coroutine,name)
+        except BaseException:
+            coroutine.close()
+            self.active=False
+            self.task=None
+            raise
+        self.error=False
 
     def prepare(self,members,on,kwargs):
         """Compute all requested changes before sending any frame."""
@@ -1142,10 +1160,11 @@ class Group:
                 return
             starting=not self.active
             previous=await self.prepare_start() if starting else None
-            activation_attempted=False
+            generation=self.control_generation()
             old_states=self.pane_states.copy()
             old_overrides=self.pane_overrides.copy()
             old_effects=self.pane_effects.copy()
+            old_render=getattr(self,"flourish_render",None)
             try:
                 if mac not in self.pane_overrides:
                     for i in range(len(self.pane_maps[mac])):
@@ -1162,32 +1181,33 @@ class Group:
                     raise HomeAssistantError("Effect requires a captured pane map")
                 self.pane_effects[key]=effect
                 self.pane_states[key]=(on,kwargs.get("brightness",old[1]),color)
-                self.cancel_flourish_recovery()
-                self.flourish_render=None
                 if starting:
-                    activation_attempted=True
                     await self.activate_start(previous)
                     await self.mode("rt")
+                else:
+                    # Render the replacement without destroying the old
+                    # flourish token until its first frame has succeeded.
+                    self.flourish_render=None
                 if self.any_on():
                     await self.send()
+                    if starting:
+                        self.start_stream_worker("Twinkly virtual pane frames")
             except BaseException:
-                self.pane_states=old_states
-                self.pane_overrides=old_overrides
-                self.pane_effects=old_effects
-                if activation_attempted:
-                    await asyncio.gather(self.restore(),return_exceptions=True)
+                if not self.stream_release_reason():
+                    self.pane_states=old_states
+                    self.pane_overrides=old_overrides
+                    self.pane_effects=old_effects
+                    if not starting or self.control_generation()==generation:
+                        self.flourish_render=old_render
+                    elif starting:
+                        await asyncio.gather(self.restore(),return_exceptions=True)
                 raise
             if not starting:
-                # The old scene remains authoritative when the send rolls back.
-                # Commit ownership only once its replacement has succeeded.
                 self.claim_control()
+                self.cancel_flourish_recovery()
             if not self.any_on():
                 await self.idle_or_hold()
                 return
-            if starting:
-                self.active=True
-                self.error=False
-                self.task=self.hass.async_create_background_task(self.run(),"Twinkly virtual pane frames")
             self.notify()
 
     def frame_delay(self,failures):
@@ -1337,12 +1357,10 @@ async def update_together(targets,on,kwargs,combined=False):
             if isinstance(result,BaseException):
                 raise result
         prepared=list(zip(starting,results))
-        for group,_ in changes:
-            group.cancel_flourish_recovery()
-            group.flourish_render=None
-        old=[(g,{k:(g.state[k],g.effects[k],k in g.combined_selected) for k in values}) for g,values in changes]
-        old_panes=[(g,g.pane_overrides.copy()) for g,_ in changes]
-        old_chase=[(g,g.chase_started) for g,_ in changes]
+        generations={g:g.control_generation() for g,_ in changes}
+        old={g:({k:(g.state[k],g.effects[k],k in g.combined_selected) for k in values},
+                g.pane_overrides.copy(),g.chase_started,getattr(g,"flourish_render",None))
+             for g,values in changes}
         try:
             results=await asyncio.gather(*(g.activate_start(previous) for g,previous in prepared),return_exceptions=True)
             for result in results:
@@ -1353,6 +1371,9 @@ async def update_together(targets,on,kwargs,combined=False):
                 if isinstance(result,BaseException):
                     raise result
             for g,values in changes:
+                # Existing streams keep their recovery token until the entire
+                # replacement is committed; only the renderer is staged.
+                g.flourish_render=None
                 if on and any(effect in CHASE_EFFECTS for _,effect in values.values()) and (not g.active or not all(g.effects[k]==effect for k,(_,effect) in values.items())):
                     g.chase_started=time.monotonic()
                 for key,(state,effect) in values.items():
@@ -1367,12 +1388,19 @@ async def update_together(targets,on,kwargs,combined=False):
             for result in results:
                 if isinstance(result,BaseException):
                     raise result
+            # Commit workers before any later idle cleanup can yield. If task
+            # creation fails, the same transaction rolls back claimed starts.
+            for g in starting:
+                if g.any_on():
+                    g.start_stream_worker("Twinkly virtual light frames")
         except BaseException:
-            for g,overrides in old_panes:
+            rollback=[]
+            for g,(values,overrides,started,render) in old.items():
+                if g.stream_release_reason():
+                    # Quarantined hardware has already relinquished state.
+                    continue
                 g.pane_overrides=overrides
-            for g,started in old_chase:
                 g.chase_started=started
-            for g,values in old:
                 for key,(state,effect,was_combined) in values.items():
                     g.state[key]=state
                     g.effects[key]=effect
@@ -1380,22 +1408,23 @@ async def update_together(targets,on,kwargs,combined=False):
                         g.combined_selected.add(key)
                     else:
                         g.combined_selected.discard(key)
-            await asyncio.gather(*(g.restore() for g in starting),return_exceptions=True)
+                if g in starting and g.control_generation()!=generations[g]:
+                    rollback.append(g)
+                else:
+                    g.flourish_render=render
+            # A preflight or guard failure before claim must not cause writes
+            # to a group that never actually began its new session.
+            await asyncio.gather(*(g.restore() for g in rollback),return_exceptions=True)
             # Active streams resend their previous state on the next tick.
             raise
-        # Every active scene rolls back together on send failure. Keep its
-        # previous owner until the complete replacement has been committed.
         for group,_ in changes:
             if group not in starting:
                 group.claim_control()
+                group.cancel_flourish_recovery()
         # Off operations are committed before hardware shutdown; never roll back
         # to a streaming state if an off command fails.
         idle=[g for g,_ in changes if not g.any_on()]
         results=await asyncio.gather(*(g.idle_or_hold() for g in idle),return_exceptions=True)
-        for g in starting:
-            g.active=True
-            g.error=False
-            g.task=g.hass.async_create_background_task(g.run(),"Twinkly virtual light frames")
         for g,_ in changes:
             g.notify()
         for result in results:
