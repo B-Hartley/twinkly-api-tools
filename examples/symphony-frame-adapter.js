@@ -2,10 +2,11 @@
 (function(global){
   "use strict";
   class SymphonyFrameAdapter {
-    constructor(hass, roles, brightness=1){
+    constructor(hass, roles, brightness=1, archive=null){
       if(!hass || typeof hass.callWS!=="function")throw Error("Home Assistant preview connection required");
       if(!Number.isFinite(brightness)||brightness<0||brightness>1)throw Error("Invalid brightness");
       this.hass=hass;this.roles={...roles};this.brightness=brightness;
+      this.archive=archive?Object.freeze({name:archive.name,revision:archive.revision}):null;
       this.cache=new Map();this.pending=new Map();this.generation=0;
     }
     clear(){this.generation++;this.cache.clear();this.pending.clear();this.prefetchTask=null;}
@@ -55,9 +56,13 @@
       return frame;
     }
     async fetch(start,generation){
-      const data=await this.hass.callWS({type:"twinkly_area_state/symphony_preview",
-        roles:this.roles,start_frame:start,count:15,brightness:this.brightness});
+      const request=this.archive
+        ? {type:"twinkly_area_state/orchestra_seasons",action:"preview",...this.archive}
+        : {type:"twinkly_area_state/symphony_preview",roles:this.roles};
+      const data=await this.hass.callWS({...request,start_frame:start,count:15,brightness:this.brightness});
       if(generation!==this.generation)return;
+      if(this.archive&&(data.season_name!==this.archive.name||data.season_revision!==this.archive.revision))
+        throw Error("Archived season revision differs; select the saved season again");
       if(data.start_frame!==start||data.fps!==15||data.format!=="RGB"||
          !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
       if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
