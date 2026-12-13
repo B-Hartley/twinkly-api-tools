@@ -77,7 +77,7 @@ current hardware or activation. Return to Load current maps before editing
 or approving a live mapping. Saving over a name replaces its archived
 geometry, so use distinct names to retain both layouts. Historical previews
 use the current score and effect library, not a frozen soundtrack or renderer.
-Simultaneous side-by-side playback is not yet implemented.
+Compare saved maps selects two distinct archived seasons on one timeline, optional soundtrack and brightness setting. Both canvases display the same score frame and fit their own bounds independently, not at a common physical scale. On narrow screens they stack vertically. Check seeking, pause/resume and finale cleanup on both canvases. Comparison never activates either season.
 
 ## 6. Recovery and reload
 

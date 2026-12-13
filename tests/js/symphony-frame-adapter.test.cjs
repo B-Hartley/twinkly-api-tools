@@ -144,3 +144,67 @@ test('archived adapter rejects a response from a different revision without cach
  await assert.rejects(adapter.frame(0),/revision differs/);
  assert.equal(adapter.cache.size,0);
 });
+
+
+function comparisonFixture(){
+ const ctx=vm.createContext({atob:s=>Buffer.from(s,'base64').toString('binary')});
+ vm.runInContext(src,ctx);
+ const requests=[], pending=[];
+ const adapter=new ctx.SymphonyComparisonAdapter({callWS:req=>{
+   requests.push(req);
+   return new Promise(resolve=>pending.push({req,resolve}));
+ }},{name:'Christmas_2026',revision:2},{name:'Christmas_2027',revision:1},0.4);
+ const resolve=(name,start)=>{
+   const i=pending.findIndex(p=>p.req.name===name&&p.req.start_frame===start);
+   assert.notEqual(i,-1);
+   const {req,resolve}=pending.splice(i,1)[0];
+   const count=name==='Christmas_2026'?1:2;
+   resolve({start_frame:start,fps:15,format:'RGB',house_timeline:[],
+     season_name:req.name,season_revision:req.revision,
+     leaves:[{key:'shared',count}],points:Array.from({length:count},(_,j)=>[j,0]),
+     frames:Array.from({length:15},(_,j)=>Buffer.from(Array.from({length:count},()=>[start>>8,(start+j)&255,count]).flat()).toString('base64'))});
+ };
+ return {adapter,requests,pending,resolve};
+}
+
+test('comparison waits for both layouts and namespaces identical fixture names',async()=>{
+ const f=comparisonFixture(), p=f.adapter.frame(0);
+ f.resolve('Christmas_2026',0);
+ await flush();
+ assert.equal(f.adapter.cachedFrame(0),null);
+ f.resolve('Christmas_2027',0);
+ const frame=await p;
+ assert.deepEqual(Object.keys(frame),['left:shared','right:shared']);
+ assert.equal(frame['left:shared'].attributes.symphony_rgb.length,3);
+ assert.equal(frame['right:shared'].attributes.symphony_rgb.length,6);
+ assert.equal(f.adapter.split,1);
+ assert.equal(f.adapter.points.length,3);
+ assert.equal(f.adapter.cachedFrame(0.2)['left:shared'].attributes.symphony_rgb[1],3);
+ assert.equal(f.adapter.cachedFrame(0.2)['right:shared'].attributes.symphony_rgb[1],3);
+ for(const req of f.requests)assert.equal(req.brightness,0.4);
+ f.adapter.clear();
+});
+
+test('clearing a comparison while one layout is pending discards the complete stale pair',async()=>{
+ const f=comparisonFixture(), p=f.adapter.frame(0);
+ f.resolve('Christmas_2026',0);
+ await flush();
+ f.adapter.clear();
+ const next=f.adapter.frame(120);
+ f.resolve('Christmas_2027',0);
+ assert.equal(await p,null);
+ f.resolve('Christmas_2026',1800);
+ f.resolve('Christmas_2027',1800);
+ assert.ok(await next);
+ assert.equal(f.adapter.cachedFrame(0),null);
+ assert.ok(f.adapter.cachedFrame(120));
+ f.adapter.clear();
+});
+
+test('comparison requires distinct valid archived revisions',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(src,ctx);
+ const a={name:'same',revision:1};
+ assert.throws(()=>new ctx.SymphonyComparisonAdapter({},a,a),/two different/);
+ assert.throws(()=>new ctx.SymphonyComparisonAdapter({},a,{name:'other',revision:0}),/two different/);
+});
