@@ -63,7 +63,10 @@ valid decision. The same checks apply to the first restoration attempt
 when an active flourish ends. If deferred before its stream is detached,
 keep its cleanup token; if deferred during master validation, keep the
 pending native recovery. Automatic start and daylight resume re-evaluate
-brightness if a ramp changes during preflight.
+brightness if a ramp changes during preflight. A failed daylight shutdown
+retains its generation-scoped cleanup even if the lux reading falls before
+the retry. Do not grant a daylight resume after a local date change or while
+a manual Off hold is active.
 Never replace/unplug a controller during a performance. Test a routine
 reload with ordinary native playback, then check discovery, logs and
 scheduled control. A healthy native movie should not be stopped by group
