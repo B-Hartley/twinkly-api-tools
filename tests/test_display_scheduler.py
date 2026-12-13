@@ -1613,6 +1613,9 @@ class ActiveFlourishEndIntentTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         RecoveryIntentTests.setUp(self)
         self.scheduler.profiles[self.key] = DisplayProfile(daylight_enabled=False)
+        # The fixture represents an expired flourish. Use an absolute zero
+        # deadline, not a value dependent on the runner's monotonic uptime.
+        self.state.update(custom_end=0, until=0)
 
     async def test_deferred_end_before_controller_lock_keeps_active_token(self):
         async def end(token, level, *, restore, still_requested, restore_requested):
@@ -1663,6 +1666,7 @@ class ActiveFlourishEndIntentTests(unittest.IsolatedAsyncioTestCase):
             return False
         self.front.end_flourish.side_effect = end
         await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once()
         self.assertIs(self.state["custom"], self.token)
         self.assertEqual(self.state["override"], 0)
 
@@ -1675,6 +1679,7 @@ class ActiveFlourishEndIntentTests(unittest.IsolatedAsyncioTestCase):
             return False
         self.front.end_flourish.side_effect = end
         await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once()
         self.assertEqual(self.state["mode"], "off")
         self.assertNotIn("custom", self.state)
 
