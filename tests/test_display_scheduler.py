@@ -1777,6 +1777,229 @@ class ActiveFlourishEndIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("custom", self.state)
 
 
+class QueuedFlourishRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        ActiveFlourishEndIntentTests.setUp(self)
+        self.scheduler.profiles[self.key] = DisplayProfile(
+            daylight_enabled=False, custom_flourishes=("Candy cane",))
+        self.scheduler.start_house_flourish = Mock()
+        self.back.native_effect = "Movie: B"
+        self.pending = self.front.flourish_render[-1]
+        self.next_token = object()
+        self.front.begin_flourish = AsyncMock(return_value=self.next_token)
+
+        async def recover(level, *, expected_recovery, still_requested):
+            self.assertIs(expected_recovery, self.pending)
+            self.assertTrue(still_requested())
+            self.front._flourish_recovery = None
+            self.front.native_effect = "Movie: A"
+            return True
+
+        async def switch_off(*, expected_recovery):
+            self.assertIs(expected_recovery, self.pending)
+            self.front._flourish_recovery = None
+            self.front.native_effect = None
+            return True
+
+        self.front.recover_flourish = AsyncMock(side_effect=recover)
+        self.front.native_off = AsyncMock(side_effect=switch_off)
+        async def switch_off_other(*, expected_generation):
+            self.back.native_effect = None
+            return True
+        self.back.native_off = AsyncMock(side_effect=switch_off_other)
+
+    def replace_during_end(self, requested, outcome):
+        async def end(token, level, *, restore, still_requested, restore_requested):
+            self.assertTrue(restore)
+            self.assertTrue(still_requested())
+            await self.scheduler.flourish(types.SimpleNamespace(data={
+                "entity_id": self.key, "flourish": requested}))
+            self.queued_intent = self.state["flourish_intent"]
+            self.queued_deadline = self.state["until"]
+            self.front.flourish_render = None
+            self.front.active = False
+            if outcome == "success":
+                self.front.native_effect = "Movie: A"
+                return True
+            self.front._flourish_recovery = self.pending
+            if outcome == "failure":
+                raise TimeoutError("controller timed out")
+            return False
+        self.front.end_flourish.side_effect = end
+
+    async def tick_at(self, clock):
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock), \
+                patch(PACKAGE+".display_scheduler.zones_for", return_value=[object()]):
+            await self.scheduler.tick()
+
+    def assert_queued(self, requested):
+        self.assertIn("requested_flourish", self.state)
+        self.assertEqual(self.state["requested_flourish"], requested)
+        self.assertIs(self.state["flourish_intent"], self.queued_intent)
+        self.assertEqual(self.state["until"], self.queued_deadline)
+        self.assertEqual(self.queued_deadline, 220)
+
+    def assert_replacement_started(self):
+        self.front.begin_flourish.assert_awaited_once()
+        self.assertEqual(self.front.begin_flourish.await_args.args[1], "Candy cane")
+        self.assertIs(self.state["custom"], self.next_token)
+        self.assertEqual(self.state["until"], self.queued_deadline)
+        self.assertNotIn("requested_flourish", self.state)
+
+    async def test_replacement_waits_for_failed_cleanup_then_starts_after_recovery(self):
+        for requested in ("Candy cane", None):
+            with self.subTest(requested=requested):
+                self.setUp()
+                self.replace_during_end(requested, "failure")
+                with self.assertLogs(level="ERROR"):
+                    await self.tick_at(100)
+                self.assert_queued(requested)
+                self.assertIs(self.front._flourish_recovery, self.pending)
+                self.assertEqual(self.state["retry_at"], 115)
+                self.assertEqual(self.state["communication_failures"], 1)
+                self.back.scheduled_movie.assert_awaited_once()
+                await self.tick_at(114)
+                self.front.recover_flourish.assert_not_awaited()
+                self.front.begin_flourish.assert_not_awaited()
+                self.assert_queued(requested)
+                await self.tick_at(115)
+                self.front.recover_flourish.assert_awaited_once()
+                self.front.begin_flourish.assert_not_awaited()
+                self.assert_queued(requested)
+                self.assertEqual(self.state["retry_at"], 0)
+                self.assertEqual(self.state["communication_failures"], 0)
+                await self.tick_at(116)
+                self.assert_replacement_started()
+
+    async def test_replacement_survives_deferred_end_after_stream_detach(self):
+        for requested in ("Candy cane", None):
+            with self.subTest(requested=requested):
+                self.setUp()
+                self.replace_during_end(requested, "deferred")
+                await self.tick_at(100)
+                self.assertIs(self.front._flourish_recovery, self.pending)
+                self.assertIsNone(self.state["custom"])
+                self.assert_queued(requested)
+                await self.tick_at(105)
+                self.front.recover_flourish.assert_awaited_once()
+                self.assert_queued(requested)
+                await self.tick_at(106)
+                self.assert_replacement_started()
+
+    async def test_replacement_after_successful_end_starts_on_next_tick(self):
+        for requested in ("Candy cane", None):
+            with self.subTest(requested=requested):
+                self.setUp()
+                self.replace_during_end(requested, "success")
+                await self.tick_at(100)
+                self.assert_queued(requested)
+                self.front.begin_flourish.assert_not_awaited()
+                await self.tick_at(101)
+                self.assert_replacement_started()
+                self.front.recover_flourish.assert_not_awaited()
+
+    async def test_expiry_or_stop_cancels_queued_request_without_losing_recovery(self):
+        for cancellation in ("expiry", "stop"):
+            with self.subTest(cancellation=cancellation):
+                self.setUp()
+                self.replace_during_end("Candy cane", "failure")
+                with self.assertLogs(level="ERROR"):
+                    await self.tick_at(100)
+                if cancellation == "stop":
+                    with patch(PACKAGE+".display_scheduler.monotonic", return_value=101):
+                        await self.scheduler.stop_flourish(
+                            types.SimpleNamespace(data={"entity_id": self.key}))
+                    self.assertIs(self.front._flourish_recovery, self.pending)
+                    self.assertEqual(self.state["retry_at"], 115)
+                resume_clock = 221 if cancellation == "expiry" else 115
+                await self.tick_at(resume_clock)
+                self.front.recover_flourish.assert_awaited_once()
+                self.assertNotIn("requested_flourish", self.state)
+                self.assertEqual(self.state["until"], 0)
+                await self.tick_at(resume_clock+1)
+                self.front.begin_flourish.assert_not_awaited()
+                self.assertEqual(self.front.native_effect, "Movie: A")
+
+    async def test_committed_daylight_or_cutoff_cancels_queued_request(self):
+        for shutdown in ("daylight", "cutoff"):
+            with self.subTest(shutdown=shutdown):
+                self.setUp()
+                self.replace_during_end("Candy cane", "failure")
+                with self.assertLogs(level="ERROR"):
+                    await self.tick_at(100)
+                if shutdown == "cutoff":
+                    self.scheduler.now = lambda: datetime(2026, 12, 3, 22)
+                with patch.object(self.scheduler, "daylight_blocked",
+                                  side_effect=lambda key: shutdown == "daylight" and key == self.key):
+                    await self.tick_at(101)
+                self.assertTrue(self.state["recovery_shutdown"])
+                self.assertNotIn("requested_flourish", self.state)
+                self.assertEqual(self.state["until"], 0)
+                self.front.native_off.assert_not_awaited()
+                # The shutdown stays committed even if daylight clears during backoff.
+                await self.tick_at(115)
+                self.front.native_off.assert_awaited_once_with(expected_recovery=self.pending)
+                self.front.recover_flourish.assert_not_awaited()
+                self.front.begin_flourish.assert_not_awaited()
+                self.assertIsNone(self.front._flourish_recovery)
+
+    async def test_request_during_pending_shutdown_cannot_revive_after_daylight_resume(self):
+        for fails in (False, True):
+            with self.subTest(shutdown_fails=fails):
+                self.setUp()
+                # Native playback may already be restored while brightness
+                # cleanup is still pending, so flourish admission can succeed.
+                self.front.active = False
+                self.front.flourish_render = None
+                self.front.native_effect = "Movie: A"
+                self.front._flourish_recovery = self.pending
+                self.state.update(custom=None, until=0, recovery_shutdown=True,
+                                  daylight_resume=("Movie: A", 0))
+                attempts = 0
+
+                async def switch_off(*, expected_recovery):
+                    nonlocal attempts
+                    self.assertIs(expected_recovery, self.pending)
+                    attempts += 1
+                    if attempts == 1:
+                        await self.scheduler.flourish(types.SimpleNamespace(data={
+                            "entity_id": self.key, "flourish": "Candy cane"}))
+                        self.assertIn("requested_flourish", self.state)
+                        if fails:
+                            raise TimeoutError("controller timed out")
+                    self.front._flourish_recovery = None
+                    self.front.native_effect = None
+                    return True
+
+                async def resume(movie, level, *, expected_generation, still_requested):
+                    self.assertTrue(still_requested())
+                    self.front.native_effect = movie
+                    return True
+
+                self.front.native_off = AsyncMock(side_effect=switch_off)
+                self.front.resume_movie = AsyncMock(side_effect=resume)
+                if fails:
+                    with self.assertLogs(level="ERROR"):
+                        await self.tick_at(100)
+                else:
+                    await self.tick_at(100)
+                self.assertNotIn("requested_flourish", self.state)
+                self.assertNotIn("flourish_intent", self.state)
+                self.assertEqual(self.state["until"], 0)
+                if fails:
+                    self.assertTrue(self.state["recovery_shutdown"])
+                    self.assertIs(self.front._flourish_recovery, self.pending)
+                    self.assertEqual(self.state["retry_at"], 115)
+                    await self.tick_at(115)
+                self.assertEqual(self.front.native_off.await_count, 2 if fails else 1)
+                self.assertIsNone(self.front._flourish_recovery)
+                await self.tick_at(120)
+                self.front.resume_movie.assert_awaited_once()
+                await self.tick_at(181)
+                self.front.begin_flourish.assert_not_awaited()
+                self.assertEqual(self.front.native_effect, "Movie: A")
+
+
 class StartupBrightnessBoundaryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         AutomaticStartupTests.setUp(self)

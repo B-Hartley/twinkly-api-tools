@@ -773,6 +773,24 @@ class DisplayScheduler:
             state.pop("daylight_resume", None)
         return False
 
+    def _keep_queued_flourish(self, tick):
+        """Retain an unconsumed explicit request only while it is still valid."""
+        state = tick.state
+        # The marker is consumed before begin_flourish. Its presence during
+        # cleanup therefore identifies a newer request, including a generic
+        # request whose value is None. Recovery never extends its deadline.
+        if "requested_flourish" not in state:
+            return False
+        if (monotonic() < state["until"] and tick.profile.enabled
+                and tick.profile.permits_flourish(self.now())
+                and not state.get("recovery_shutdown")
+                and not self.daylight_blocked(tick.key)):
+            return True
+        state.pop("requested_flourish", None)
+        state.pop("flourish_intent", None)
+        state["until"] = 0
+        return False
+
     async def _recover_pending_flourish(self, tick, pending):
         """Resolve the prior stream before any new playback decision."""
         key, group, p, state = tick.key, tick.group, tick.profile, tick.state
@@ -780,7 +798,9 @@ class DisplayScheduler:
         generation, revision = tick.generation, tick.revision
         blocked, in_hours, manual_hold = tick.blocked, tick.in_hours, tick.manual_hold
         today = now.date()
-        state.update(custom=None, until=0, mode="recovering")
+        state.update(custom=None, mode="recovering")
+        if not self._keep_queued_flourish(tick):
+            state["until"] = 0
         if not p.enabled and not state.get("recovery_shutdown"):
             # Disabled means no new physical writes. Keep the
             # exact pending intent until explicitly superseded or
@@ -796,6 +816,7 @@ class DisplayScheduler:
             if not in_hours or not p.enabled:
                 state.pop("daylight_resume", None)
             state["recovery_shutdown"] = True
+            self._keep_queued_flourish(tick)
             if clock < state.get("retry_at", 0):
                 return
             try:
@@ -803,10 +824,12 @@ class DisplayScheduler:
             except Exception as exc:
                 _LOGGER.exception("Could not switch off recovering display %s", key)
                 if state.get("manual_revision", 0) == revision:
+                    self._keep_queued_flourish(tick)
                     self.record_failure(group, state, exc)
                 return
             if state.get("manual_revision", 0) != revision:
                 return
+            self._keep_queued_flourish(tick)
             state.pop("recovery_shutdown", None)
             state.pop("transport_failure_since", None)
             if applied is False:
@@ -847,7 +870,8 @@ class DisplayScheduler:
             if applied is False or state.get("manual_revision", 0) != revision:
                 return
             state.pop("transport_failure_since", None)
-            state.update(mode="normal", next=monotonic()+p.movie_seconds,
+            state.update(mode="normal",
+                          next=0 if self._keep_queued_flourish(tick) else monotonic()+p.movie_seconds,
                          communication_failures=0, retry_at=0)
         return
 
@@ -859,7 +883,9 @@ class DisplayScheduler:
         blocked, in_hours = tick.blocked, tick.in_hours
         outside_hours = p.enabled and not in_hours
         if not render or render[0] is not token:
-            state.update(custom=None, until=0, next=0)
+            state.update(custom=None, next=0)
+            if not self._keep_queued_flourish(tick):
+                state["until"] = 0
             return
         if blocked or outside_hours or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
             def still_owns_flourish():
@@ -913,11 +939,14 @@ class DisplayScheduler:
             except Exception as exc:
                 _LOGGER.exception("Custom flourish cleanup failed for %s", key)
                 if state.get("manual_revision", 0) == revision:
-                    state.update(custom=None, until=0)
+                    state["custom"] = None
+                    if not self._keep_queued_flourish(tick):
+                        state["until"] = 0
                     self.record_failure(group, state, exc)
                 return
             if state.get("manual_revision", 0) != revision:
                 return
+            queued = self._keep_queued_flourish(tick)
             state.pop("recovery_shutdown", None)
             if ended is False:
                 if still_owns_flourish():
@@ -925,14 +954,16 @@ class DisplayScheduler:
                     # Re-evaluate its cleanup on the next tick.
                     return
                 state.pop("daylight_resume", None)
-                state.update(custom=None, until=0, next=0)
+                state.update(custom=None, next=0)
+                if not queued:
+                    state["until"] = 0
                 if getattr(group, "_flourish_recovery", None):
                     # The stream was detached but playback was
                     # not restored. The pending recovery branch
                     # now owns the next safe decision.
                     state["mode"] = "recovering"
                 return
-            state.update(custom=None, next=clock+p.flourish_movie_seconds,
+            state.update(custom=None, next=0 if queued else clock+p.flourish_movie_seconds,
                          mode="daylight" if blocked and in_hours else "off" if shut_down else "normal")
             if shut_down:
                 state["until"] = 0
