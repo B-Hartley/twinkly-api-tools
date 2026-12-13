@@ -256,7 +256,7 @@ async def websocket_symphony_preview(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/orchestra_seasons",
-    vol.Required("action"): vol.In(("list","save","review","activate")),
+    vol.Required("action"): vol.In(("list","save","review","activate","assess")),
     vol.Optional("name"): str,
     vol.Optional("roles"): dict,
     vol.Optional("revision"): vol.Any(None,vol.All(int,vol.Range(min=1))),
@@ -298,16 +298,22 @@ async def websocket_orchestra_seasons(hass, connection, msg):
                 name=msg["name"]
                 library.validate_name(name)
                 archive=await ctx["store"].async_load() or {}
-                required=await hass.async_add_executor_job(preview_targets)
-                geometry=loaded_preview_data(ctx,archive,required)
-                if geometry is None:
-                    geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
-                if action=="save":
-                    result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
-                elif action=="review":
-                    result=await library.review(name,geometry,msg["revision"])
+                if action=="assess":
+                    # Assess only the current loaded topology and its saved maps.
+                    # Do not silently substitute an old offline preview.
+                    geometry=preview_geometry(ctx,archive)
+                    result=await library.assess(name,geometry,msg["revision"])
                 else:
-                    result=await library.activate(name,geometry,msg["revision"])
+                    required=await hass.async_add_executor_job(preview_targets)
+                    geometry=loaded_preview_data(ctx,archive,required)
+                    if geometry is None:
+                        geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
+                    if action=="save":
+                        result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
+                    elif action=="review":
+                        result=await library.review(name,geometry,msg["revision"])
+                    else:
+                        result=await library.activate(name,geometry,msg["revision"])
         connection.send_result(msg["id"],result)
     except (HomeAssistantError,ValueError,KeyError,TypeError,OSError,IndexError) as exc:
         connection.send_error(msg["id"],"season_error",str(exc))
