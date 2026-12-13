@@ -107,5 +107,49 @@
       return r||g||b?"rgb("+r+","+g+","+b+")":null;
     }
   }
+  class SymphonyComparisonAdapter {
+    constructor(hass, first, second, brightness=1){
+      if(!first?.name||!second?.name||first.name===second.name||
+         !Number.isInteger(first.revision)||first.revision<1||
+         !Number.isInteger(second.revision)||second.revision<1)
+        throw Error("Select two different saved seasons");
+      this.left=new SymphonyFrameAdapter(hass,{},brightness,first);
+      this.right=new SymphonyFrameAdapter(hass,{},brightness,second);
+      this.generation=0;
+      this.fidelity="Synchronized saved seasonal geometry; current score";
+    }
+    clear(){
+      this.generation++;
+      this.left.clear();this.right.clear();
+    }
+    async prime(seconds){
+      await Promise.all([this.left.prime(seconds),this.right.prime(seconds)]);
+    }
+    combine(left,right){
+      if(!left||!right)return null;
+      const result=Object.create(null);
+      for(const [key,value] of Object.entries(left))result["left:"+key]=value;
+      for(const [key,value] of Object.entries(right))result["right:"+key]=value;
+      return result;
+    }
+    cachedFrame(seconds){
+      return this.combine(this.left.cachedFrame(seconds),this.right.cachedFrame(seconds));
+    }
+    async frame(seconds){
+      if(!Number.isFinite(seconds))throw Error("Invalid preview time");
+      if(seconds<0||seconds>=240)return {};
+      const generation=this.generation;
+      const [left,right]=await Promise.all([this.left.frame(seconds),this.right.frame(seconds)]);
+      if(generation!==this.generation||!left||!right)return null;
+      this.split=this.left.points.length;
+      this.points=[...this.left.points,...this.right.points];
+      this.leaves=[...this.left.leaves.map(leaf=>({...leaf,key:"left:"+leaf.key})),
+                   ...this.right.leaves.map(leaf=>({...leaf,key:"right:"+leaf.key}))];
+      this.acts=this.left.acts;this.countdown=this.left.countdown;
+      this.houseTimeline=this.left.houseTimeline;
+      return this.combine(left,right);
+    }
+  }
+  global.SymphonyComparisonAdapter=SymphonyComparisonAdapter;
   global.SymphonyFrameAdapter=SymphonyFrameAdapter;
 })(globalThis);
