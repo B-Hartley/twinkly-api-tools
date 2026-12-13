@@ -110,6 +110,50 @@
       return r||g||b?"rgb("+r+","+g+","+b+")":null;
     }
   }
+  class SymphonyComparisonAdapter {
+    constructor(hass, first, second, brightness=1){
+      if(!first?.name||!second?.name||first.name===second.name||
+         !Number.isInteger(first.revision)||first.revision<1||
+         !Number.isInteger(second.revision)||second.revision<1)
+        throw Error("Select two different saved seasons");
+      this.left=new SymphonyFrameAdapter(hass,{},brightness,first);
+      this.right=new SymphonyFrameAdapter(hass,{},brightness,second);
+      this.generation=0;
+      this.fidelity="Synchronized saved seasonal geometry; current score";
+    }
+    clear(){
+      this.generation++;
+      this.left.clear();this.right.clear();
+    }
+    async prime(seconds){
+      await Promise.all([this.left.prime(seconds),this.right.prime(seconds)]);
+    }
+    combine(left,right){
+      if(!left||!right)return null;
+      const result=Object.create(null);
+      for(const [key,value] of Object.entries(left))result["left:"+key]=value;
+      for(const [key,value] of Object.entries(right))result["right:"+key]=value;
+      return result;
+    }
+    cachedFrame(seconds){
+      return this.combine(this.left.cachedFrame(seconds),this.right.cachedFrame(seconds));
+    }
+    async frame(seconds){
+      if(!Number.isFinite(seconds))throw Error("Invalid preview time");
+      if(seconds<0||seconds>=240)return {};
+      const generation=this.generation;
+      const [left,right]=await Promise.all([this.left.frame(seconds),this.right.frame(seconds)]);
+      if(generation!==this.generation||!left||!right)return null;
+      this.split=this.left.points.length;
+      this.points=[...this.left.points,...this.right.points];
+      this.leaves=[...this.left.leaves.map(leaf=>({...leaf,key:"left:"+leaf.key})),
+                   ...this.right.leaves.map(leaf=>({...leaf,key:"right:"+leaf.key}))];
+      this.acts=this.left.acts;this.countdown=this.left.countdown;
+      this.houseTimeline=this.left.houseTimeline;
+      return this.combine(left,right);
+    }
+  }
+  global.SymphonyComparisonAdapter=SymphonyComparisonAdapter;
   global.SymphonyFrameAdapter=SymphonyFrameAdapter;
 })(globalThis);
 }
@@ -931,18 +975,23 @@ class SymphonyPreviewCard extends HTMLElement {
     <style>
     .body{padding:16px;display:grid;gap:12px}.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.roles[hidden]{display:none}
     label{display:grid;gap:3px}select,button,input{font:inherit;min-width:0;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:6px;border-radius:5px}
-    canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
+    canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.comparison[hidden]{display:none}.comparison-view[hidden]{display:none}
+    @media(max-width:600px){.comparison{grid-template-columns:1fr}}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
     </style><div class="body">
     <div class="muted">Browser-only simulation · optional soundtrack · draft choreography · countdown uses mapped LEDs when assigned</div>
     <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
     <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="assessProfile">Assess saved profile</button><button id="archiveProfile">Archive matching maps</button><button id="previewProfile">Preview saved maps</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
     <div class="muted">To reuse a season, load its assignments, change the profile name, then save a new draft. Review and activate only after checking the current mapping.</div>
+    <div class="row"><label>Compare with saved season<input id="compareSeason" placeholder="Christmas_2026"></label><button id="compareProfiles">Compare saved maps</button></div>
     <div id="previewSource" class="muted">Preview source: current maps and assignments</div>
     <div id="seasonAssessment" class="muted" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
     <div class="roles" id="roles"></div>
     <div class="row"><button id="load">Load current maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio><label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
-    <canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas>
+    <div id="previewCanvases" class="comparison" style="grid-template-columns:1fr">
+      <div><div id="primaryCaption" class="muted">Mapped Symphony LEDs</div><canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas></div>
+      <div id="comparisonView" class="comparison-view" hidden><div id="comparisonCaption" class="muted"></div><canvas id="comparisonCanvas" width="900" height="480" aria-label="Comparison season LEDs"></canvas></div>
+    </div>
     <div class="row"><label><span><input id="houseEnabled" type="checkbox" checked> Simulate house lights</span></label><label><span><input id="guestEnabled" type="checkbox"> Simulate Jyggy</span></label></div><div id="doorPreview" aria-label="Layered front door preview" style="display:grid;gap:6px"><div class="muted">Front door glazing · kitchen behind hall · approximate visible glow</div><div style="position:relative;height:100px;border:5px solid #444;border-radius:4px;background:#10131a;overflow:hidden"><div id="kitchenGlow" style="position:absolute;inset:0"></div><div id="hallGlow" style="position:absolute;inset:0"></div><div style="position:absolute;inset:0;display:grid;place-items:center;color:white;text-shadow:0 1px 3px black">Front door glazing</div></div><div id="doorExterior" class="muted"></div></div><div id="housePreview" class="roles" aria-label="Simulated house and car lights"></div><label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
     <label>Jump to scene<select id="acts"></select></label>
     <div id="scene"></div><div id="status" class="muted" role="status"></div>
@@ -962,7 +1011,7 @@ class SymphonyPreviewCard extends HTMLElement {
     this.drawHouse(0);
     this.$("load").onclick=()=>this.load();
     this.$("preflight").onclick=()=>this.preflight();
-    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",assessProfile:"assess",archiveProfile:"archive",previewProfile:"preview",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
+    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",assessProfile:"assess",archiveProfile:"archive",previewProfile:"preview",compareProfiles:"compare",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
       this.$(id).onclick=()=>this.profileAction(action);
     this.$("season").oninput=()=>{this.$("seasonAssessment").textContent="";};
     this.$("save").onclick=()=>this.saveBindings();
@@ -977,6 +1026,10 @@ class SymphonyPreviewCard extends HTMLElement {
   }
   status(s){this.$("status").textContent=s;}
   pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;this.adapter?.clear();this.adapter=null;this.cache.clear();cancelAnimationFrame(this.raf);}
+  clearCanvases(){
+    const main=this.shadowRoot.querySelector("canvas"),second=this.$("comparisonCanvas");
+    for(const canvas of [main,second])if(canvas)canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);
+  }
   finish(seconds=240){
     // Match the soundtrack duration tolerance used by Play, but never describe
     // an unexpectedly truncated file as a completed four-minute rehearsal.
@@ -984,13 +1037,13 @@ class SymphonyPreviewCard extends HTMLElement {
     const elapsed=Number.isFinite(seconds)?Math.max(0,Math.min(240,seconds)):0;
     this.position=complete?3599:Math.floor(elapsed*15+1e-9);
     this.$("seek").value=this.position;this.drawHouse(240);this.pause();
-    const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
+    this.clearCanvases();
     this.$("scene").textContent=complete?"240.0 s · Symphony finished":elapsed.toFixed(1)+" s · Soundtrack ended early";
     if(!complete)this.status("Soundtrack ended before the 240-second score completed. Select the complete four-minute soundtrack.");
   }
   reset(){
     this.pause();this.cache.clear();this.position=0;this.$("seek").value=0;if(this.audioUrl)this.$("soundtrack").currentTime=0;
-    const c=this.shadowRoot.querySelector("canvas");c.getContext("2d").clearRect(0,0,c.width,c.height);
+    this.clearCanvases();
     this.$("scene").textContent="";this.drawHouse(0);
   }
   async preflight(){
@@ -1013,12 +1066,22 @@ class SymphonyPreviewCard extends HTMLElement {
     }catch(e){this.status("Preflight failed: "+(e.message||String(e)));}
     finally{this.profileBusy=false;}
   }
-  setArchiveMode(archive){
+  setArchiveMode(archive,comparison=null){
     this.archivePreview=archive;
+    this.comparisonPreview=comparison;
+    this.comparisonSplit=null;
     const source=this.$("previewSource");
-    if(source)source.textContent=archive
-      ?"Preview source: saved "+archive.name+" · revision "+archive.revision+" · historical maps only"
+    if(source)source.textContent=comparison
+      ?"Preview source: two saved seasons · same timeline and brightness · independently fitted (not a common scale)"
+      :archive?"Preview source: saved "+archive.name+" · revision "+archive.revision+" · historical maps only"
       :"Preview source: current maps and assignments";
+    const label=profile=>profile.name+" · revision "+profile.revision;
+    const first=this.$("primaryCaption"),second=this.$("comparisonCaption");
+    if(first)first.textContent=archive?label(archive):"Mapped Symphony LEDs";
+    if(second)second.textContent=comparison?label(comparison):"";
+    const view=this.$("comparisonView"),canvases=this.$("previewCanvases");
+    if(view)view.hidden=!comparison;
+    if(canvases)canvases.style.gridTemplateColumns=comparison?"":"1fr";
     const rolePanel=this.$("roles");
     if(rolePanel)rolePanel.hidden=!!archive;
     for(const id of ["save","forget","saveProfile","reviewProfile","activateProfile"]){
@@ -1051,6 +1114,7 @@ class SymphonyPreviewCard extends HTMLElement {
     try{
       const type="twinkly_area_state/orchestra_seasons";
       const name=this.$("season").value.trim();
+      const compareName=this.$("compareSeason")?.value?.trim()||"";
       this.$("seasonAssessment").textContent="";
       const data=await this._hass.callWS({type,action:"list"});
       const existing=data.profiles[name];
@@ -1062,6 +1126,17 @@ class SymphonyPreviewCard extends HTMLElement {
         if(!existing)throw Error("Unknown profile");
         const result=await this._hass.callWS({type,action:"archive",name,revision:existing.revision});
         this.status(result.archive_available?"Saved geometry available for "+name+" revision "+result.revision:"Archive unavailable");
+        return;
+      }
+      if(action==="compare"){
+        if(!compareName||name===compareName)throw Error("Select two different saved seasons");
+        const other=data.profiles[compareName];
+        if(!existing?.archive_available||!other?.archive_available)
+          throw Error("Archive both saved seasons before comparing");
+        if(this.$("season").value.trim()!==name||this.$("compareSeason").value.trim()!==compareName)return;
+        this.reset();
+        this.setArchiveMode({name,revision:existing.revision},{name:compareName,revision:other.revision});
+        this.status("Saved seasons selected. Play or seek to compare both on the same timeline.");
         return;
       }
       if(action==="preview"){
@@ -1153,6 +1228,12 @@ class SymphonyPreviewCard extends HTMLElement {
   getAdapter(){
     if(this.adapter)return this.adapter;
     if(typeof globalThis.SymphonyFrameAdapter!=="function")throw Error("Install symphony-frame-adapter.js dashboard resource first");
+    const brightness=Number(this.$("brightness").value)/100;
+    if(this.comparisonPreview){
+      if(typeof globalThis.SymphonyComparisonAdapter!=="function")throw Error("Update the Symphony frame adapter dashboard resource");
+      this.adapter=new globalThis.SymphonyComparisonAdapter(this._hass,this.archivePreview,this.comparisonPreview,brightness);
+      return this.adapter;
+    }
     const bindings={};
     if(!this.archivePreview){
       for(const role of roles){
@@ -1161,7 +1242,7 @@ class SymphonyPreviewCard extends HTMLElement {
         else if(!optional.has(role))throw Error("Assign "+role+" before playback");
       }
     }
-    this.adapter=new globalThis.SymphonyFrameAdapter(this._hass,bindings,Number(this.$("brightness").value)/100,this.archivePreview||null);
+    this.adapter=new globalThis.SymphonyFrameAdapter(this._hass,bindings,brightness,this.archivePreview||null);
     return this.adapter;
   }
   async fetchFrame(index,generation){
@@ -1169,9 +1250,12 @@ class SymphonyPreviewCard extends HTMLElement {
     if(generation!==this.generation||adapter!==this.adapter||!frame)return;
     this.houseTimeline=adapter.houseTimeline;
     this.points=adapter.points;this.acts=adapter.acts||[];this.countdown=adapter.countdown||[];
+    this.comparisonSplit=adapter.split??null;
     this.cacheFrame(index,frame,adapter);
     if(!this.$("acts").options.length)for(const [at,name] of this.acts)this.$("acts").add(new Option(name,at));
-    this.status(adapter.fidelity+" · "+this.points.length+" LEDs");
+    const count=this.comparisonSplit===null?this.points.length+" LEDs":
+      this.comparisonSplit+" / "+(this.points.length-this.comparisonSplit)+" LEDs";
+    this.status(adapter.fidelity+" · "+count);
   }
   cacheFrame(index,frame,adapter){
     this.cache.clear();
@@ -1211,18 +1295,28 @@ class SymphonyPreviewCard extends HTMLElement {
       this.houseTiles[i].tile.title=cap?cap.colour+" colour / "+cap.white+" white / "+cap.unknown+" unknown or unavailable bulbs":"Simulated headlights";
     });
   }
-  draw(index){
-    const frame=this.cache.get(index);if(!frame||!this.points?.length)return;
-    const c=this.shadowRoot.querySelector("canvas"),ctx=c.getContext("2d");
-    const xs=this.points.map(p=>p[0]),ys=this.points.map(p=>p[1]);
+  drawLayout(c,points,frame){
+    if(!c||!points.length)return;
+    const ctx=c.getContext("2d");
+    const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
     const loX=Math.min(...xs),hiX=Math.max(...xs),loY=Math.min(...ys),hiY=Math.max(...ys);
     const scale=Math.min((c.width-24)/Math.max(1e-9,hiX-loX),(c.height-24)/Math.max(1e-9,hiY-loY));
     ctx.fillStyle="#080c13";ctx.fillRect(0,0,c.width,c.height);
-    this.points.forEach((p,i)=>{
+    points.forEach((p,i)=>{
       const r=frame.charCodeAt(i*3),g=frame.charCodeAt(i*3+1),b=frame.charCodeAt(i*3+2);
       ctx.fillStyle=(r||g||b)?`rgb(${r},${g},${b})`:"#20262e";
       ctx.beginPath();ctx.arc(c.width/2+(p[0]-(hiX+loX)/2)*scale,c.height/2-(p[1]-(hiY+loY)/2)*scale,2,0,Math.PI*2);ctx.fill();
     });
+  }
+  draw(index){
+    const frame=this.cache.get(index);if(!frame||!this.points?.length)return;
+    const c=this.shadowRoot.querySelector("canvas");
+    if(this.comparisonPreview){
+      const split=this.comparisonSplit;
+      if(!Number.isInteger(split)||split<1||split>=this.points.length)return;
+      this.drawLayout(c,this.points.slice(0,split),frame.slice(0,split*3));
+      this.drawLayout(this.$("comparisonCanvas"),this.points.slice(split),frame.slice(split*3));
+    }else this.drawLayout(c,this.points,frame);
     const t=index*1000/15;
     this.drawHouse(t/1000);
     const act=[...this.acts].reverse().find(([at])=>at<=t);
@@ -1231,12 +1325,13 @@ class SymphonyPreviewCard extends HTMLElement {
     this.$("seek").value=index;
   }
   async seek(index){
+    if(this.profileBusy)return;
     this.pause();const generation=this.generation;
     try{await this.fetchFrame(index,generation);if(generation===this.generation){this.position=index;if(this.audioUrl)this.$("soundtrack").currentTime=index/15;this.draw(index);}}
     catch(e){if(generation===this.generation)this.status(e.message||String(e));}
   }
   async play(){
-    if(this.running||this.loading)return;
+    if(this.running||this.loading||this.profileBusy)return;
     if(this.position>=3599)this.position=0;
     const generation=this.generation;this.loading=true;
     try{
