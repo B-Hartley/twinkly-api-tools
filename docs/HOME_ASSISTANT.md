@@ -180,6 +180,21 @@ conservative rollback policy remains unchanged; the integration does not
 guess a previous movie or brightness. Controller communication and physical
 playback should still be validated on the installed hardware.
 
+## Diagnosing automatic startup
+
+Display Settings and the per-display `startup` attribute of Display Status
+explain the current startup gate: opt-in state, manual Off, operating hours,
+lux validity, darkness confirmation/dwell, playback ownership, missing movies
+or retry backoff. These are read-only diagnostics, not a command or proof of
+physical mode. "Eligible" still requires the controller's read-only mode
+check. Daylight resume retains its existing movie intent if the sensor is
+unavailable or too bright, including if the reading changes during preflight.
+A confirmed external playback refusal supersedes the pending resume.
+
+Follow the [hardware acceptance checklist](HARDWARE_VALIDATION.md) when
+validating an installed release; offline test results are not a substitute
+for observing the actual LEDs and speaker.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in

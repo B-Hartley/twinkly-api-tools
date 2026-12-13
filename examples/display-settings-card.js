@@ -11,7 +11,8 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     this._hass = hass;
     if (!this.config) return;
     const status = hass.states[this.config.status_entity || "sensor.twinkly_area_manager_display_status"];
-    const display = status?.attributes?.displays?.[this.config.entity];
+    this.entryStatus = status?.attributes;
+    const display = this.entryStatus?.displays?.[this.config.entity];
     this.display = display;
     if (!display) {
       if (!this.dirty) this.shadowRoot.innerHTML = "<ha-card><div style='padding:16px'>Display settings unavailable. Check group entity and integration.</div></ha-card>";
@@ -45,7 +46,31 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     }
     const startup=this.shadowRoot.querySelector(".startup-status");
     if(startup){
-      startup.textContent=!p.auto_start||p.enabled===false?"Automatic startup disabled"
+      const diagnostic=d.startup;
+      const label=diagnostic?.source==="daylight_resume"?"Daylight resume":"Automatic startup";
+      const reasons={
+        unloading:"suspended: integration unload incomplete",
+        profile_invalid:"suspended: saved profile needs attention",
+        disabled:"disabled", rescan_required:"suspended: controller rescan required",
+        external_control:"suspended: controller ownership released",
+        uncertain_state:"suspended: controller state uncertain; resolve or switch off explicitly",
+        reloading:"suspended: integration reloading", maintenance:"suspended: maintenance active",
+        mapping:"suspended: mapping active", show_error:"suspended: show cleanup needs attention",
+        show_busy:"waiting for show to finish", realtime_control:"waiting for realtime control to finish",
+        already_playing:"display already playing", recovery_pending:"waiting for playback recovery",
+        storage_unavailable:"suspended: manual Off storage unavailable",
+        manual_off:"paused today by manual Off", outside_hours:"outside display hours",
+        sensor_unavailable:"waiting: daylight sensor unavailable",
+        too_bright:"waiting: outside light is above the switch-on threshold",
+        daylight_blocked:"waiting for daylight confirmation or minimum off time",
+        confirming_darkness:"confirming darkness ("+Math.ceil((diagnostic?.darkness_remaining_seconds||0)/60)+" min remaining)",
+        retry_wait:"waiting to retry ("+(diagnostic?.retry_seconds||0)+"s)",
+        no_movies:"waiting: no permitted stored movie available",
+        ready_for_preflight:"eligible; waiting for controller mode check"
+      };
+      startup.textContent=diagnostic&&reasons[diagnostic.reason]
+        ?label+": "+reasons[diagnostic.reason]
+        :!p.auto_start||p.enabled===false?"Automatic startup disabled"
         :d.startup_storage_status!=="ok"?"Automatic startup suspended: manual Off storage unavailable"
         :d.manual_off_today?"Automatic startup paused today by manual Off"
         :d.within_display_hours===false?"Automatic startup enabled · outside display hours"
@@ -53,7 +78,10 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     }
     const warning=this.shadowRoot.querySelector(".profile-warning");
     if(warning){
-      warning.textContent=d.profile_status==="storage_unreadable"
+      warning.textContent=this.entryStatus?.unloading
+        ?"Integration unload incomplete. Resolve the cleanup issue and retry reload. "+
+          (this.entryStatus.unload_errors||[]).join(" · ")
+        :d.profile_status==="storage_unreadable"
         ?"Automatic scheduling suspended: profile storage could not be read. Restore the saved profiles and reload before saving."
         :d.profile_status==="invalid"
           ?"Automatic scheduling suspended: saved settings are invalid. Review and save this display's settings to repair them."
