@@ -1793,3 +1793,56 @@ class DaylightShutdownIntentTests(unittest.IsolatedAsyncioTestCase):
         self.blocked = False
         await self.tick_at(105)
         self.front.resume_movie.assert_not_awaited()
+
+
+class DisplayPhaseDispatchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.state = self.scheduler.state(self.key)
+        self.back.native_effect = "Movie: B"
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_enabled=False)
+        self.scheduler.profiles["light.twinkly_conservatory"] = DisplayProfile(
+            daylight_enabled=False, evening_end="23:00")
+
+    async def test_pending_recovery_dispatches_only_recovery_for_front(self):
+        self.front._flourish_recovery = ("Movie: A", 80)
+        self.front.native_effect = None
+        self.front.recover_flourish = AsyncMock(return_value=True)
+        self.front.native_off = AsyncMock()
+        self.front.scheduled_start = AsyncMock()
+        await self.scheduler.tick()
+        self.front.recover_flourish.assert_awaited_once()
+        self.front.native_off.assert_not_awaited()
+        self.front.scheduled_start.assert_not_awaited()
+        self.front.scheduled_movie.assert_not_awaited()
+        self.back.scheduled_movie.assert_awaited_once()
+
+    async def test_cutoff_dispatches_shutdown_without_rotation(self):
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 22)
+        self.front.native_off = AsyncMock(return_value=True)
+        await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once_with(expected_generation=0)
+        self.front.scheduled_movie.assert_not_awaited()
+        self.back.scheduled_movie.assert_awaited_once()
+
+    async def test_suspended_movie_precedes_automatic_start(self):
+        self.front.native_effect = None
+        self.scheduler.profiles[self.key] = DisplayProfile(
+            daylight_enabled=False, auto_start=True)
+        self.scheduler.hold_storage_status = "ok"
+        self.state["daylight_resume"] = ("Movie: A", 0)
+        self.front.resume_movie = AsyncMock(return_value=True)
+        self.front.scheduled_start = AsyncMock()
+        await self.scheduler.tick()
+        self.front.resume_movie.assert_awaited_once()
+        self.front.scheduled_start.assert_not_awaited()
+        self.back.scheduled_movie.assert_awaited_once()
+
+    async def test_show_ownership_change_stops_later_native_rotations(self):
+        async def rotate(*args, **kwargs):
+            self.show.status = "preparing"
+            return False
+        self.front.scheduled_movie.side_effect = rotate
+        await self.scheduler.tick()
+        self.front.scheduled_movie.assert_awaited_once()
+        self.back.scheduled_movie.assert_not_awaited()
