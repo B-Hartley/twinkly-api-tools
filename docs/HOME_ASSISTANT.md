@@ -191,6 +191,13 @@ check. Daylight resume retains its existing movie intent if the sensor is
 unavailable or too bright, including if the reading changes during preflight.
 A confirmed external playback refusal supersedes the pending resume.
 
+The separate per-display `playback` diagnostic reports tracked native,
+realtime or flourish output, uncertain state, released ownership or no
+tracked playback. It shows pending shutdown/restoration/resume work and
+retry delay separately from startup eligibility. A paused restoration is
+labelled explicitly. These are local integration observations, not proof
+that every controller or LED is displaying the intended output.
+
 Follow the [hardware acceptance checklist](HARDWARE_VALIDATION.md) when
 validating an installed release; offline test results are not a substitute
 for observing the actual LEDs and speaker.
