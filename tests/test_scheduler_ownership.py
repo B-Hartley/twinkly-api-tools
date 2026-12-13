@@ -600,3 +600,42 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         controller.native_level.assert_not_awaited()
         controller.mode.assert_not_awaited()
         self.assertIs(controller._flourish_recovery, pending)
+
+
+    async def test_active_flourish_end_crosses_cutoff_while_queued(self):
+        controller = self.make_group()
+        controller.active = True
+        token = object()
+        render = controller.flourish_render = (token, "Grand illumination", [], [], 0, 30, 255, ("Movie: A", 80))
+        scheduler, state = self.make_scheduler(controller)
+        state.update(custom=token, custom_end=100, until=100, custom_previous_level=80)
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            async with controller.lock:
+                tick = await self.queue(scheduler.tick())
+                scheduler.now = lambda: datetime(2026, 12, 12, 22)
+            await tick
+        self.assertIs(controller.flourish_render, render)
+        self.assertIs(state["custom"], token)
+        controller.validate_member.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        controller.native_level.assert_not_awaited()
+
+    async def test_active_flourish_end_crosses_cutoff_in_master_preflight(self):
+        controller = self.make_group()
+        controller.active = True
+        token = object()
+        pending = ("Movie: A", 80)
+        controller.flourish_render = (token, "Grand illumination", [], [], 0, 30, 255, pending)
+        scheduler, state = self.make_scheduler(controller)
+        state.update(custom=token, custom_end=100, until=100, custom_previous_level=80)
+        async def preflight(member):
+            scheduler.now = lambda: datetime(2026, 12, 12, 22)
+        controller.validate_member.side_effect = preflight
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            await scheduler.tick()
+        self.assertIsNone(controller.flourish_render)
+        self.assertIs(controller._flourish_recovery, pending)
+        self.assertFalse(controller.active)
+        self.assertEqual(state["mode"], "recovering")
+        controller.mode.assert_not_awaited()
+        controller.native_level.assert_not_awaited()

@@ -499,12 +499,18 @@ class DisplayScheduler:
         if not movie:
             state.update(mode="waiting_movies", retry_at=clock+60)
             return True
-        requested_day = self.now().date()
+        requested_time = self.now()
+        requested_day = requested_time.date()
+        level = round(p.brightness(requested_time)*255/100)
+
         def still_requested():
-            return self.now().date() == requested_day and self.startup_requested(key, revision)
+            current = self.now()
+            return (current.date() == requested_day
+                    and round(p.brightness(current)*255/100) == level
+                    and self.startup_requested(key, revision))
         try:
             applied = await group.scheduled_start(
-                movie, round(p.brightness(self.now())*255/100),
+                movie, level,
                 expected_generation=generation,
                 still_requested=still_requested)
         except Exception as exc:
@@ -686,7 +692,26 @@ class DisplayScheduler:
                         in_hours = p.permits_display(now)
                         blocked = self.daylight_blocked(key)
                         outside_hours = p.enabled and not in_hours
-                        level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
+                        override_deadline = state["override"]
+                        overridden = clock < override_deadline
+                        level = state["custom_previous_level"] if overridden else round(p.brightness(now)*255/100)
+                        restore_day = now.date()
+
+                        def restore_requested():
+                            # The wire method consumes its render token before
+                            # master validation; do not require that render to
+                            # remain present during the restoration preflight.
+                            current = self.now()
+                            return (state.get("manual_revision", 0) == revision
+                                    and state.get("custom") is token
+                                    and group.control_generation() == generation
+                                    and self.idle() and current.date() == restore_day
+                                    and (not p.enabled or p.permits_display(current))
+                                    and not self.daylight_blocked(key)
+                                    and state["override"] == override_deadline
+                                    and (monotonic() < override_deadline) == overridden
+                                    and (overridden or round(p.brightness(current)*255/100) == level))
+
                         shut_down = blocked or outside_hours
                         if shut_down:
                             state["recovery_shutdown"] = True
@@ -698,7 +723,8 @@ class DisplayScheduler:
                                                                  still_requested=still_owns_flourish)
                             else:
                                 ended = await group.end_flourish(token, level, restore=True,
-                                                                 still_requested=still_owns_flourish)
+                                                                 still_requested=still_owns_flourish,
+                                                                 restore_requested=restore_requested)
                         except Exception as exc:
                             _LOGGER.exception("Custom flourish cleanup failed for %s", key)
                             if state.get("manual_revision", 0) == revision:
@@ -709,10 +735,17 @@ class DisplayScheduler:
                             continue
                         state.pop("recovery_shutdown", None)
                         if ended is False:
-                            # An explicit command superseded the token while
-                            # cleanup was waiting for the controller lock.
+                            if still_owns_flourish():
+                                # The controller has not consumed this token.
+                                # Re-evaluate its cleanup on the next tick.
+                                continue
                             state.pop("daylight_resume", None)
                             state.update(custom=None, until=0, next=0)
+                            if getattr(group, "_flourish_recovery", None):
+                                # The stream was detached but playback was
+                                # not restored. The pending recovery branch
+                                # now owns the next safe decision.
+                                state["mode"] = "recovering"
                             continue
                         state.update(custom=None, next=clock+p.flourish_movie_seconds,
                                      mode="daylight" if blocked and in_hours else "off" if shut_down else "normal")
@@ -774,13 +807,16 @@ class DisplayScheduler:
                             # Keep ownership of the suspended movie; an invalid
                             # lux sample must neither restart it nor discard it.
                             continue
+                        level = round(p.brightness(now)*255/100)
+
                         def resume_requested():
                             current = self.now()
                             return (state.get("daylight_resume") is resume
                                     and current.date() == today and p.permits_display(current)
+                                    and round(p.brightness(current)*255/100) == level
                                     and self.daylight_resume_ready(key))
                         try:
-                            applied = await group.resume_movie(movie, round(p.brightness(now)*255/100),
+                            applied = await group.resume_movie(movie, level,
                                                                expected_generation=suspended_generation,
                                                                still_requested=resume_requested)
                         except Exception:
@@ -799,7 +835,7 @@ class DisplayScheduler:
                             continue
                         state.pop("daylight_resume", None)
                         if applied:
-                            state.update(mode="normal", next=clock+p.movie_seconds)
+                            state.update(mode="normal", next=monotonic()+p.movie_seconds)
                         continue
                     state.pop("daylight_resume", None)
                 if (not group.native_effect and not group.active and not group.error

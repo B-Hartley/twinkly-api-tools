@@ -626,16 +626,19 @@ class Group:
             finally:
                 self._flourish_resilience = previous_resilience
 
-    async def end_flourish(self, token, brightness, restore=True, *, retry_off=False, still_requested=None):
+    async def end_flourish(self, token, brightness, restore=True, *, retry_off=False,
+                           still_requested=None, restore_requested=None):
         async with self.lock:
             render = getattr(self, "flourish_render", None)
             if (not render or render[0] is not token
-                    or (still_requested is not None and not still_requested())):
+                    or (still_requested is not None and not still_requested())
+                    or (restore and restore_requested is not None and not restore_requested())):
                 return False
             self.flourish_render = None
             if restore:
                 self._flourish_recovery = render[-1]
-                await self._restore_flourish_locked(brightness)
+                return await self._restore_flourish_locked(
+                    brightness, still_requested=restore_requested)
             elif self.active or self.error:
                 try:
                     await self.finish_idle()

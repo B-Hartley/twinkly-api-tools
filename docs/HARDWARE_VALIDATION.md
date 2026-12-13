@@ -59,7 +59,12 @@ affected controller, error, retry delay, ownership and eventual outcome.
 A pending flourish restoration must not restart native playback if the
 display cutoff, daylight block or a newer manual command supersedes it
 during read-only validation. Preserve its pending cleanup until the next
-valid decision. Never replace/unplug a controller during a performance. Test a routine
+valid decision. The same checks apply to the first restoration attempt
+when an active flourish ends. If deferred before its stream is detached,
+keep its cleanup token; if deferred during master validation, keep the
+pending native recovery. Automatic start and daylight resume re-evaluate
+brightness if a ramp changes during preflight.
+Never replace/unplug a controller during a performance. Test a routine
 reload with ordinary native playback, then check discovery, logs and
 scheduled control. A healthy native movie should not be stopped by group
 teardown alone; an owned show may have its own cleanup. If unload is refused,

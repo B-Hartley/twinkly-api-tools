@@ -298,7 +298,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.state(self.key).update(custom=token,custom_end=200,until=200,custom_previous_level=80)
         with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
             await self.scheduler.tick()
-        self.front.end_flourish.assert_awaited_once_with(token,191,restore=True,still_requested=ANY)
+        self.front.end_flourish.assert_awaited_once_with(token,191,restore=True,still_requested=ANY,restore_requested=ANY)
 
     async def test_cancelled_house_worker_does_not_cancel_scheduler(self):
         self.scheduler.house_task = asyncio.create_task(asyncio.sleep(100))
@@ -333,7 +333,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.back.native_effect = "Movie: A"
         with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
             await self.scheduler.tick()
-        self.front.end_flourish.assert_awaited_once_with(token,191,restore=True,still_requested=ANY)
+        self.front.end_flourish.assert_awaited_once_with(token,191,restore=True,still_requested=ANY,restore_requested=ANY)
         self.back.scheduled_movie.assert_awaited_once()
 
     async def test_recovery_shutdown_retries_and_finishes_before_resume(self):
@@ -1607,3 +1607,107 @@ class PendingFlourishIntentTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.assertEqual(self.state["override"], 0)
         self.assertIs(self.front._flourish_recovery, self.pending)
+
+
+class ActiveFlourishEndIntentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        RecoveryIntentTests.setUp(self)
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_enabled=False)
+        # The fixture represents an expired flourish. Use an absolute zero
+        # deadline, not a value dependent on the runner's monotonic uptime.
+        self.state.update(custom_end=0, until=0)
+
+    async def test_deferred_end_before_controller_lock_keeps_active_token(self):
+        async def end(token, level, *, restore, still_requested, restore_requested):
+            self.assertTrue(restore)
+            self.assertTrue(still_requested())
+            self.assertTrue(restore_requested())
+            self.scheduler.now = lambda: datetime(2026, 12, 3, 22)
+            self.assertFalse(restore_requested())
+            return False
+        self.front.end_flourish.side_effect = end
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            await self.scheduler.tick()
+        self.assertIs(self.state["custom"], self.token)
+        self.front.end_flourish.side_effect = None
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=105):
+            await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_with(
+            self.token, 64, restore=False, retry_off=True, still_requested=ANY)
+
+    async def test_deferred_end_after_detach_keeps_pending_recovery(self):
+        pending = self.front.flourish_render[-1]
+        async def end(token, level, *, restore, still_requested, restore_requested):
+            self.front.flourish_render = None
+            self.front.active = False
+            self.front._flourish_recovery = pending
+            self.scheduler.now = lambda: datetime(2026, 12, 3, 22)
+            self.assertFalse(restore_requested())
+            return False
+        self.front.end_flourish.side_effect = end
+        self.front.native_off = AsyncMock(return_value=True)
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            await self.scheduler.tick()
+        self.assertIsNone(self.state["custom"])
+        self.assertEqual(self.state["mode"], "recovering")
+        self.assertIs(self.front._flourish_recovery, pending)
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=105):
+            await self.scheduler.tick()
+        self.front.native_off.assert_awaited_once_with(expected_recovery=pending)
+
+    async def test_override_clear_during_end_invalidates_old_level(self):
+        self.scheduler.manual(self.key, brightness=True)
+        async def end(token, level, *, restore, still_requested, restore_requested):
+            self.assertEqual(level, 80)
+            self.assertTrue(restore_requested())
+            await self.scheduler.clear_brightness_override(
+                types.SimpleNamespace(data={"entity_id": self.key}))
+            self.assertFalse(restore_requested())
+            return False
+        self.front.end_flourish.side_effect = end
+        await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once()
+        self.assertIs(self.state["custom"], self.token)
+        self.assertEqual(self.state["override"], 0)
+
+    async def test_manual_off_invalidates_restore_after_token_consumed(self):
+        async def end(token, level, *, restore, still_requested, restore_requested):
+            self.front.flourish_render = None
+            self.assertTrue(restore_requested())
+            self.scheduler.manual(self.key, off=True)
+            self.assertFalse(restore_requested())
+            return False
+        self.front.end_flourish.side_effect = end
+        await self.scheduler.tick()
+        self.front.end_flourish.assert_awaited_once()
+        self.assertEqual(self.state["mode"], "off")
+        self.assertNotIn("custom", self.state)
+
+
+class StartupBrightnessBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        AutomaticStartupTests.setUp(self)
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 6)
+
+    async def test_startup_rechecks_brightness_after_preflight(self):
+        async def start(movie, level, *, expected_generation, still_requested):
+            self.assertTrue(still_requested())
+            self.scheduler.now = lambda: datetime(2026, 12, 3, 6, 15)
+            self.assertFalse(still_requested())
+            return False
+        self.front.scheduled_start.side_effect = start
+        await self.scheduler.tick()
+        self.assertNotEqual(self.state["mode"], "normal")
+        self.assertEqual(self.state.get("retry_at", 0), 0)
+
+    async def test_daylight_resume_rechecks_brightness_after_preflight(self):
+        self.state["daylight_resume"] = ("Movie: A", 0)
+        async def resume(movie, level, *, expected_generation, still_requested):
+            self.assertTrue(still_requested())
+            self.scheduler.now = lambda: datetime(2026, 12, 3, 6, 15)
+            self.assertFalse(still_requested())
+            return False
+        self.front.resume_movie = AsyncMock(side_effect=resume)
+        await self.scheduler.tick()
+        self.assertEqual(self.state["daylight_resume"], ("Movie: A", 0))
+        self.front.scheduled_start.assert_not_awaited()
