@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from test_display_scheduler import DisplayScheduler, PACKAGE
 from test_stream_shutdown import group, source
+from _display_scheduler_test.recovery_policy import eligible
 
 
 class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
@@ -225,6 +226,57 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["next"],77)
         self.assertEqual(state["communication_failures"],2)
         controller.mode.assert_not_awaited()
+
+    async def test_authentication_and_malformed_failures_do_not_authorize_reload(self):
+        for message in ("HTTP 401", "HTTP 403", "Device code 1101",
+                        "Incomplete or malformed controller JSON"):
+            with self.subTest(error=message):
+                controller = self.make_group("Movie: A")
+                scheduler, state = self.make_scheduler(controller)
+                error_type = (RuntimeError if "malformed" in message
+                              else controller.AuthenticationRejected)
+                controller.validate.side_effect = error_type(f"A: /xled/v1/led/mode: {message}")
+                for clock in (100, 400, 700):
+                    with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock), \
+                            self.assertLogs(level="ERROR"):
+                        await scheduler.tick()
+                self.assertEqual(controller.native_effect, "Movie: A")
+                self.assertFalse(controller.error)
+                self.assertEqual(state["communication_failures"], 3)
+                self.assertEqual(state["retry_at"], 760)
+                self.assertNotIn("transport_failure_since", state)
+                self.assertFalse(eligible(scheduler.ctx, scheduler, 700, 10000, None))
+
+    async def test_persistent_transport_failures_still_authorize_reload(self):
+        controller = self.make_group("Movie: A")
+        scheduler, state = self.make_scheduler(controller)
+        controller.validate.side_effect = TimeoutError("controller timed out")
+        for clock in (100, 400, 700):
+            with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock), \
+                    self.assertLogs(level="ERROR"):
+                await scheduler.tick()
+        self.assertEqual(controller.native_effect, "Movie: A")
+        self.assertFalse(controller.error)
+        self.assertEqual(state["communication_failures"], 3)
+        self.assertEqual(state["transport_failure_since"], 100)
+        self.assertFalse(eligible(scheduler.ctx, scheduler, 699, 10000, None))
+        self.assertTrue(eligible(scheduler.ctx, scheduler, 700, 10000, None))
+
+    async def test_non_transport_failure_restarts_continuous_transport_timer(self):
+        controller = self.make_group("Movie: A")
+        scheduler, state = self.make_scheduler(controller)
+        controller.validate.side_effect = [TimeoutError("controller timed out"),
+            controller.AuthenticationRejected("A: /xled/v1/led/mode: HTTP 401"),
+            TimeoutError("controller timed out")]
+        for clock, expected_since in ((100, 100), (400, None), (700, 700)):
+            with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock), \
+                    self.assertLogs(level="ERROR"):
+                await scheduler.tick()
+            self.assertEqual(state.get("transport_failure_since"), expected_since)
+        self.assertEqual(state["communication_failures"], 3)
+        self.assertEqual(state["retry_at"], 760)
+        self.assertFalse(eligible(scheduler.ctx, scheduler, 700, 10000, None))
+        self.assertFalse(eligible(scheduler.ctx, scheduler, 1299, 10000, None))
 
     async def test_failed_resume_retries_its_own_generation_after_backoff(self):
         controller=self.make_group()

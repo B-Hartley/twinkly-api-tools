@@ -1099,7 +1099,10 @@ class DisplayScheduler:
 
     @staticmethod
     def record_failure(group, state, exc):
-        if communication_error(exc) or getattr(group, "_transient_transport", lambda _: False)(exc):
+        # Batch fallback also includes authentication and malformed responses.
+        # Only the group's transport classification may authorize a reload.
+        transport_error = getattr(group, "_transient_transport", communication_error)
+        if transport_error(exc):
             state.setdefault("transport_failure_since", monotonic())
         else:
             state.pop("transport_failure_since", None)
