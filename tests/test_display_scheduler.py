@@ -1711,3 +1711,85 @@ class StartupBrightnessBoundaryTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.assertEqual(self.state["daylight_resume"], ("Movie: A", 0))
         self.front.scheduled_start.assert_not_awaited()
+
+
+class DaylightShutdownIntentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.state = self.scheduler.state(self.key)
+        self.scheduler.hass = types.SimpleNamespace(
+            states={"sensor.drive_illuminance": types.SimpleNamespace(state="0")})
+        self.front.resume_movie = AsyncMock(return_value=True)
+        self.front.native_off = AsyncMock(side_effect=self.off)
+        self.attempts = 0
+        self.blocked = True
+
+    async def off(self, **kwargs):
+        self.attempts += 1
+        if self.attempts == 1:
+            raise RuntimeError("TimeoutError")
+        self.front.native_effect = None
+        return True
+
+    async def tick_at(self, clock):
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock):
+            with patch.object(self.scheduler, "daylight_blocked",
+                              side_effect=lambda key: key == self.key and self.blocked):
+                await self.scheduler.tick()
+
+    async def test_darkness_during_backoff_finishes_shutdown_before_resume(self):
+        with self.assertLogs(level="ERROR"):
+            await self.tick_at(100)
+        self.assertEqual(self.state["daylight_shutdown_generation"], 0)
+        self.assertEqual(self.state["mode"], "shutdown_pending")
+        self.blocked = False
+        await self.tick_at(114)
+        self.front.native_off.assert_awaited_once()
+        await self.tick_at(115)
+        self.assertEqual(self.front.native_off.await_count, 2)
+        self.assertNotIn("daylight_shutdown_generation", self.state)
+        self.front.resume_movie.assert_not_awaited()
+        self.front.scheduled_movie.assert_not_awaited()
+        await self.tick_at(120)
+        self.front.resume_movie.assert_awaited_once()
+
+    async def test_daylight_shutdown_crossing_new_day_never_recreates_resume(self):
+        with self.assertLogs(level="ERROR"):
+            await self.tick_at(100)
+        self.scheduler.now = lambda: datetime(2026, 12, 4, 18)
+        await self.tick_at(115)
+        self.assertEqual(self.front.native_off.await_count, 2)
+        self.assertNotIn("daylight_resume", self.state)
+        self.blocked = False
+        await self.tick_at(120)
+        self.front.resume_movie.assert_not_awaited()
+
+    async def test_generation_change_invalidates_old_shutdown(self):
+        with self.assertLogs(level="ERROR"):
+            await self.tick_at(100)
+        self.blocked = False
+        self.front.control_generation.return_value = 1
+        await self.tick_at(115)
+        self.front.native_off.assert_awaited_once()
+        self.assertNotIn("daylight_shutdown_generation", self.state)
+        self.assertNotIn("daylight_resume", self.state)
+
+    async def test_manual_command_cancels_pending_daylight_transition(self):
+        with self.assertLogs(level="ERROR"):
+            await self.tick_at(100)
+        self.scheduler.manual(self.key, brightness=True)
+        self.blocked = False
+        await self.tick_at(115)
+        self.front.native_off.assert_awaited_once()
+        self.assertNotIn("daylight_shutdown_generation", self.state)
+        self.assertNotIn("daylight_resume", self.state)
+
+    async def test_manual_off_hold_does_not_grant_daylight_resume(self):
+        self.scheduler.manual_holds[self.key] = "2026-12-03"
+        self.attempts = 1
+        await self.tick_at(100)
+        self.front.native_off.assert_awaited_once()
+        self.assertNotIn("daylight_resume", self.state)
+        self.blocked = False
+        await self.tick_at(105)
+        self.front.resume_movie.assert_not_awaited()

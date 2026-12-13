@@ -240,6 +240,7 @@ class DisplayScheduler:
                 state["next"] = 0
             if not profile.enabled:
                 state.pop("window_shutdown_generation", None)
+                state.pop("daylight_shutdown_generation", None)
                 state.pop("daylight_resume", None)
                 state.pop("requested_flourish", None)
                 state.pop("flourish_intent", None)
@@ -251,8 +252,9 @@ class DisplayScheduler:
             raise ValueError("Integration is unloading; try again afterwards")
         state = self.state(key)
         revision = state["manual_revision"] = state.get("manual_revision", 0) + 1
-        # Any explicit aggregate command supersedes a queued daylight resume.
+        # Any explicit aggregate command supersedes a queued daylight transition.
         state.pop("daylight_resume", None)
+        state.pop("daylight_shutdown_generation", None)
         if off:
             if self.hold_store is not None:
                 self.manual_holds[key] = self.now().date().isoformat()
@@ -404,7 +406,8 @@ class DisplayScheduler:
 
     def daylight_resume_ready(self, key, blocked=None):
         """Never wake a suspended display based on a missing or bright reading."""
-        if not self.idle() or self.ctx["show"].status == "error":
+        if (not self.idle() or self.ctx["show"].status == "error"
+                or self.manual_hold_active(key)):
             return False
         p = self.profile(key)
         if not p.daylight_enabled:
@@ -558,7 +561,7 @@ class DisplayScheduler:
                     # Group has relinquished physical ownership. No automatic
                     # action, including cleanup, may address stale hardware.
                     for field in ("daylight_resume", "window_shutdown_generation",
-                                  "recovery_shutdown", "custom", "custom_end",
+                                  "daylight_shutdown_generation", "recovery_shutdown", "custom", "custom_end",
                                   "custom_previous_level", "flourish_intent",
                                   "requested_flourish", "transport_failure_since",
                                   "startup_dark_since"):
@@ -591,6 +594,16 @@ class DisplayScheduler:
                              or group.active or not group.native_effect)):
                     state.pop("window_shutdown_generation", None)
                     shutdown_generation = None
+                daylight_generation = state.get("daylight_shutdown_generation")
+                if (daylight_generation is not None
+                        and (daylight_generation != generation or not p.enabled
+                             or group.active or not group.native_effect)):
+                    state.pop("daylight_shutdown_generation", None)
+                    state.pop("daylight_resume", None)
+                    daylight_generation = None
+                manual_hold = self.manual_hold_active(key, now)
+                if manual_hold:
+                    state.pop("daylight_resume", None)
                 if not in_hours:
                     # A blocked or unavailable display must not retain a
                     # daylight resume across the overnight boundary.
@@ -611,7 +624,8 @@ class DisplayScheduler:
                     if blocked or not in_hours or state.get("recovery_shutdown"):
                         # Once an off transition starts, finish it even if the
                         # daylight signal changes while a controller is offline.
-                        if not state.get("recovery_shutdown") and blocked and in_hours and p.enabled:
+                        if (not state.get("recovery_shutdown") and blocked and in_hours
+                                and p.enabled and not manual_hold):
                             state["daylight_resume"] = (pending[0], generation)
                         if not in_hours or not p.enabled:
                             state.pop("daylight_resume", None)
@@ -715,7 +729,7 @@ class DisplayScheduler:
                         shut_down = blocked or outside_hours
                         if shut_down:
                             state["recovery_shutdown"] = True
-                            if blocked and in_hours:
+                            if blocked and in_hours and not self.manual_hold_active(key, now):
                                 state["daylight_resume"] = (render[-1][0], generation)
                         try:
                             if shut_down:
@@ -759,30 +773,35 @@ class DisplayScheduler:
                         state["mode"] = "flourish"
                     continue
                 if (p.enabled and group.native_effect and not group.active
-                        and (blocked or outside_hours or shutdown_generation is not None)):
-                    # An operating-hours shutdown never authorizes automatic
-                    # restart. Once requested, retry the same owned generation
-                    # even if the controller remains offline until morning.
+                        and (blocked or outside_hours or shutdown_generation is not None
+                             or daylight_generation is not None)):
+                    # A failed off write is uncertain. Finish the same owned
+                    # transition even if the lux signal changes during backoff.
+                    # A nightly cutoff never grants permission to resume.
                     window_shutdown = outside_hours or shutdown_generation is not None
                     if window_shutdown:
                         state["window_shutdown_generation"] = generation
+                        state.pop("daylight_shutdown_generation", None)
                         state.pop("daylight_resume", None)
+                    elif daylight_generation is None:
+                        state["daylight_shutdown_generation"] = generation
+                        if not manual_hold:
+                            state["daylight_resume"] = (group.native_effect, generation)
                     if clock < state.get("retry_at", 0):
+                        state["mode"] = "shutdown_pending"
                         continue
-                    if not window_shutdown:
-                        state["daylight_resume"] = (group.native_effect, generation)
                     try:
                         applied = await group.native_off(expected_generation=generation)
                     except Exception as exc:
                         _LOGGER.exception("Scheduled display shutdown failed for %s", key)
                         if state.get("manual_revision", 0) == revision:
-                            if window_shutdown and state.get("window_shutdown_generation") == generation:
-                                state["mode"] = "shutdown_pending"
+                            state["mode"] = "shutdown_pending"
                             self.record_failure(group, state, exc)
                         continue
                     if state.get("manual_revision", 0) != revision:
                         continue
                     state.pop("window_shutdown_generation", None)
+                    state.pop("daylight_shutdown_generation", None)
                     if applied is False:
                         state.pop("daylight_resume", None)
                         continue
