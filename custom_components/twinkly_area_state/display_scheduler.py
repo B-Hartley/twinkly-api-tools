@@ -1,7 +1,7 @@
 """Manage native movies without taking ownership of off or realtime groups."""
 import asyncio
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from math import ceil, isfinite
 from time import monotonic
@@ -13,6 +13,22 @@ from .flourish_library import DURATIONS, PALETTES, choose, zones_for
 
 _LOGGER = logging.getLogger(__name__)
 BUSY = {"preparing", "ready", "starting", "running", "stopping"}
+
+
+@dataclass(frozen=True)
+class _DisplayTick:
+    """One display's decision context; state and group remain live references."""
+    key: str
+    group: object
+    profile: DisplayProfile
+    state: dict
+    now: datetime
+    clock: float
+    generation: int
+    revision: int
+    blocked: bool
+    in_hours: bool
+    manual_hold: bool
 
 
 class DisplayScheduler:
@@ -549,420 +565,475 @@ class DisplayScheduler:
                     or (self.house_task is None and self.house_controller is not None)):
                 await self._try_stop_house_flourish()
             for key, group in self.groups():
-                # A slow preceding display must not carry an outdated wall-clock
-                # decision across the next display's end time.
-                now, clock = self.now(), monotonic()
-                p, state = self.profile(key), self.state(key)
-                generation = group.control_generation()
-                revision = state.get("manual_revision", 0)
-                topology_changed = getattr(group, "_stream_topology_changed", None)
-                released = getattr(group, "_stream_release_reason", None)
-                if topology_changed or released:
-                    # Group has relinquished physical ownership. No automatic
-                    # action, including cleanup, may address stale hardware.
-                    for field in ("daylight_resume", "window_shutdown_generation",
-                                  "daylight_shutdown_generation", "recovery_shutdown", "custom", "custom_end",
-                                  "custom_previous_level", "flourish_intent",
-                                  "requested_flourish", "transport_failure_since",
-                                  "startup_dark_since"):
-                        state.pop(field, None)
-                    state.update(mode="rescan_required" if topology_changed else "external_control",
-                                 until=0, next=0, override=0, retry_at=0)
-                    if key == "light.twinkly_front":
-                        await self._try_stop_house_flourish()
-                    continue
-                in_hours = p.permits_display(now)
-                today = now.date()
-                if state.get("schedule_date", today) != today:
-                    # Never carry yesterday's daylight-resume or flourish request
-                    # into a different day's schedule, even after a paused tick.
-                    state.pop("daylight_resume", None)
-                    state.pop("flourish_intent", None)
-                    state.pop("requested_flourish", None)
-                    state["until"] = 0
-                state["schedule_date"] = today
-                blocked = self.daylight_blocked(key)
-                if p.enabled and p.auto_start:
-                    self.startup_dark_ready(key, clock, blocked)
-                else:
-                    # Do not credit time when automatic startup was disabled.
-                    state.pop("startup_dark_since", None)
-                outside_hours = p.enabled and not in_hours
-                shutdown_generation = state.get("window_shutdown_generation")
-                if (shutdown_generation is not None
-                        and (shutdown_generation != generation or not p.enabled
-                             or group.active or not group.native_effect)):
-                    state.pop("window_shutdown_generation", None)
-                    shutdown_generation = None
-                daylight_generation = state.get("daylight_shutdown_generation")
-                if (daylight_generation is not None
-                        and (daylight_generation != generation or not p.enabled
-                             or group.active or not group.native_effect)):
-                    state.pop("daylight_shutdown_generation", None)
-                    state.pop("daylight_resume", None)
-                    daylight_generation = None
-                manual_hold = self.manual_hold_active(key, now)
-                if manual_hold:
-                    state.pop("daylight_resume", None)
-                if not in_hours:
-                    # A blocked or unavailable display must not retain a
-                    # daylight resume across the overnight boundary.
-                    state.pop("daylight_resume", None)
-                    state.pop("requested_flourish", None)
-                    state.pop("flourish_intent", None)
-                    state["until"] = 0
-                render = getattr(group, "flourish_render", None)
-                pending = getattr(group, "_flourish_recovery", None)
-                if pending:
-                    state.update(custom=None, until=0, mode="recovering")
-                    if not p.enabled and not state.get("recovery_shutdown"):
-                        # Disabled means no new physical writes. Keep the
-                        # exact pending intent until explicitly superseded or
-                        # scheduling is re-enabled, rather than losing it.
-                        state["mode"] = "recovery_paused"
-                        continue
-                    if blocked or not in_hours or state.get("recovery_shutdown"):
-                        # Once an off transition starts, finish it even if the
-                        # daylight signal changes while a controller is offline.
-                        if (not state.get("recovery_shutdown") and blocked and in_hours
-                                and p.enabled and not manual_hold):
-                            state["daylight_resume"] = (pending[0], generation)
-                        if not in_hours or not p.enabled:
-                            state.pop("daylight_resume", None)
-                        state["recovery_shutdown"] = True
-                        if clock < state.get("retry_at", 0):
-                            continue
-                        try:
-                            applied = await group.native_off(expected_recovery=pending)
-                        except Exception as exc:
-                            _LOGGER.exception("Could not switch off recovering display %s", key)
-                            if state.get("manual_revision", 0) == revision:
-                                self.record_failure(group, state, exc)
-                            continue
-                        if state.get("manual_revision", 0) != revision:
-                            continue
-                        state.pop("recovery_shutdown", None)
-                        state.pop("transport_failure_since", None)
-                        if applied is False:
-                            state.pop("daylight_resume", None)
-                        elif state.get("daylight_resume"):
-                            state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
-                        state.update(mode="daylight" if blocked and in_hours else "off", next=0,
-                                     communication_failures=0, retry_at=0)
-                        if not in_hours:
-                            state["override"] = 0
-                        continue
-                    if clock < state.get("retry_at", 0):
-                        continue
-                    override_deadline = state["override"]
-                    overridden = clock < override_deadline
-                    level = pending[1] if overridden else round(p.brightness(now)*255/100)
-
-                    def recovery_requested():
-                        current = self.now()
-                        return (state.get("manual_revision", 0) == revision
-                                and getattr(group, "_flourish_recovery", None) is pending
-                                and not state.get("recovery_shutdown")
-                                and self.idle() and current.date() == today
-                                and p.permits_display(current)
-                                and not self.daylight_blocked(key)
-                                and state["override"] == override_deadline
-                                and (monotonic() < override_deadline) == overridden
-                                and (overridden or round(p.brightness(current)*255/100) == level))
-
-                    try:
-                        applied = await group.recover_flourish(level, expected_recovery=pending,
-                                                               still_requested=recovery_requested)
-                    except Exception as exc:
-                        _LOGGER.exception("Native movie recovery failed for %s", key)
-                        if state.get("manual_revision", 0) == revision:
-                            self.record_failure(group, state, exc)
-                    else:
-                        if applied is False or state.get("manual_revision", 0) != revision:
-                            continue
-                        state.pop("transport_failure_since", None)
-                        state.update(mode="normal", next=monotonic()+p.movie_seconds,
-                                     communication_failures=0, retry_at=0)
-                    continue
-                state.pop("recovery_shutdown", None)
-                token = state.get("custom")
-                if token is not None:
-                    if not render or render[0] is not token:
-                        state.update(custom=None, until=0, next=0)
-                        continue
-                    if blocked or outside_hours or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
-                        def still_owns_flourish():
-                            return (state.get("manual_revision", 0) == revision
-                                    and state.get("custom") is token
-                                    and group.control_generation() == generation
-                                    and getattr(group, "flourish_render", None) is render)
-                        if key == "light.twinkly_front":
-                            await self._try_stop_house_flourish()
-                        # House restoration can take time. A manual command may
-                        # have replaced the token, or the display may have closed.
-                        if not still_owns_flourish():
-                            continue
-                        now, clock = self.now(), monotonic()
-                        in_hours = p.permits_display(now)
-                        blocked = self.daylight_blocked(key)
-                        outside_hours = p.enabled and not in_hours
-                        override_deadline = state["override"]
-                        overridden = clock < override_deadline
-                        level = state["custom_previous_level"] if overridden else round(p.brightness(now)*255/100)
-                        restore_day = now.date()
-
-                        def restore_requested():
-                            # The wire method consumes its render token before
-                            # master validation; do not require that render to
-                            # remain present during the restoration preflight.
-                            current = self.now()
-                            return (state.get("manual_revision", 0) == revision
-                                    and state.get("custom") is token
-                                    and group.control_generation() == generation
-                                    and self.idle() and current.date() == restore_day
-                                    and (not p.enabled or p.permits_display(current))
-                                    and not self.daylight_blocked(key)
-                                    and state["override"] == override_deadline
-                                    and (monotonic() < override_deadline) == overridden
-                                    and (overridden or round(p.brightness(current)*255/100) == level))
-
-                        shut_down = blocked or outside_hours
-                        if shut_down:
-                            state["recovery_shutdown"] = True
-                            if blocked and in_hours and not self.manual_hold_active(key, now):
-                                state["daylight_resume"] = (render[-1][0], generation)
-                        try:
-                            if shut_down:
-                                ended = await group.end_flourish(token, level, restore=False, retry_off=True,
-                                                                 still_requested=still_owns_flourish)
-                            else:
-                                ended = await group.end_flourish(token, level, restore=True,
-                                                                 still_requested=still_owns_flourish,
-                                                                 restore_requested=restore_requested)
-                        except Exception as exc:
-                            _LOGGER.exception("Custom flourish cleanup failed for %s", key)
-                            if state.get("manual_revision", 0) == revision:
-                                state.update(custom=None, until=0)
-                                self.record_failure(group, state, exc)
-                            continue
-                        if state.get("manual_revision", 0) != revision:
-                            continue
-                        state.pop("recovery_shutdown", None)
-                        if ended is False:
-                            if still_owns_flourish():
-                                # The controller has not consumed this token.
-                                # Re-evaluate its cleanup on the next tick.
-                                continue
-                            state.pop("daylight_resume", None)
-                            state.update(custom=None, until=0, next=0)
-                            if getattr(group, "_flourish_recovery", None):
-                                # The stream was detached but playback was
-                                # not restored. The pending recovery branch
-                                # now owns the next safe decision.
-                                state["mode"] = "recovering"
-                            continue
-                        state.update(custom=None, next=clock+p.flourish_movie_seconds,
-                                     mode="daylight" if blocked and in_hours else "off" if shut_down else "normal")
-                        if shut_down:
-                            state["until"] = 0
-                            if not in_hours:
-                                state.update(override=0, next=0)
-                            if state.get("daylight_resume"):
-                                state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
-                    else:
-                        state["mode"] = "flourish"
-                    continue
-                if (p.enabled and group.native_effect and not group.active
-                        and (blocked or outside_hours or shutdown_generation is not None
-                             or daylight_generation is not None)):
-                    # A failed off write is uncertain. Finish the same owned
-                    # transition even if the lux signal changes during backoff.
-                    # A nightly cutoff never grants permission to resume.
-                    window_shutdown = outside_hours or shutdown_generation is not None
-                    if window_shutdown:
-                        state["window_shutdown_generation"] = generation
-                        state.pop("daylight_shutdown_generation", None)
-                        state.pop("daylight_resume", None)
-                    elif daylight_generation is None:
-                        state["daylight_shutdown_generation"] = generation
-                        if not manual_hold:
-                            state["daylight_resume"] = (group.native_effect, generation)
-                    if clock < state.get("retry_at", 0):
-                        state["mode"] = "shutdown_pending"
-                        continue
-                    try:
-                        applied = await group.native_off(expected_generation=generation)
-                    except Exception as exc:
-                        _LOGGER.exception("Scheduled display shutdown failed for %s", key)
-                        if state.get("manual_revision", 0) == revision:
-                            state["mode"] = "shutdown_pending"
-                            self.record_failure(group, state, exc)
-                        continue
-                    if state.get("manual_revision", 0) != revision:
-                        continue
-                    state.pop("window_shutdown_generation", None)
-                    state.pop("daylight_shutdown_generation", None)
-                    if applied is False:
-                        state.pop("daylight_resume", None)
-                        continue
-                    if state.get("daylight_resume"):
-                        state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
-                    state.pop("transport_failure_since", None)
-                    state.update(until=0, next=0, mode="off" if window_shutdown else "daylight",
-                                 retry_at=0, communication_failures=0)
-                    if window_shutdown:
-                        state["override"] = 0
-                    continue
-                if not p.enabled or group.active or group.native_effect:
-                    state.pop("daylight_resume", None)
-                if (not blocked and p.enabled and not group.native_effect and not group.active
-                        and not group.error and state.get("daylight_resume")):
-                    # Only resume a movie that this scheduler suspended, and only
-                    # within the normal display day. Never revive an overnight shutdown.
-                    resume = state["daylight_resume"]
-                    movie, suspended_generation = resume
-                    if in_hours:
-                        if clock < state["next"] or not self.daylight_resume_ready(key, blocked):
-                            # Keep ownership of the suspended movie; an invalid
-                            # lux sample must neither restart it nor discard it.
-                            continue
-                        level = round(p.brightness(now)*255/100)
-
-                        def resume_requested():
-                            current = self.now()
-                            return (state.get("daylight_resume") is resume
-                                    and current.date() == today and p.permits_display(current)
-                                    and round(p.brightness(current)*255/100) == level
-                                    and self.daylight_resume_ready(key))
-                        try:
-                            applied = await group.resume_movie(movie, level,
-                                                               expected_generation=suspended_generation,
-                                                               still_requested=resume_requested)
-                        except Exception:
-                            _LOGGER.exception("Daylight movie resume failed for %s", key)
-                            if state.get("daylight_resume") is resume:
-                                # A failed activation may have claimed control.
-                                # Retain only this attempt, never a manual off.
-                                state["daylight_resume"] = (movie, group.control_generation())
-                                state["next"] = monotonic()+60
-                            continue
-                        if state.get("daylight_resume") is not resume:
-                            continue
-                        if applied is False and not resume_requested():
-                            # Conditions may change during read-only preflight.
-                            # The next tick re-evaluates this same intent.
-                            continue
-                        state.pop("daylight_resume", None)
-                        if applied:
-                            state.update(mode="normal", next=monotonic()+p.movie_seconds)
-                        continue
-                    state.pop("daylight_resume", None)
-                if (not group.native_effect and not group.active and not group.error
-                        and await self.start_if_scheduled(key, group, p, state, generation, clock)):
-                    continue
-                if not p.enabled or not group.native_effect or group.active or group.error:
-                    state.update(until=0, next=0, mode="daylight" if blocked and in_hours else "off")
-                    continue
-                if not self.idle():
+                if await self._tick_group(key, group):
                     return
-                hour = (now.date(), now.hour)
-                if p.hourly_flourish and p.permits_flourish(now) and state["hour"] != hour:
-                    state["hour"] = hour
-                    if now.minute == 0 and clock >= state["until"]:
-                        state.update(until=clock + p.hourly_seconds, next=0,
-                                     flourish_intent=object())
-                        state.pop("requested_flourish", None)
-                exciting = clock < state["until"] and p.permits_flourish(now)
-                deadline = state["until"]
-                intent = state.get("flourish_intent")
 
-                def same_intent():
-                    return (state.get("manual_revision", 0) == revision
-                            and state.get("flourish_intent") is intent
-                            and state["until"] == deadline)
+    async def _tick_group(self, key, group):
+        """Handle one display; return True only to stop the complete tick."""
+        # A slow preceding display must not carry an outdated wall-clock
+        # decision across the next display's end time.
+        now, clock = self.now(), monotonic()
+        p, state = self.profile(key), self.state(key)
+        generation = group.control_generation()
+        revision = state.get("manual_revision", 0)
+        topology_changed = getattr(group, "_stream_topology_changed", None)
+        released = getattr(group, "_stream_release_reason", None)
+        if topology_changed or released:
+            # Group has relinquished physical ownership. No automatic
+            # action, including cleanup, may address stale hardware.
+            for field in ("daylight_resume", "window_shutdown_generation",
+                          "daylight_shutdown_generation", "recovery_shutdown", "custom", "custom_end",
+                          "custom_previous_level", "flourish_intent",
+                          "requested_flourish", "transport_failure_since",
+                          "startup_dark_since"):
+                state.pop(field, None)
+            state.update(mode="rescan_required" if topology_changed else "external_control",
+                         until=0, next=0, override=0, retry_at=0)
+            if key == "light.twinkly_front":
+                await self._try_stop_house_flourish()
+            return
+        in_hours = p.permits_display(now)
+        today = now.date()
+        if state.get("schedule_date", today) != today:
+            # Never carry yesterday's daylight-resume or flourish request
+            # into a different day's schedule, even after a paused tick.
+            state.pop("daylight_resume", None)
+            state.pop("flourish_intent", None)
+            state.pop("requested_flourish", None)
+            state["until"] = 0
+        state["schedule_date"] = today
+        blocked = self.daylight_blocked(key)
+        if p.enabled and p.auto_start:
+            self.startup_dark_ready(key, clock, blocked)
+        else:
+            # Do not credit time when automatic startup was disabled.
+            state.pop("startup_dark_since", None)
+        outside_hours = p.enabled and not in_hours
+        shutdown_generation = state.get("window_shutdown_generation")
+        if (shutdown_generation is not None
+                and (shutdown_generation != generation or not p.enabled
+                     or group.active or not group.native_effect)):
+            state.pop("window_shutdown_generation", None)
+            shutdown_generation = None
+        daylight_generation = state.get("daylight_shutdown_generation")
+        if (daylight_generation is not None
+                and (daylight_generation != generation or not p.enabled
+                     or group.active or not group.native_effect)):
+            state.pop("daylight_shutdown_generation", None)
+            state.pop("daylight_resume", None)
+            daylight_generation = None
+        manual_hold = self.manual_hold_active(key, now)
+        if manual_hold:
+            state.pop("daylight_resume", None)
+        if not in_hours:
+            # A blocked or unavailable display must not retain a
+            # daylight resume across the overnight boundary.
+            state.pop("daylight_resume", None)
+            state.pop("requested_flourish", None)
+            state.pop("flourish_intent", None)
+            state["until"] = 0
+        render = getattr(group, "flourish_render", None)
+        pending = getattr(group, "_flourish_recovery", None)
+        tick = _DisplayTick(key, group, p, state, now, clock, generation,
+                            revision, blocked, in_hours, manual_hold)
+        if pending:
+            await self._recover_pending_flourish(tick, pending)
+            return
+        state.pop("recovery_shutdown", None)
+        token = state.get("custom")
+        if token is not None:
+            await self._finish_custom_flourish(tick, token, render)
+            return
+        if (p.enabled and group.native_effect and not group.active
+                and (blocked or outside_hours or shutdown_generation is not None
+                     or daylight_generation is not None)):
+            await self._shutdown_native(tick, shutdown_generation, daylight_generation)
+            return
+        if await self._resume_daylight_movie(tick):
+            return
+        if (not group.native_effect and not group.active and not group.error
+                and await self.start_if_scheduled(key, group, p, state, generation, clock)):
+            return
+        if not p.enabled or not group.native_effect or group.active or group.error:
+            state.update(until=0, next=0, mode="daylight" if blocked and in_hours else "off")
+            return
+        if not self.idle():
+            return True
+        await self._rotate_native(tick)
 
-                def still_flourishing():
-                    current_time = self.now()
-                    return (same_intent() and monotonic() < deadline
-                            and self.idle() and current_time.date() == today
-                            and p.permits_flourish(current_time)
-                            and not self.daylight_blocked(key))
+    async def _resume_daylight_movie(self, tick):
+        """Return whether a suspended movie owns this display's next decision."""
+        key, group, p, state = tick.key, tick.group, tick.profile, tick.state
+        now, clock = tick.now, tick.clock
+        today = now.date()
+        blocked, in_hours = tick.blocked, tick.in_hours
+        if not p.enabled or group.active or group.native_effect:
+            state.pop("daylight_resume", None)
+        if (not blocked and p.enabled and not group.native_effect and not group.active
+                and not group.error and state.get("daylight_resume")):
+            # Only resume a movie that this scheduler suspended, and only
+            # within the normal display day. Never revive an overnight shutdown.
+            resume = state["daylight_resume"]
+            movie, suspended_generation = resume
+            if in_hours:
+                if clock < state["next"] or not self.daylight_resume_ready(key, blocked):
+                    # Keep ownership of the suspended movie; an invalid
+                    # lux sample must neither restart it nor discard it.
+                    return True
+                level = round(p.brightness(now)*255/100)
 
-                mode = "flourish" if exciting else "normal"
-                if exciting and clock >= max(state["next"], state.get("retry_at", 0)) and hasattr(group, "begin_flourish"):
-                    options = {name: zones_for(group, name) for name in p.custom_flourishes}
-                    options = {name: zones for name, zones in options.items() if zones}
-                    requested = state.pop("requested_flourish", None)
-                    name = requested if requested in options else choose(options, state.get("last_flourish"))
-                    if name:
-                        palette = choose(p.palettes or tuple(PALETTES), state.get("last_palette"))
-                        duration = min(DURATIONS[name], state["until"]-clock)
-                        previous_level = group.native_brightness
-                        try:
-                            token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100), expected_generation=generation,
-                                                               still_requested=still_flourishing)
-                        except Exception as exc:
-                            _LOGGER.exception("Custom flourish failed for %s", key)
-                            if state.get("flourish_intent") is intent and state["until"] == deadline:
-                                state.update(until=0, next=monotonic()+60)
-                            self.record_failure(group, state, exc)
-                            continue
-                        if token is not None:
-                            # If Stop or a replacement arrived during the writes,
-                            # retain cleanup ownership but do not start house lights.
-                            current_request = still_flourishing()
-                            state.update(custom=token,
-                                         custom_end=monotonic()+duration if current_request else monotonic(),
-                                         custom_previous_level=previous_level,
-                                         last_flourish=name, last_palette=palette, mode="flourish")
-                            if current_request:
-                                self.start_house_flourish(key, group, token, name, palette, duration)
-                            continue
-                        if not still_flourishing():
-                            continue
-                if clock < state.get("retry_at", 0):
-                    continue
-                changed = mode != state["mode"]
-                current = group.native_effect
-                effect = current
-                if changed or clock >= state["next"]:
-                    effect = p.next_movie(group.movies, current, exciting) or current
-                level = (p.flourish_brightness if exciting else p.brightness(now))
-                override_deadline = state["override"]
-                overridden = not exciting and clock < override_deadline
-                brightness = group.native_brightness if overridden else round(level * 255 / 100)
-
-                def still_normal():
-                    current_time = self.now()
-                    current_clock = monotonic()
-                    return (same_intent() and self.idle() and current_time.date() == today
-                            and p.permits_display(current_time)
-                            and not self.daylight_blocked(key)
-                            and state["override"] == override_deadline
-                            and (current_clock < override_deadline) == overridden
-                            and (overridden or round(p.brightness(current_time)*255/100) == brightness))
-
-                still_requested = still_flourishing if exciting else still_normal
+                def resume_requested():
+                    current = self.now()
+                    return (state.get("daylight_resume") is resume
+                            and current.date() == today and p.permits_display(current)
+                            and round(p.brightness(current)*255/100) == level
+                            and self.daylight_resume_ready(key))
                 try:
-                    # Recheck after acquiring the controller lock and after
-                    # read-only movie preflight, including ordinary rotations.
-                    applied = await group.scheduled_movie(current, effect, brightness,
-                                                          expected_generation=generation,
-                                                          still_requested=still_requested)
-                    if not still_requested():
-                        # A newer command or boundary owns the next decision.
-                        continue
-                    if applied or not getattr(group, "_native_reconcile_required", False):
-                        state.pop("transport_failure_since", None)
-                        state.update(retry_at=0, communication_failures=0)
-                    if applied:
-                        if changed or clock >= state["next"]:
-                            state["next"] = clock + (p.flourish_movie_seconds if exciting else p.movie_seconds)
-                        state["mode"] = mode
+                    applied = await group.resume_movie(movie, level,
+                                                       expected_generation=suspended_generation,
+                                                       still_requested=resume_requested)
+                except Exception:
+                    _LOGGER.exception("Daylight movie resume failed for %s", key)
+                    if state.get("daylight_resume") is resume:
+                        # A failed activation may have claimed control.
+                        # Retain only this attempt, never a manual off.
+                        state["daylight_resume"] = (movie, group.control_generation())
+                        state["next"] = monotonic()+60
+                    return True
+                if state.get("daylight_resume") is not resume:
+                    return True
+                if applied is False and not resume_requested():
+                    # Conditions may change during read-only preflight.
+                    # The next tick re-evaluates this same intent.
+                    return True
+                state.pop("daylight_resume", None)
+                if applied:
+                    state.update(mode="normal", next=monotonic()+p.movie_seconds)
+                return True
+            state.pop("daylight_resume", None)
+        return False
+
+    async def _recover_pending_flourish(self, tick, pending):
+        """Resolve the prior stream before any new playback decision."""
+        key, group, p, state = tick.key, tick.group, tick.profile, tick.state
+        now, clock = tick.now, tick.clock
+        generation, revision = tick.generation, tick.revision
+        blocked, in_hours, manual_hold = tick.blocked, tick.in_hours, tick.manual_hold
+        today = now.date()
+        state.update(custom=None, until=0, mode="recovering")
+        if not p.enabled and not state.get("recovery_shutdown"):
+            # Disabled means no new physical writes. Keep the
+            # exact pending intent until explicitly superseded or
+            # scheduling is re-enabled, rather than losing it.
+            state["mode"] = "recovery_paused"
+            return
+        if blocked or not in_hours or state.get("recovery_shutdown"):
+            # Once an off transition starts, finish it even if the
+            # daylight signal changes while a controller is offline.
+            if (not state.get("recovery_shutdown") and blocked and in_hours
+                    and p.enabled and not manual_hold):
+                state["daylight_resume"] = (pending[0], generation)
+            if not in_hours or not p.enabled:
+                state.pop("daylight_resume", None)
+            state["recovery_shutdown"] = True
+            if clock < state.get("retry_at", 0):
+                return
+            try:
+                applied = await group.native_off(expected_recovery=pending)
+            except Exception as exc:
+                _LOGGER.exception("Could not switch off recovering display %s", key)
+                if state.get("manual_revision", 0) == revision:
+                    self.record_failure(group, state, exc)
+                return
+            if state.get("manual_revision", 0) != revision:
+                return
+            state.pop("recovery_shutdown", None)
+            state.pop("transport_failure_since", None)
+            if applied is False:
+                state.pop("daylight_resume", None)
+            elif state.get("daylight_resume"):
+                state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
+            state.update(mode="daylight" if blocked and in_hours else "off", next=0,
+                         communication_failures=0, retry_at=0)
+            if not in_hours:
+                state["override"] = 0
+            return
+        if clock < state.get("retry_at", 0):
+            return
+        override_deadline = state["override"]
+        overridden = clock < override_deadline
+        level = pending[1] if overridden else round(p.brightness(now)*255/100)
+
+        def recovery_requested():
+            current = self.now()
+            return (state.get("manual_revision", 0) == revision
+                    and getattr(group, "_flourish_recovery", None) is pending
+                    and not state.get("recovery_shutdown")
+                    and self.idle() and current.date() == today
+                    and p.permits_display(current)
+                    and not self.daylight_blocked(key)
+                    and state["override"] == override_deadline
+                    and (monotonic() < override_deadline) == overridden
+                    and (overridden or round(p.brightness(current)*255/100) == level))
+
+        try:
+            applied = await group.recover_flourish(level, expected_recovery=pending,
+                                                   still_requested=recovery_requested)
+        except Exception as exc:
+            _LOGGER.exception("Native movie recovery failed for %s", key)
+            if state.get("manual_revision", 0) == revision:
+                self.record_failure(group, state, exc)
+        else:
+            if applied is False or state.get("manual_revision", 0) != revision:
+                return
+            state.pop("transport_failure_since", None)
+            state.update(mode="normal", next=monotonic()+p.movie_seconds,
+                         communication_failures=0, retry_at=0)
+        return
+
+    async def _finish_custom_flourish(self, tick, token, render):
+        """End an owned active flourish without losing its cleanup intent."""
+        key, group, p, state = tick.key, tick.group, tick.profile, tick.state
+        now, clock = tick.now, tick.clock
+        generation, revision = tick.generation, tick.revision
+        blocked, in_hours = tick.blocked, tick.in_hours
+        outside_hours = p.enabled and not in_hours
+        if not render or render[0] is not token:
+            state.update(custom=None, until=0, next=0)
+            return
+        if blocked or outside_hours or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
+            def still_owns_flourish():
+                return (state.get("manual_revision", 0) == revision
+                        and state.get("custom") is token
+                        and group.control_generation() == generation
+                        and getattr(group, "flourish_render", None) is render)
+            if key == "light.twinkly_front":
+                await self._try_stop_house_flourish()
+            # House restoration can take time. A manual command may
+            # have replaced the token, or the display may have closed.
+            if not still_owns_flourish():
+                return
+            now, clock = self.now(), monotonic()
+            in_hours = p.permits_display(now)
+            blocked = self.daylight_blocked(key)
+            outside_hours = p.enabled and not in_hours
+            override_deadline = state["override"]
+            overridden = clock < override_deadline
+            level = state["custom_previous_level"] if overridden else round(p.brightness(now)*255/100)
+            restore_day = now.date()
+
+            def restore_requested():
+                # The wire method consumes its render token before
+                # master validation; do not require that render to
+                # remain present during the restoration preflight.
+                current = self.now()
+                return (state.get("manual_revision", 0) == revision
+                        and state.get("custom") is token
+                        and group.control_generation() == generation
+                        and self.idle() and current.date() == restore_day
+                        and (not p.enabled or p.permits_display(current))
+                        and not self.daylight_blocked(key)
+                        and state["override"] == override_deadline
+                        and (monotonic() < override_deadline) == overridden
+                        and (overridden or round(p.brightness(current)*255/100) == level))
+
+            shut_down = blocked or outside_hours
+            if shut_down:
+                state["recovery_shutdown"] = True
+                if blocked and in_hours and not self.manual_hold_active(key, now):
+                    state["daylight_resume"] = (render[-1][0], generation)
+            try:
+                if shut_down:
+                    ended = await group.end_flourish(token, level, restore=False, retry_off=True,
+                                                     still_requested=still_owns_flourish)
+                else:
+                    ended = await group.end_flourish(token, level, restore=True,
+                                                     still_requested=still_owns_flourish,
+                                                     restore_requested=restore_requested)
+            except Exception as exc:
+                _LOGGER.exception("Custom flourish cleanup failed for %s", key)
+                if state.get("manual_revision", 0) == revision:
+                    state.update(custom=None, until=0)
+                    self.record_failure(group, state, exc)
+                return
+            if state.get("manual_revision", 0) != revision:
+                return
+            state.pop("recovery_shutdown", None)
+            if ended is False:
+                if still_owns_flourish():
+                    # The controller has not consumed this token.
+                    # Re-evaluate its cleanup on the next tick.
+                    return
+                state.pop("daylight_resume", None)
+                state.update(custom=None, until=0, next=0)
+                if getattr(group, "_flourish_recovery", None):
+                    # The stream was detached but playback was
+                    # not restored. The pending recovery branch
+                    # now owns the next safe decision.
+                    state["mode"] = "recovering"
+                return
+            state.update(custom=None, next=clock+p.flourish_movie_seconds,
+                         mode="daylight" if blocked and in_hours else "off" if shut_down else "normal")
+            if shut_down:
+                state["until"] = 0
+                if not in_hours:
+                    state.update(override=0, next=0)
+                if state.get("daylight_resume"):
+                    state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
+        else:
+            state["mode"] = "flourish"
+        return
+
+    async def _shutdown_native(self, tick, shutdown_generation, daylight_generation):
+        """Finish the owned native-off transition, even across retry boundaries."""
+        key, group, p, state = tick.key, tick.group, tick.profile, tick.state
+        clock = tick.clock
+        generation, revision = tick.generation, tick.revision
+        outside_hours = p.enabled and not tick.in_hours
+        manual_hold = tick.manual_hold
+        # A failed off write is uncertain. Finish the same owned
+        # transition even if the lux signal changes during backoff.
+        # A nightly cutoff never grants permission to resume.
+        window_shutdown = outside_hours or shutdown_generation is not None
+        if window_shutdown:
+            state["window_shutdown_generation"] = generation
+            state.pop("daylight_shutdown_generation", None)
+            state.pop("daylight_resume", None)
+        elif daylight_generation is None:
+            state["daylight_shutdown_generation"] = generation
+            if not manual_hold:
+                state["daylight_resume"] = (group.native_effect, generation)
+        if clock < state.get("retry_at", 0):
+            state["mode"] = "shutdown_pending"
+            return
+        try:
+            applied = await group.native_off(expected_generation=generation)
+        except Exception as exc:
+            _LOGGER.exception("Scheduled display shutdown failed for %s", key)
+            if state.get("manual_revision", 0) == revision:
+                state["mode"] = "shutdown_pending"
+                self.record_failure(group, state, exc)
+            return
+        if state.get("manual_revision", 0) != revision:
+            return
+        state.pop("window_shutdown_generation", None)
+        state.pop("daylight_shutdown_generation", None)
+        if applied is False:
+            state.pop("daylight_resume", None)
+            return
+        if state.get("daylight_resume"):
+            state["daylight_resume"] = (state["daylight_resume"][0], group.control_generation())
+        state.pop("transport_failure_since", None)
+        state.update(until=0, next=0, mode="off" if window_shutdown else "daylight",
+                     retry_at=0, communication_failures=0)
+        if window_shutdown:
+            state["override"] = 0
+        return
+
+    async def _rotate_native(self, tick):
+        """Update normal native playback or begin the requested flourish."""
+        key, group, p, state = tick.key, tick.group, tick.profile, tick.state
+        now, clock = tick.now, tick.clock
+        generation, revision = tick.generation, tick.revision
+        today = now.date()
+        hour = (now.date(), now.hour)
+        if p.hourly_flourish and p.permits_flourish(now) and state["hour"] != hour:
+            state["hour"] = hour
+            if now.minute == 0 and clock >= state["until"]:
+                state.update(until=clock + p.hourly_seconds, next=0,
+                             flourish_intent=object())
+                state.pop("requested_flourish", None)
+        exciting = clock < state["until"] and p.permits_flourish(now)
+        deadline = state["until"]
+        intent = state.get("flourish_intent")
+
+        def same_intent():
+            return (state.get("manual_revision", 0) == revision
+                    and state.get("flourish_intent") is intent
+                    and state["until"] == deadline)
+
+        def still_flourishing():
+            current_time = self.now()
+            return (same_intent() and monotonic() < deadline
+                    and self.idle() and current_time.date() == today
+                    and p.permits_flourish(current_time)
+                    and not self.daylight_blocked(key))
+
+        mode = "flourish" if exciting else "normal"
+        if exciting and clock >= max(state["next"], state.get("retry_at", 0)) and hasattr(group, "begin_flourish"):
+            options = {name: zones_for(group, name) for name in p.custom_flourishes}
+            options = {name: zones for name, zones in options.items() if zones}
+            requested = state.pop("requested_flourish", None)
+            name = requested if requested in options else choose(options, state.get("last_flourish"))
+            if name:
+                palette = choose(p.palettes or tuple(PALETTES), state.get("last_palette"))
+                duration = min(DURATIONS[name], state["until"]-clock)
+                previous_level = group.native_brightness
+                try:
+                    token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100), expected_generation=generation,
+                                                       still_requested=still_flourishing)
                 except Exception as exc:
-                    _LOGGER.exception("Display scheduler failed for %s", key)
-                    if same_intent():
-                        self.record_failure(group, state, exc)
+                    _LOGGER.exception("Custom flourish failed for %s", key)
+                    if state.get("flourish_intent") is intent and state["until"] == deadline:
+                        state.update(until=0, next=monotonic()+60)
+                    self.record_failure(group, state, exc)
+                    return
+                if token is not None:
+                    # If Stop or a replacement arrived during the writes,
+                    # retain cleanup ownership but do not start house lights.
+                    current_request = still_flourishing()
+                    state.update(custom=token,
+                                 custom_end=monotonic()+duration if current_request else monotonic(),
+                                 custom_previous_level=previous_level,
+                                 last_flourish=name, last_palette=palette, mode="flourish")
+                    if current_request:
+                        self.start_house_flourish(key, group, token, name, palette, duration)
+                    return
+                if not still_flourishing():
+                    return
+        if clock < state.get("retry_at", 0):
+            return
+        changed = mode != state["mode"]
+        current = group.native_effect
+        effect = current
+        if changed or clock >= state["next"]:
+            effect = p.next_movie(group.movies, current, exciting) or current
+        level = (p.flourish_brightness if exciting else p.brightness(now))
+        override_deadline = state["override"]
+        overridden = not exciting and clock < override_deadline
+        brightness = group.native_brightness if overridden else round(level * 255 / 100)
+
+        def still_normal():
+            current_time = self.now()
+            current_clock = monotonic()
+            return (same_intent() and self.idle() and current_time.date() == today
+                    and p.permits_display(current_time)
+                    and not self.daylight_blocked(key)
+                    and state["override"] == override_deadline
+                    and (current_clock < override_deadline) == overridden
+                    and (overridden or round(p.brightness(current_time)*255/100) == brightness))
+
+        still_requested = still_flourishing if exciting else still_normal
+        try:
+            # Recheck after acquiring the controller lock and after
+            # read-only movie preflight, including ordinary rotations.
+            applied = await group.scheduled_movie(current, effect, brightness,
+                                                  expected_generation=generation,
+                                                  still_requested=still_requested)
+            if not still_requested():
+                # A newer command or boundary owns the next decision.
+                return
+            if applied or not getattr(group, "_native_reconcile_required", False):
+                state.pop("transport_failure_since", None)
+                state.update(retry_at=0, communication_failures=0)
+            if applied:
+                if changed or clock >= state["next"]:
+                    state["next"] = clock + (p.flourish_movie_seconds if exciting else p.movie_seconds)
+                state["mode"] = mode
+        except Exception as exc:
+            _LOGGER.exception("Display scheduler failed for %s", key)
+            if same_intent():
+                self.record_failure(group, state, exc)
 
     @staticmethod
     def record_failure(group, state, exc):
