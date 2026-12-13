@@ -930,7 +930,9 @@ class SymphonyPreviewCard extends HTMLElement {
     </style><div class="body">
     <div class="muted">Browser-only simulation · optional soundtrack · draft choreography · countdown uses mapped LEDs when assigned</div>
     <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
-    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
+    <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="assessProfile">Assess saved profile</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
+    <div class="muted">To reuse a season, load its assignments, change the profile name, then save a new draft. Review and activate only after checking the current mapping.</div>
+    <div id="seasonAssessment" class="muted" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
     <div class="roles" id="roles"></div>
     <div class="row"><button id="load">Load maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio><label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
@@ -954,8 +956,9 @@ class SymphonyPreviewCard extends HTMLElement {
     this.drawHouse(0);
     this.$("load").onclick=()=>this.load();
     this.$("preflight").onclick=()=>this.preflight();
-    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
+    for(const [id,action] of Object.entries({profiles:"list",openProfile:"load",assessProfile:"assess",saveProfile:"save",reviewProfile:"review",activateProfile:"activate"}))
       this.$(id).onclick=()=>this.profileAction(action);
+    this.$("season").oninput=()=>{this.$("seasonAssessment").textContent="";};
     this.$("save").onclick=()=>this.saveBindings();
     this.$("forget").onclick=()=>this.clearBindings();
     this.$("play").onclick=()=>this.play();
@@ -1004,29 +1007,59 @@ class SymphonyPreviewCard extends HTMLElement {
     }catch(e){this.status("Preflight failed: "+(e.message||String(e)));}
     finally{this.profileBusy=false;}
   }
+  showAssessment(report){
+    const names={matches_reviewed:"Saved mapping matches",needs_review:"Draft needs visual review",
+      changed:"Mapping changed",blocked:"Blocked"};
+    const states={mapped:"mapped",missing:"required assignment missing",optional_unassigned:"optional; not assigned",
+      fixture_missing:"fixture missing",map_missing:"2D map missing or incomplete",overlap:"overlapping fixture selection"};
+    const comparison=value=>value===true?"matches":value===false?"changed or unverified":"not checked";
+    const lines=[
+      report.name+" · revision "+report.revision+(report.active?" · active":" · inactive"),
+      names[report.status]||"Assessment incomplete",
+      "Geometry: "+comparison(report.geometry_matches)+" · Physical binding: "+comparison(report.physical_matches),
+      ...(Number.isFinite(report.mapped_leds)?["Unique mapped LEDs: "+report.mapped_leds]:[]),
+      ...(report.message?[report.message]:[]),
+      ...(report.roles||[]).map(r=>r.role.replaceAll("_"," ")+": "+(r.fixture||"unassigned")+
+        " · "+(states[r.status]||r.status)+(Number.isFinite(r.leds)?" · "+r.leds+" LEDs":"")),
+      "Read-only assessment of saved assignments and loaded maps; no physical review or activation."
+    ];
+    this.$("seasonAssessment").textContent=lines.join("\n");
+  }
   async profileAction(action){
     if(this.profileBusy)return;
     this.profileBusy=true;
     this.pause();
     try{
       const type="twinkly_area_state/orchestra_seasons";
-      const data=await this._hass.callWS({type,action:"list"});
       const name=this.$("season").value.trim();
+      this.$("seasonAssessment").textContent="";
+      const data=await this._hass.callWS({type,action:"list"});
       const existing=data.profiles[name];
       if(action==="list"){
-        this.status(Object.keys(data.profiles).join(", ")+" · Active: "+(data.active||"none"));return;
+        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none"));return;
       }
       if(!name)throw Error("Enter a season profile name");
+      if(action==="assess"){
+        if(!existing)throw Error("Unknown profile");
+        const report=await this._hass.callWS({type,action:"assess",name,revision:existing.revision});
+        if(this.$("season").value.trim()!==name)return;
+        this.showAssessment(report);
+        this.status("Assessment complete. No profile or device settings changed.");
+        return;
+      }
       if(action==="load"){
         if(!existing)throw Error("Unknown profile");
+        if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; load again");
         this.reset();
+        const missing=[];
         for(const role of roles){
           const value=existing.roles[role]||"";
           this.selects[role].value=value;
-          if(value&&!this.selects[role].value)this.status("Missing fixture: "+value);
+          if(value&&!this.selects[role].value)missing.push(role.replaceAll("_"," ")+": "+value);
         }
         this.loadedProfile={name,revision:existing.revision};
-        this.status("Loaded "+name+" revision "+existing.revision+"; check all assignments.");
+        this.status("Loaded "+name+" revision "+existing.revision+"; check all assignments."+
+          (missing.length?" Missing fixtures — "+missing.join("; "):""));
         return;
       }
       if(existing&&(this.loadedProfile?.name!==name||this.loadedProfile.revision!==existing.revision))
@@ -1039,6 +1072,8 @@ class SymphonyPreviewCard extends HTMLElement {
           throw Error("Save changed assignments before review or activation");
         if(!window.confirm(action==="review"?"Confirm you have checked the saved map, orientation and fixture assignments.":"Activate this reviewed profile for future orchestral playback?"))return;
       }
+      if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; try again");
+      if(action==="save"&&data.active===name&&!window.confirm("Saving this active season will deactivate it until it is reviewed and activated again. Use a new name to keep the working season. Continue?"))return;
       const msg={type,action,name,revision:existing?.revision??null};
       if(action==="save")msg.roles=bindings;
       const result=await this._hass.callWS(msg);
