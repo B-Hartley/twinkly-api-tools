@@ -156,6 +156,7 @@ class DisplayStatus(SensorEntity):
                 "manual_off_today": scheduler.manual_hold_active(key, now),
                 "startup_storage_status": scheduler.hold_storage_status,
                 "startup": scheduler.startup_diagnostics(key, group, now, clock),
+                "playback": scheduler.playback_diagnostics(key, group, clock),
                 "scheduled_brightness_pct": scheduler.profile(key).brightness(now),
                 "next_movie_seconds": max(0, round(scheduler.state(key)["next"] - clock)),
                 "flourish_remaining_seconds": max(0, round(scheduler.state(key)["until"] - clock)),

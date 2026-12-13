@@ -58,6 +58,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         mapping:"suspended: mapping active", show_error:"suspended: show cleanup needs attention",
         show_busy:"waiting for show to finish", realtime_control:"waiting for realtime control to finish",
         already_playing:"display already playing", recovery_pending:"waiting for playback recovery",
+        shutdown_pending:"waiting for pending shutdown to complete",
         storage_unavailable:"suspended: manual Off storage unavailable",
         manual_off:"paused today by manual Off", outside_hours:"outside display hours",
         sensor_unavailable:"waiting: daylight sensor unavailable",
@@ -75,6 +76,34 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         :d.manual_off_today?"Automatic startup paused today by manual Off"
         :d.within_display_hours===false?"Automatic startup enabled · outside display hours"
         :"Automatic startup enabled · waits for eligible darkness";
+    }
+    const playback=this.shadowRoot.querySelector(".playback-status");
+    if(playback){
+      const diagnostic=d.playback;
+      const modes={
+        rescan_required:"Controller topology changed; rescan required",
+        external_control:"Controller ownership released; external control",
+        uncertain:"Controller playback uncertain",
+        flourish:"Flourish tracked",
+        realtime:"Realtime output tracked",
+        native_movie:"Native movie tracked",
+        untracked:"No playback tracked"
+      };
+      const transitions={
+        flourish_shutdown:"Finishing flourish shutdown",
+        flourish_restore:"Restoring previous movie",
+        flourish_restore_paused:"Movie restoration paused while scheduling is disabled",
+        window_shutdown:"Completing scheduled switch-off",
+        daylight_shutdown:"Completing daylight switch-off",
+        daylight_resume:"Waiting to resume daylight-suspended movie"
+      };
+      const lines=diagnostic&&modes[diagnostic.tracked_mode]
+        ?["Playback: "+modes[diagnostic.tracked_mode]]:[];
+      const transition=transitions[diagnostic?.pending_transition];
+      if(transition) lines.push(transition);
+      const retry=Math.max(0,Math.ceil(Number(diagnostic?.retry_seconds)||0));
+      if(retry>0) lines.push("Retry in "+retry+"s");
+      playback.textContent=lines.join(" · ");
     }
     const warning=this.shadowRoot.querySelector(".profile-warning");
     if(warning){
@@ -257,7 +286,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");

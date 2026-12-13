@@ -10,18 +10,18 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
     ".brightness-message":message,".live-status":status,".brightness-override":override,
     ".profile-warning":warning,".startup-status":startup,".schedule-status":schedule,
-    ".flourish-hours":hours}[selector]||null)};
+    ".flourish-hours":hours,".playback-status":playback}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override,warning,startup,schedule,hours,status};
+  return {card,button,message,override,warning,startup,schedule,hours,status,playback};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -175,4 +175,38 @@ test("unload failure details supersede normal profile warning",()=>{
   f.card.entryStatus={unloading:true,unload_errors:["Show audio cleanup pending"]};
   f.card.updateStatus();
   assert.match(f.warning.textContent,/Integration unload incomplete.*Show audio cleanup pending/);
+});
+
+
+test("tracked playback and pending shutdown are presented separately",()=>{
+  const f=fixture(0);
+  f.card.display.playback={tracked_mode:"native_movie",pending_transition:"daylight_shutdown",retry_seconds:15};
+  f.card.display.startup={source:"daylight_resume",reason:"shutdown_pending"};
+  f.card.updateStatus();
+  assert.match(f.playback.textContent,/Native movie tracked.*Completing daylight switch-off.*Retry in 15s/);
+  assert.match(f.startup.textContent,/pending shutdown to complete/);
+});
+
+test("uncertain and released playback never imply confirmed physical off",()=>{
+  const f=fixture(0);
+  f.card.display.playback={tracked_mode:"uncertain",pending_transition:"flourish_restore_paused",retry_seconds:0};
+  f.card.updateStatus();
+  assert.match(f.playback.textContent,/Controller playback uncertain.*restoration paused/);
+  assert.doesNotMatch(f.playback.textContent,/Retry in/);
+  f.card.display.playback={tracked_mode:"external_control"};
+  f.card.updateStatus();
+  assert.match(f.playback.textContent,/ownership released/);
+  f.card.display.playback={tracked_mode:"untracked"};
+  f.card.updateStatus();
+  assert.equal(f.playback.textContent,"Playback: No playback tracked");
+});
+
+test("older backend clears the optional playback diagnostic",()=>{
+  const f=fixture(0);
+  f.card.display.playback={tracked_mode:"native_movie"};
+  f.card.updateStatus();
+  assert.match(f.playback.textContent,/Native movie tracked/);
+  delete f.card.display.playback;
+  f.card.updateStatus();
+  assert.equal(f.playback.textContent,"");
 });
