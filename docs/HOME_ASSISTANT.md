@@ -193,7 +193,11 @@ configured policy even while a movie is playing or outside operating hours.
 It is not an assertion that automatic startup is currently eligible or that
 the physical LEDs are on. A manual Off hold does not change this policy.
 Groups absent from the map are not currently managed; do not interpret an
-empty map or unavailable sensor as successful configuration.
+empty map or unavailable sensor as successful configuration. Display Settings
+shows this saved startup policy separately from the current startup gate,
+including while the display is playing or outside scheduled hours. With older
+integrations the card derives the policy only from explicitly reported profile
+flags; it does not assume an absent setting is enabled.
 
 For example, a Home Assistant template can monitor a required display's
 configuration before the evening window:

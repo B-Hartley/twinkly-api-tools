@@ -10,18 +10,18 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""},policy={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
     ".brightness-message":message,".live-status":status,".brightness-override":override,
     ".profile-warning":warning,".startup-status":startup,".schedule-status":schedule,
-    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning}[selector]||null)};
+    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning,".startup-policy":policy}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning};
+  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning,policy};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -251,4 +251,61 @@ test("startup warning does not misdiagnose intentional or unrelated off states",
     f.card.updateStatus();
     assert.equal(f.startupWarning.textContent,"");
   }
+});
+
+test("saved startup policy remains explicit while playing or outside hours",()=>{
+  const f=fixture(0);
+  f.card.entryStatus={startup_configuration:{"light.twinkly_front":"manual_start_only","light.twinkly_conservatory":"automatic_start"}};
+  f.card.display.startup={source:"daylight_resume",reason:"already_playing"};
+  f.card.display.within_display_hours=false;
+  f.card.dirty=true;
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Manual startup only/);
+  assert.match(f.startup.textContent,/display already playing/);
+  assert.equal(f.card.dirty,true);
+  f.card.entryStatus.startup_configuration["light.twinkly_front"]="automatic_start";
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Automatic startup enabled/);
+  f.card.display.manual_off_today=true;
+  f.card.display.startup={source:"automatic",reason:"manual_off"};
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Automatic startup enabled/);
+  assert.match(f.startup.textContent,/paused today/);
+});
+
+test("saved policy distinguishes configuration faults and absent managed groups",()=>{
+  const f=fixture(0);
+  for(const [value,pattern] of [
+    ["scheduling_disabled",/Automatic scheduling disabled/],
+    ["invalid",/needs attention/],
+    ["storage_unreadable",/could not be read/],
+    ["toString",/Not reported/],
+    [undefined,/Not reported/]]){
+    f.card.entryStatus={startup_configuration:{"light.twinkly_front":value}};
+    f.card.updateStatus();
+    assert.match(f.policy.textContent,pattern);
+  }
+  f.card.entryStatus={startup_configuration:{}};
+  f.card.display.profile={enabled:true,auto_start:true};
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Not reported/);
+});
+
+test("older backend derives startup policy only from known saved flags",()=>{
+  const f=fixture(0);
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Not reported/);
+  f.card.display.profile.enabled=true;
+  f.card.display.profile.auto_start=false;
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Manual startup only/);
+  f.card.display.profile.auto_start=true;
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Automatic startup enabled/);
+  f.card.display.profile.enabled=false;
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/Automatic scheduling disabled/);
+  f.card.display.profile_status="storage_unreadable";
+  f.card.updateStatus();
+  assert.match(f.policy.textContent,/could not be read/);
 });

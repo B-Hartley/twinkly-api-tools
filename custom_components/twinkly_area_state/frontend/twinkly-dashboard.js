@@ -1534,6 +1534,30 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       schedule.textContent=kind&&timing.morning_start&&timing.evening_end
         ?kind+" schedule today · "+timing.morning_start+"–"+timing.evening_end:"";
     }
+    const policy=this.shadowRoot.querySelector(".startup-policy");
+    if(policy){
+      // The persisted policy is independent of the current startup gate.
+      // Older integrations expose the same flags within each saved profile.
+      const saved=this.entryStatus?.startup_configuration;
+      let configured;
+      if(saved!=null){
+        configured=saved[this.config.entity];
+      }else if(d.profile_status==="invalid"||d.profile_status==="storage_unreadable"){
+        configured=d.profile_status;
+      }else if(p.enabled===false){
+        configured="scheduling_disabled";
+      }else if(p.enabled===true&&typeof p.auto_start==="boolean"){
+        configured=p.auto_start?"automatic_start":"manual_start_only";
+      }
+      const labels={
+        automatic_start:"Automatic startup enabled",
+        manual_start_only:"Manual startup only — enable Automatic startup in General and save if wanted",
+        scheduling_disabled:"Automatic scheduling disabled",
+        invalid:"Saved configuration needs attention",
+        storage_unreadable:"Saved configuration could not be read"
+      };
+      policy.textContent="Saved startup policy: "+(Object.hasOwn(labels,configured)?labels[configured]:"Not reported");
+    }
     const startup=this.shadowRoot.querySelector(".startup-status");
     if(startup){
       const diagnostic=d.startup;
@@ -1788,7 +1812,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><div class="startup-warning" style="color:var(--warning-color,var(--error-color));font-weight:500" role="status"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-policy" role="status"></div><div class="startup-status hint"></div><div class="startup-warning" style="color:var(--warning-color,var(--error-color));font-weight:500" role="status"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
