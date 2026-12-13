@@ -1,0 +1,83 @@
+blueprint:
+  name: Twinkly automatic startup configuration check
+  description: >
+    Check selected display groups once a day before their display window.
+    Reports saved configuration problems, not physical playback or current
+    daylight eligibility. Requires Area Manager 0.3.89 or later.
+    Does not change display settings or switch any lights.
+  domain: automation
+  input:
+    check_time:
+      name: Daily check time
+      description: Choose a time before the intended display starts.
+      default: "15:00:00"
+      selector:
+        time: {}
+    status_entity:
+      name: Area Manager Display Status sensor
+      default: sensor.twinkly_area_manager_display_status
+      selector:
+        entity:
+          domain: sensor
+    expected_displays:
+      name: Displays expected to start automatically
+      description: Select the physical aggregate light for each intended display.
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    notification_actions:
+      name: Notification actions
+      description: >
+        Use {{ twinkly_startup_message }} as the message in a notification.
+        The default creates or updates one Home Assistant persistent notification.
+      default:
+        - action: persistent_notification.create
+          data:
+            notification_id: twinkly_startup_configuration_check
+            title: Twinkly startup configuration
+            message: "{{ twinkly_startup_message }}"
+      selector:
+        action: {}
+
+mode: single
+triggers:
+  - trigger: time
+    at: !input check_time
+
+variables:
+  status_entity: !input status_entity
+  expected_displays: !input expected_displays
+  twinkly_startup_message: >-
+    {%- set ns = namespace(issues=[]) -%}
+    {%- if not expected_displays -%}
+      {%- set ns.issues = ['No expected displays selected.'] -%}
+    {%- elif states(status_entity) in ['unknown', 'unavailable', 'unload_pending'] -%}
+      {%- set ns.issues = ['Display Status is unavailable or unloading; check Area Manager.'] -%}
+    {%- else -%}
+      {%- set policies = state_attr(status_entity, 'startup_configuration') -%}
+      {%- if policies is not mapping -%}
+        {%- set ns.issues = ['Startup configuration is not reported; check the integration version and status sensor.'] -%}
+      {%- else -%}
+        {%- set descriptions = {
+          'manual_start_only': 'automatic startup disabled',
+          'scheduling_disabled': 'automatic scheduling disabled',
+          'invalid': 'saved profile invalid',
+          'storage_unreadable': 'saved profile storage unreadable'
+        } -%}
+        {%- for entity_id in expected_displays -%}
+          {%- set policy = policies.get(entity_id) -%}
+          {%- if policy != 'automatic_start' -%}
+            {%- set reason = descriptions.get(policy, 'startup configuration not reported or unrecognised') if policy is string else 'startup configuration not reported or unrecognised' -%}
+            {%- set ns.issues = ns.issues + [entity_id ~ ': ' ~ reason] -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+    {%- endif -%}
+    {{- ns.issues | join('\n') -}}
+
+conditions:
+  - condition: template
+    value_template: "{{ twinkly_startup_message | trim != '' }}"
+
+actions: !input notification_actions

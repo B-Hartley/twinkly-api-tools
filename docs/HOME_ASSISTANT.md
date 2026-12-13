@@ -186,6 +186,21 @@ playback should still be validated on the installed hardware.
 
 ## Diagnosing automatic startup
 
+For an optional proactive notification, import the
+[automatic startup configuration check blueprint](../examples/display_startup_check_blueprint.yaml)
+through Settings > Automations & scenes > Blueprints. Choose the Display Status
+sensor and the aggregate lights you expect to start automatically, and a check
+time before the display starts (default 15:00 local time). Create an automation
+from the blueprint. The default action creates or updates one persistent Home
+Assistant notification on a failed check; dismiss it after correcting the
+configuration. No notification is created when the selected policies are healthy.
+Alternatively choose your own notification action and use
+`{{ twinkly_startup_message }}` as its message. The daily check is configuration-only:
+it does not verify LEDs, current daylight eligibility, temporary holds, or whether
+Home Assistant was online at the scheduled check time. No lights or profiles
+are changed. This requires integration 0.3.89 or later.
+
+
 The Display Status sensor also exposes `startup_configuration`, a mapping from
 physical group entity IDs to `automatic_start`, `manual_start_only`,
 `scheduling_disabled`, `invalid` or `storage_unreadable`. This reports the
