@@ -1559,7 +1559,7 @@ class OrdinaryRotationIntentTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(still_requested())
             self.scheduler.manual(self.key, off=True)
             self.assertFalse(still_requested())
-            raise TimeoutError("controller offline")
+            raise TimeoutError("controller timed out")
 
         self.front.begin_flourish = AsyncMock(side_effect=failed)
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100), \
@@ -1584,7 +1584,7 @@ class OrdinaryRotationIntentTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(still_requested())
             await self.scheduler.flourish(replacement)
             self.assertFalse(still_requested())
-            raise TimeoutError("controller offline")
+            raise TimeoutError("controller timed out")
 
         self.front.begin_flourish = AsyncMock(side_effect=failed)
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100), \
@@ -1602,7 +1602,7 @@ class OrdinaryRotationIntentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("transport_failure_since", self.state)
 
     async def test_current_flourish_start_failure_retains_backoff(self):
-        self.front.begin_flourish = AsyncMock(side_effect=TimeoutError("controller offline"))
+        self.front.begin_flourish = AsyncMock(side_effect=TimeoutError("controller timed out"))
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100), \
                 patch(PACKAGE + ".display_scheduler.zones_for", return_value=[object()]):
             await self.scheduler.flourish(types.SimpleNamespace(data={"entity_id": self.key}))
