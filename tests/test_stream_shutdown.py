@@ -985,3 +985,31 @@ class PlaybackLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(g.task)
         self.assertFalse(g.pane_overrides)
         self.assertFalse(g.pane_states)
+
+    async def test_rollback_clears_stale_illumination_and_brightness_cache(self):
+        g=self.make_idle_group()
+        g._native_level_pct=100
+        g.pane_overrides.add("a")
+        g.pane_states[("a",0)]=(True,100,(255,0,0,0))
+        g.pane_states[("a",1)]=(True,100,(255,0,0,0))
+        g.combined_selected.add("a")
+        g.previous="off"
+        g.shutdown=AsyncMock()
+        await g.restore()
+        self.assertFalse(g.any_on())
+        self.assertFalse(g.pane_states)
+        self.assertFalse(g.combined_selected)
+        self.assertIsNone(g._native_level_pct)
+        g.shutdown.assert_awaited_once_with("off")
+
+    async def test_rejected_pane_reclaim_preserves_external_release_without_staging(self):
+        g=self.make_idle_group()
+        g._stream_release_reason="External mode: movie"
+        g.activate_start=AsyncMock(side_effect=RuntimeError("not admitted"))
+        g.shutdown=AsyncMock()
+        with self.assertRaisesRegex(RuntimeError,"not admitted"):
+            await g.update_pane(g.master,0,True,{})
+        self.assertEqual(g.stream_release_reason(),"External mode: movie")
+        self.assertFalse(g.pane_states)
+        self.assertFalse(g.pane_overrides)
+        g.shutdown.assert_not_awaited()

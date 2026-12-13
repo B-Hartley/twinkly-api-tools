@@ -749,6 +749,10 @@ class Group:
             if self.stream_release_reason():
                 self.close_udp()
                 return
+            # A rolled-back start no longer owns illuminated zones. Keep
+            # their preferences/maps but never revive their on selections.
+            self.clear_stream_state()
+            self._native_level_pct=None
             await self.shutdown(self.previous or "off")
             self.error=False
         except BaseException:
@@ -1165,6 +1169,7 @@ class Group:
             old_overrides=self.pane_overrides.copy()
             old_effects=self.pane_effects.copy()
             old_render=getattr(self,"flourish_render",None)
+            old_release=self.stream_release_reason()
             try:
                 if mac not in self.pane_overrides:
                     for i in range(len(self.pane_maps[mac])):
@@ -1193,7 +1198,12 @@ class Group:
                     if starting:
                         self.start_stream_worker("Twinkly virtual pane frames")
             except BaseException:
-                if not self.stream_release_reason():
+                reason=self.stream_release_reason()
+                # An already released external scene can be explicitly
+                # reclaimed. If admission fails before claim, undo local pane
+                # staging without ever sending a rollback to that scene.
+                if not reason or (reason==old_release and self.control_generation()==generation
+                                  and not getattr(self,"_stream_topology_changed",None)):
                     self.pane_states=old_states
                     self.pane_overrides=old_overrides
                     self.pane_effects=old_effects
