@@ -119,7 +119,7 @@ test('audio ending within the accepted duration tolerance finishes normally', ()
 });
 
 
-function seasonFixture({name="Christmas_2026", confirm=false, available=["fixture"]}={}) {
+function seasonFixture({name="Christmas_2026", confirm=false, available=["fixture"], archived=false}={}) {
   let Card;
   const confirmations=[], calls=[];
   const context=vm.createContext({
@@ -128,7 +128,7 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
   });
   vm.runInContext(fs.readFileSync('examples/symphony-preview-card.js','utf8'),context);
   const card=new Card();
-  const elements={season:{value:name},seasonAssessment:{textContent:""},status:{textContent:""}};
+  const elements={season:{value:name},seasonAssessment:{textContent:""},status:{textContent:""},previewSource:{textContent:""},roles:{},saveProfile:{},activateProfile:{}};
   card.$=id=>elements[id];
   card.pause=()=>{};
   card.reset=()=>{};
@@ -138,7 +138,7 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
     let value="";
     card.selects[role]={get value(){return value;},set value(next){value=available.includes(next)?next:"";}};
   }
-  const profiles={Christmas_2026:{revision:2,reviewed:true,roles:{kick:"fixture",snare:"missing"}}};
+  const profiles={Christmas_2026:{revision:2,reviewed:true,archive_available:archived,roles:{kick:"fixture",snare:"missing"}}};
   const report={name:"Christmas_2026",revision:2,active:true,status:"blocked",
     geometry_matches:null,physical_matches:null,roles:[
       {role:"kick",fixture:"fixture",status:"mapped",leds:4},
@@ -147,6 +147,7 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
     calls.push(msg);
     if(msg.action==="list")return {profiles,active:"Christmas_2026"};
     if(msg.action==="assess")return report;
+    if(msg.action==="archive")return {revision:2,archive_available:true};
     return {revision:1,reviewed:false};
   }};
   return {card,elements,confirmations,calls,report};
@@ -193,4 +194,34 @@ test('saving under a new season name sends a separate draft with no activation',
   assert.equal(msg.roles.kick,"fixture");
   assert.equal(f.confirmations.length,0);
   assert.match(f.elements.status.textContent,/Christmas_2027 revision 1 · draft/);
+});
+
+
+test('saved-map preview pins the season and disables editing until current maps are selected',async()=>{
+  const f=seasonFixture({archived:true});
+  await f.card.profileAction("preview");
+  assert.equal(f.card.archivePreview.name,"Christmas_2026");
+  assert.equal(f.card.archivePreview.revision,2);
+  assert.equal(f.elements.roles.hidden,true);
+  assert.equal(f.elements.saveProfile.disabled,true);
+  assert.equal(f.elements.activateProfile.disabled,true);
+  assert.match(f.elements.previewSource.textContent,/historical maps only/);
+  await f.card.profileAction("activate");
+  assert.match(f.elements.status.textContent,/Load current maps before/);
+  assert.deepEqual(f.calls.map(c=>c.action),["list","list"]);
+  await f.card.profileAction("load");
+  assert.equal(f.card.archivePreview,null);
+  assert.equal(f.elements.roles.hidden,false);
+  assert.equal(f.elements.activateProfile.disabled,false);
+});
+
+test('legacy season must be archived before previewing and archiving is explicit',async()=>{
+  const f=seasonFixture();
+  await f.card.profileAction("preview");
+  assert.match(f.elements.status.textContent,/Archive the matching saved maps/);
+  assert.equal(f.card.archivePreview,undefined);
+  await f.card.profileAction("archive");
+  assert.equal(f.calls.at(-1).action,"archive");
+  assert.equal(f.calls.at(-1).revision,2);
+  assert.match(f.elements.status.textContent,/Saved geometry available/);
 });
