@@ -107,7 +107,11 @@ Keep the original request deadline; recovery must not extend it. Once native
 recovery completes, a still-valid replacement may start on the next scheduler
 tick. Expiry, Stop, daylight, disabled scheduling and operating-hour cutoffs
 cancel the queued request. A request received during a committed off write
-must not reappear when ordinary daylight playback later resumes.
+must not reappear when ordinary daylight playback later resumes. The
+flourish command rejects requests during an owned pending native or
+recovery shutdown, even if darkness returns before the off retry. A
+native shutdown clears the earlier queued effect before any off write;
+an unaffected display can still accept an all-display flourish.
 Never replace/unplug a controller during a performance. Test a routine
 reload with ordinary native playback, then check discovery, logs and
 scheduled control. A healthy native movie should not be stopped by group
