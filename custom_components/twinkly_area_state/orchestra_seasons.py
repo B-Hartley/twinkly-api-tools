@@ -5,7 +5,7 @@ import json
 import re
 
 from homeassistant.helpers.storage import Store
-from .symphony_preview import compile_preview
+from .symphony_preview import compile_preview, preview_chunk
 from .symphony import draft_score
 
 def fingerprint(prepared):
@@ -52,6 +52,33 @@ def assess_roles(geometry, bindings):
     return rows
 
 
+def snapshot_geometry(geometry, roles, points):
+    """Retain only selected ordered 2D coordinates and fixture aliases."""
+    return {
+        "maps": {key: {"source": "2d", "count": len(coords),
+                       "points": [list(point) for point in coords]}
+                 for key, coords in points.items()},
+        "aliases": {key: list(geometry["aliases"][key])
+                    for key in set(roles.values()) if key not in points},
+    }
+
+
+def profile_summary(profile):
+    """Keep coordinates out of profile listings and ordinary mutation replies."""
+    return {**{key: value for key, value in profile.items() if key != "preview_geometry"},
+            "archive_available": profile.get("preview_geometry") is not None}
+
+
+def render_archived_preview(profile, start_frame, count, brightness):
+    """Render saved maps only, never a substitute current/live layout."""
+    geometry = profile["preview_geometry"]
+    roles = profile["roles"]
+    prepared, _ = compile_preview(geometry, roles)
+    if fingerprint(prepared) != profile["fingerprint"]:
+        raise ValueError("Archived geometry failed its fingerprint check")
+    return preview_chunk(geometry, roles, start_frame, count, brightness)
+
+
 class SeasonLibrary:
     def __init__(self,hass,entry_id,ctx=None):
         self.ctx=ctx
@@ -68,7 +95,38 @@ class SeasonLibrary:
 
     async def list(self):
         async with self.lock:
-            return await self._load()
+            data = await self._load()
+            return {**data, "profiles": {name: profile_summary(profile)
+                                        for name, profile in data["profiles"].items()}}
+
+    async def archived_profile(self, name, revision):
+        self.validate_name(name)
+        async with self.lock:
+            data = await self._load()
+            profile = data["profiles"].get(name)
+            if not profile or profile["revision"] != revision:
+                raise ValueError("Profile changed; reload the archived preview")
+            if profile.get("preview_geometry") is None:
+                raise ValueError("No saved geometry; archive the matching season before remapping")
+            return profile
+
+    async def archive(self, name, geometry, revision):
+        """Backfill an older profile only from its matching loaded mapping."""
+        self.validate_name(name)
+        async with self.lock:
+            data = await self._load()
+            profile = data["profiles"].get(name)
+            if not profile or profile["revision"] != revision:
+                raise ValueError("Profile changed; reload before archiving")
+            if profile.get("preview_geometry") is not None:
+                return profile_summary(profile)
+            prepared, points = compile_preview(geometry, profile["roles"])
+            if fingerprint(prepared) != profile["fingerprint"]:
+                raise ValueError("Geometry changed; cannot archive the original season")
+            self._check_physical(profile, prepared)
+            profile["preview_geometry"] = snapshot_geometry(geometry, profile["roles"], points)
+            await self.store.async_save(data)
+            return profile_summary(profile)
 
     async def assess(self, name, geometry, revision):
         """Compare a saved season with current loaded maps without editing it."""
@@ -101,8 +159,9 @@ class SeasonLibrary:
 
     async def save(self,name,roles,geometry,expected_revision=None):
         self.validate_name(name)
-        prepared,_=compile_preview(geometry,roles)
+        prepared,points=compile_preview(geometry,roles)
         digest=fingerprint(prepared)
+        snapshot=snapshot_geometry(geometry,roles,points)
         physical=self._physical(prepared)
         async with self.lock:
             data=await self._load()
@@ -114,12 +173,13 @@ class SeasonLibrary:
                 raise ValueError("Profile limit reached")
             profile={"roles":dict(roles),"fingerprint":digest,
                      "physical_fingerprint":physical,
-                     "revision":(revision or 0)+1,"reviewed":False}
+                     "revision":(revision or 0)+1,"reviewed":False,
+                     "preview_geometry":snapshot}
             data["profiles"][name]=profile
             if data["active"]==name:
                 data["active"]=None
             await self.store.async_save(data)
-            return profile
+            return profile_summary(profile)
 
     def _physical(self,prepared):
         if self.ctx is None:
@@ -144,7 +204,7 @@ class SeasonLibrary:
             self._check_physical(profile,prepared)
             profile["reviewed"]=True
             await self.store.async_save(data)
-            return profile
+            return profile_summary(profile)
 
     async def activate(self,name,geometry,revision):
         async with self.lock:
@@ -158,4 +218,4 @@ class SeasonLibrary:
             self._check_physical(profile,prepared)
             data["active"]=name
             await self.store.async_save(data)
-            return profile
+            return profile_summary(profile)
