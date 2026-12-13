@@ -463,3 +463,59 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(controller.flourish_render,render)
         controller.mode.assert_not_awaited()
         controller.native_level.assert_not_awaited()
+
+    async def test_close_preserves_healthy_native_movie(self):
+        controller=self.make_group("Movie: A")
+        await controller.close()
+        self.assertEqual(controller.native_effect,"Movie: A")
+        controller.validate.assert_not_awaited()
+        controller.shutdown.assert_not_awaited()
+        controller.close_udp.assert_called_once()
+
+    async def test_close_stops_pending_flourish_even_if_locally_inactive(self):
+        controller=self.make_group()
+        controller._flourish_recovery=("Movie: A",80)
+        await controller.close()
+        controller.validate.assert_awaited_once()
+        controller.shutdown.assert_awaited_once_with("off")
+        self.assertIsNone(controller._flourish_recovery)
+        self.assertFalse(controller.error)
+
+    async def test_close_cancels_and_joins_worker_before_retry(self):
+        controller=self.make_group()
+        controller.active=True
+        controller.task=worker=asyncio.create_task(asyncio.sleep(100))
+        controller.validate.side_effect=RuntimeError("TimeoutError")
+        with self.assertRaisesRegex(RuntimeError,"TimeoutError"):
+            await controller.close()
+        self.assertTrue(worker.done())
+        self.assertTrue(controller.error)
+        self.assertFalse(controller.active)
+        controller.shutdown.assert_not_awaited()
+        controller.validate.side_effect=None
+        await controller.close()
+        controller.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(controller.error)
+
+    async def test_close_does_not_send_to_replaced_or_externally_owned_hardware(self):
+        for attribute in ("_stream_topology_changed","_stream_release_reason"):
+            controller=self.make_group()
+            setattr(controller,attribute,"ownership lost")
+            await controller.close()
+            controller.validate.assert_not_awaited()
+            controller.shutdown.assert_not_awaited()
+
+    async def test_group_guard_rejects_new_playback_during_unload(self):
+        controller=self.make_group()
+        controller.ctx={"unloading":True}
+        with self.assertRaisesRegex(RuntimeError,"unloading"):
+            await controller.play_movie("Movie: A",80)
+        controller.validate.assert_not_awaited()
+
+    async def test_close_joins_stranded_worker_without_stopping_native_movie(self):
+        controller=self.make_group("Movie: A")
+        controller.task=worker=asyncio.create_task(asyncio.sleep(100))
+        await controller.close()
+        self.assertTrue(worker.done())
+        self.assertEqual(controller.native_effect,"Movie: A")
+        controller.shutdown.assert_not_awaited()

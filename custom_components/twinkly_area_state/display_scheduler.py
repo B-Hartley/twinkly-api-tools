@@ -143,7 +143,7 @@ class DisplayScheduler:
 
     def idle(self):
         show = self.ctx["show"]
-        return (not self.ctx.get("recovery_reloading") and show.status not in BUSY and not (show.task and not show.task.done())
+        return (not self.ctx.get("unloading") and not self.ctx.get("recovery_reloading") and show.status not in BUSY and not (show.task and not show.task.done())
                 and not self.ctx["maintenance"].enabled
                 and not getattr(self.ctx.get("mapping"), "enabled", False))
 
@@ -211,8 +211,8 @@ class DisplayScheduler:
         # Share the scheduler/show lock: build patches from the latest saved
         # profile, and do not publish new settings during an old-profile tick.
         async with self.ctx["show"]._lifecycle_lock:
-            if self.ctx.get("recovery_reloading"):
-                raise ValueError("Integration is reloading; try again afterwards")
+            if self.ctx.get("unloading") or self.ctx.get("recovery_reloading"):
+                raise ValueError("Integration is reloading or unloading; try again afterwards")
             if key not in dict(self.groups()):
                 raise ValueError("Expected a discovered physical group")
             if self.profile_storage_error:
@@ -245,6 +245,8 @@ class DisplayScheduler:
             self.notify()
 
     def manual(self, key, brightness=False, off=False):
+        if self.ctx.get("unloading"):
+            raise ValueError("Integration is unloading; try again afterwards")
         state = self.state(key)
         revision = state["manual_revision"] = state.get("manual_revision", 0) + 1
         # Any explicit aggregate command supersedes a queued daylight resume.
@@ -271,6 +273,8 @@ class DisplayScheduler:
         daylight and communication guards. Do not force rotation, wake an off
         display, end a flourish or change the stored override duration.
         """
+        if self.ctx.get("unloading"):
+            raise ValueError("Integration is unloading; try again afterwards")
         key = call.data["entity_id"]
         if key not in dict(self.groups()):
             raise ValueError("Expected a discovered physical group")
@@ -803,6 +807,8 @@ class DisplayScheduler:
             await asyncio.sleep(5)
 
     def start(self):
+        if self.ctx.get("unloading") or (self.task is not None and not self.task.done()):
+            return
         self.task = self.hass.async_create_background_task(self.run(), "Twinkly display scheduler")
 
     async def close(self):
@@ -811,3 +817,17 @@ class DisplayScheduler:
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
         await self.stop_house_flourish()
+
+    async def flush_manual_holds(self):
+        """Wait for any in-flight hold save, and resolve uncertain persistence."""
+        if self.manual_holds_dirty or self.hold_storage_status == "save_failed":
+            if not await self.save_manual_holds():
+                raise RuntimeError("Manual display holds have not been saved")
+        else:
+            # A save may already be in flight, with the desired state changed
+            # back to the last acknowledged snapshot during that write.
+            async with self._hold_lock:
+                pass
+            if self.manual_holds_dirty or self.hold_storage_status == "save_failed":
+                if not await self.save_manual_holds():
+                    raise RuntimeError("Manual display holds have not been saved")

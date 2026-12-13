@@ -72,6 +72,8 @@ class Group:
 
     def guard(self):
         self.guard_topology()
+        if getattr(self, "ctx", {}).get("unloading"):
+            raise HomeAssistantError("Twinkly is unloading; retry after reload")
         if getattr(self, "ctx", {}).get("recovery_reloading"):
             raise HomeAssistantError("Twinkly recovery in progress")
         if getattr(self, "maintenance", None) is not None:
@@ -1264,6 +1266,40 @@ class Group:
                     if failures>=3 and not self.error:
                         self.error=True
                         self.notify()
+
+    async def close(self):
+        """Drain this entry's stream, not a healthy native or external movie."""
+        worker = None
+        try:
+            async with self.lock:
+                reason = self.stream_release_reason()
+                if reason:
+                    worker = getattr(self, "task", None)
+                    self.abandon_stream(reason, topology_changed=bool(
+                        getattr(self, "_stream_topology_changed", None)))
+                    return
+                pending = getattr(self, "_flourish_recovery", None)
+                if not self.active and not self.error and pending is None:
+                    worker = self.detach_stream()
+                    self.flourish_render = None
+                    self.close_udp()
+                    return
+                # Cancel local transmission before verifying hardware identity.
+                worker = self.detach_stream()
+                self.close_udp()
+                try:
+                    await self.validate()
+                    await self.finish_idle()
+                except self.TopologyChanged as exc:
+                    if not getattr(self, "_stream_topology_changed", None):
+                        self.abandon_stream(str(exc), topology_changed=True)
+                except BaseException:
+                    self.error = True
+                    self.notify()
+                    raise
+        finally:
+            if worker is not None and worker is not asyncio.current_task():
+                await asyncio.gather(worker, return_exceptions=True)
 
     async def stop(self,movie=False):
         async with self.lock:

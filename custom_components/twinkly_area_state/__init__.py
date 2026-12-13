@@ -1016,16 +1016,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    await hass.data[DOMAIN][entry.entry_id]["recovery"].close()
-    await hass.data[DOMAIN][entry.entry_id]["display_scheduler"].close()
-    await hass.data[DOMAIN][entry.entry_id]["soak"].stop()
-    await hass.data[DOMAIN][entry.entry_id]["visitor"].close()
-    await hass.data[DOMAIN][entry.entry_id]["show"].stop()
-    for group in hass.data[DOMAIN][entry.entry_id].get("virtual_groups", []):
-        await group.stop()
-    maintenance = hass.data[DOMAIN][entry.entry_id]["maintenance"]
+    from .lifecycle import drain_entry, publish_unload_state
+
+    ctx = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if ctx is None:
+        return True
+    if not await drain_entry(ctx):
+        _LOGGER.error("Twinkly unload incomplete; entry suspended: %s", ", ".join(ctx["unload_errors"]))
+        return False
+    maintenance = ctx["maintenance"]
     platforms = ["button", "sensor", "switch", "select"] + (["light"] if maintenance.light_loaded else [])
-    if not await hass.config_entries.async_unload_platforms(entry, platforms):
+    try:
+        unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
+    except Exception:
+        _LOGGER.exception("Twinkly platform unload failed")
+        unloaded = False
+    if not unloaded:
+        ctx["unload_errors"] = ["Platform unload incomplete"]
+        publish_unload_state(ctx)
         return False
     for service in ("start_network_soak", "stop_network_soak", "save_state", "restore_state", "office_window_plan",
                     "capture_groups", "replace_group_reference", "capture_3d_maps", "verify_archives",

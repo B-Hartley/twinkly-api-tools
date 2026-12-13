@@ -1310,3 +1310,63 @@ class RecoveryIntentTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.profiles[self.key]=DisplayProfile()
         await self.scheduler.tick()
         self.front.recover_flourish.assert_awaited_once_with(191,expected_recovery=pending)
+
+class SchedulerUnloadTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.ctx["unloading"]=True
+        self.scheduler.hold_store=types.SimpleNamespace(async_save=AsyncMock())
+        self.scheduler.hold_storage_status="ok"
+
+    async def test_unloading_rejects_new_intent_and_skips_tick(self):
+        self.assertFalse(self.scheduler.idle())
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            self.scheduler.manual(self.key,off=True)
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.scheduler.configure(types.SimpleNamespace(data={"entity_id":self.key,"profile":{}}))
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.scheduler.clear_brightness_override(types.SimpleNamespace(data={"entity_id":self.key}))
+        await self.scheduler.tick()
+        self.front.scheduled_movie.assert_not_awaited()
+        self.scheduler.start()
+        self.assertIsNone(self.scheduler.task)
+
+    async def test_flush_pending_manual_holds(self):
+        self.scheduler.manual_holds[self.key]="2026-12-03"
+        await self.scheduler.flush_manual_holds()
+        self.scheduler.hold_store.async_save.assert_awaited_once_with({self.key:"2026-12-03"})
+        self.assertFalse(self.scheduler.manual_holds_dirty)
+
+    async def test_flush_reports_failed_hold_save(self):
+        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.scheduler.hold_store.async_save.side_effect=OSError("disk offline")
+        with self.assertLogs(level="ERROR"),self.assertRaisesRegex(RuntimeError,"not been saved"):
+            await self.scheduler.flush_manual_holds()
+        self.assertTrue(self.scheduler.manual_holds_dirty)
+
+    async def test_flush_resolves_uncertain_save_even_when_snapshot_matches(self):
+        self.scheduler.hold_storage_status="save_failed"
+        await self.scheduler.flush_manual_holds()
+        self.scheduler.hold_store.async_save.assert_awaited_once_with({})
+        self.assertEqual(self.scheduler.hold_storage_status,"ok")
+
+    async def test_flush_waits_for_inflight_write_then_saves_newer_snapshot(self):
+        entered,released=asyncio.Event(),asyncio.Event()
+        writes=[]
+        async def save(data):
+            writes.append(data)
+            if len(writes)==1:
+                entered.set()
+                await released.wait()
+        self.scheduler.hold_store.async_save.side_effect=save
+        self.scheduler.manual_holds[self.key]="2026-12-03"
+        first=asyncio.create_task(self.scheduler.save_manual_holds())
+        await asyncio.wait_for(entered.wait(),1)
+        self.scheduler.manual_holds.clear()
+        flush=asyncio.create_task(self.scheduler.flush_manual_holds())
+        await asyncio.sleep(0)
+        self.assertFalse(flush.done())
+        released.set()
+        await asyncio.gather(first,flush)
+        self.assertEqual(writes,[{self.key:"2026-12-03"},{}])
+        self.assertFalse(self.scheduler.manual_holds_dirty)

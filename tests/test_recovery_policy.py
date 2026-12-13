@@ -43,6 +43,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.manual_holds_dirty=False
         self.assertTrue(self.check())
 
+    def test_uncertain_manual_hold_save_blocks_automatic_reload(self):
+        self.scheduler.hold_storage_status="save_failed"
+        self.assertFalse(self.check())
+        self.scheduler.hold_storage_status="ok"
+        self.assertTrue(self.check())
+
     def test_threshold_and_cooldown(self):
         self.assertFalse(self.check(clock=699))
         self.assertTrue(self.check())
