@@ -63,3 +63,42 @@ test('completed handover reports unrestorable scenes without claiming they were 
  assert.match(report.textContent,/Previous scenes unavailable for 2 group\(s\); those groups were left off/);
  assert.doesNotMatch(report.textContent,/WARNING: cleanup incomplete/);
 });
+
+
+function readinessFixture(response, base = "") {
+  let Card;
+  vm.runInNewContext(source,{HTMLElement:class{},customElements:{get:()=>undefined,define:(n,c)=>{Card=c}}});
+  const card=new Card(), calls=[];
+  const elements={check:{},result:{},house:{checked:false},car:{checked:false},audioBase:{value:base}};
+  card.shadowRoot={getElementById:id=>elements[id]};
+  card._hass={callWS:async msg=>{calls.push(msg);return response}};
+  return {card,calls,elements};
+}
+
+test('verified soundtrack and active season are shown with a qualified readiness result',async()=>{
+  const f=readinessFixture({mapping_valid:true,active_season:'Christmas_2027',season_revision:3,
+    installed_audio:{status:'verified',reason:null},audible_rehearsal_available:true,speaker_ready:true},
+    ' https://ha.example/local/shows ');
+  await f.card.check();
+  assert.equal(f.calls[0].audio_base,'https://ha.example/local/shows');
+  assert.match(f.elements.result.textContent,/Active season: Christmas_2027 · revision 3/);
+  assert.match(f.elements.result.textContent,/Verified local MP3 size and checksum/);
+  assert.match(f.elements.result.textContent,/physical audio delivery still unverified/);
+  assert.equal(f.elements.check.disabled,false);
+});
+
+test('missing or corrupt soundtrack is not represented as ready',async()=>{
+  const f=readinessFixture({mapping_valid:true,speaker_ready:true,audible_rehearsal_available:false,
+    installed_audio:{status:'invalid',reason:'Installed soundtrack checksum differs from the release'}});
+  await f.card.check();
+  assert.match(f.elements.result.textContent,/NOT READY — Installed soundtrack checksum differs/);
+  assert.match(f.elements.result.textContent,/Audible rehearsal: Not ready/);
+  assert.equal(Object.hasOwn(f.calls[0],'audio_base'),false);
+});
+
+test('old backend response stays conditional instead of claiming verification',async()=>{
+  const f=readinessFixture({mapping_valid:true,audible_rehearsal_available:true});
+  await f.card.check();
+  assert.match(f.elements.result.textContent,/Conditional; installed MP3 has not been verified/);
+  assert.match(f.elements.result.textContent,/Not reported by this integration version/);
+});
