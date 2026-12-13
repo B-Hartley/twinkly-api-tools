@@ -1846,3 +1846,72 @@ class DisplayPhaseDispatchTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.front.scheduled_movie.assert_awaited_once()
         self.back.scheduled_movie.assert_not_awaited()
+
+
+class PlaybackDiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.state = self.scheduler.state(self.key)
+
+    def diagnostic(self, clock=100):
+        return self.scheduler.playback_diagnostics(self.key, self.front, clock)
+
+    async def test_tracked_modes_do_not_claim_physical_confirmation(self):
+        self.assertEqual(self.diagnostic()["tracked_mode"], "native_movie")
+        self.front.native_effect = None
+        self.assertEqual(self.diagnostic()["tracked_mode"], "untracked")
+        self.front.active = True
+        self.assertEqual(self.diagnostic()["tracked_mode"], "realtime")
+        self.front.flourish_render = (object(),)
+        self.assertEqual(self.diagnostic()["tracked_mode"], "flourish")
+        self.front.error = True
+        self.assertEqual(self.diagnostic()["tracked_mode"], "uncertain")
+        self.front._stream_release_reason = "external"
+        self.assertEqual(self.diagnostic()["tracked_mode"], "external_control")
+        self.front._stream_topology_changed = "replaced"
+        self.assertEqual(self.diagnostic()["tracked_mode"], "rescan_required")
+
+    async def test_pending_shutdown_and_retry_take_priority_over_resume(self):
+        self.state.update(daylight_shutdown_generation=0,
+                          daylight_resume=("Movie: A", 0), retry_at=115)
+        before = dict(self.state)
+        self.assertEqual(self.diagnostic(), {
+            "tracked_mode": "native_movie", "pending_transition": "daylight_shutdown",
+            "retry_seconds": 15})
+        self.assertEqual(self.state, before)
+        self.front.scheduled_movie.assert_not_awaited()
+        self.state["window_shutdown_generation"] = 0
+        self.assertEqual(self.diagnostic()["pending_transition"], "window_shutdown")
+        self.state.pop("window_shutdown_generation")
+        self.state.pop("daylight_shutdown_generation")
+        self.state["next"] = 160
+        self.assertEqual(self.diagnostic()["pending_transition"], "daylight_resume")
+        self.assertEqual(self.diagnostic()["retry_seconds"], 60)
+
+    async def test_recovery_pause_and_uncertain_native_state(self):
+        self.front._native_reconcile_required = True
+        self.front._flourish_recovery = ("Movie: A", 80)
+        self.state["retry_at"] = 120
+        self.assertEqual(self.diagnostic()["tracked_mode"], "uncertain")
+        self.assertEqual(self.diagnostic()["pending_transition"], "flourish_restore")
+        self.scheduler.profiles[self.key] = DisplayProfile(enabled=False)
+        self.assertEqual(self.diagnostic()["pending_transition"], "flourish_restore_paused")
+        self.assertEqual(self.diagnostic()["retry_seconds"], 0)
+        self.state["recovery_shutdown"] = True
+        self.assertEqual(self.diagnostic()["pending_transition"], "flourish_shutdown")
+
+    async def test_stale_generation_and_released_ownership_not_reported_as_pending(self):
+        self.state.update(daylight_shutdown_generation=0,
+                          daylight_resume=("Movie: A", 0), retry_at=115)
+        self.front.control_generation.return_value = 1
+        self.assertIsNone(self.diagnostic()["pending_transition"])
+        self.front._stream_release_reason = "external"
+        self.state["window_shutdown_generation"] = 1
+        self.assertIsNone(self.diagnostic()["pending_transition"])
+        self.assertEqual(self.diagnostic()["retry_seconds"], 0)
+
+    async def test_startup_reports_pending_shutdown_not_already_playing(self):
+        self.state.update(daylight_shutdown_generation=0, daylight_resume=("Movie: A", 0))
+        result = self.scheduler.startup_diagnostics(
+            self.key, self.front, self.scheduler.now(), 100)
+        self.assertEqual(result["reason"], "shutdown_pending")
