@@ -256,16 +256,19 @@ async def websocket_symphony_preview(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/orchestra_seasons",
-    vol.Required("action"): vol.In(("list","save","review","activate","assess")),
+    vol.Required("action"): vol.In(("list","save","review","activate","assess","archive","preview")),
     vol.Optional("name"): str,
     vol.Optional("roles"): dict,
     vol.Optional("revision"): vol.Any(None,vol.All(int,vol.Range(min=1))),
+    vol.Optional("start_frame"): vol.All(int,vol.Range(min=0,max=3599)),
+    vol.Optional("count", default=15): vol.All(int,vol.Range(min=1,max=15)),
+    vol.Optional("brightness", default=0.5): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
 })
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_orchestra_seasons(hass, connection, msg):
     from homeassistant.exceptions import HomeAssistantError
-    from .orchestra_seasons import SeasonLibrary
+    from .orchestra_seasons import SeasonLibrary, render_archived_preview
     entries = [(key,ctx) for key,ctx in hass.data.get(DOMAIN, {}).items()
                if isinstance(ctx, dict) and "store" in ctx]
     if len(entries) != 1:
@@ -279,6 +282,15 @@ async def websocket_orchestra_seasons(hass, connection, msg):
         action=msg["action"]
         if action=="list":
             result=await library.list()
+        elif action=="preview":
+            # Archived simulation never depends on live discovery or devices.
+            name, revision = msg["name"], msg["revision"]
+            profile = await library.archived_profile(name, revision)
+            result = await hass.async_add_executor_job(
+                render_archived_preview, profile, msg["start_frame"],
+                msg.get("count", 15), msg.get("brightness", 0.5))
+            result.update(season_name=name, season_revision=revision,
+                          fidelity="Saved seasonal 2D geometry; current score; simulated output")
         else:
             show=ctx.get("show")
             if show is None:
@@ -298,11 +310,14 @@ async def websocket_orchestra_seasons(hass, connection, msg):
                 name=msg["name"]
                 library.validate_name(name)
                 archive=await ctx["store"].async_load() or {}
-                if action=="assess":
-                    # Assess only the current loaded topology and its saved maps.
+                if action in ("assess", "archive"):
+                    # Compare only current loaded topology and its saved maps.
                     # Do not silently substitute an old offline preview.
                     geometry=preview_geometry(ctx,archive)
-                    result=await library.assess(name,geometry,msg["revision"])
+                    if action=="assess":
+                        result=await library.assess(name,geometry,msg["revision"])
+                    else:
+                        result=await library.archive(name,geometry,msg["revision"])
                 else:
                     required=await hass.async_add_executor_job(preview_targets)
                     geometry=loaded_preview_data(ctx,archive,required)
