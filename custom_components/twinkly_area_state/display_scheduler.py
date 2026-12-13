@@ -649,6 +649,24 @@ class DisplayScheduler:
                      or daylight_generation is not None)):
             await self._shutdown_native(tick, shutdown_generation, daylight_generation)
             return
+        if await self._resume_daylight_movie(tick):
+            return
+        if (not group.native_effect and not group.active and not group.error
+                and await self.start_if_scheduled(key, group, p, state, generation, clock)):
+            return
+        if not p.enabled or not group.native_effect or group.active or group.error:
+            state.update(until=0, next=0, mode="daylight" if blocked and in_hours else "off")
+            return
+        if not self.idle():
+            return True
+        await self._rotate_native(tick)
+
+    async def _resume_daylight_movie(self, tick):
+        """Return whether a suspended movie owns this display's next decision."""
+        key, group, p, state = tick.key, tick.group, tick.profile, tick.state
+        now, clock = tick.now, tick.clock
+        today = now.date()
+        blocked, in_hours = tick.blocked, tick.in_hours
         if not p.enabled or group.active or group.native_effect:
             state.pop("daylight_resume", None)
         if (not blocked and p.enabled and not group.native_effect and not group.active
@@ -661,7 +679,7 @@ class DisplayScheduler:
                 if clock < state["next"] or not self.daylight_resume_ready(key, blocked):
                     # Keep ownership of the suspended movie; an invalid
                     # lux sample must neither restart it nor discard it.
-                    return
+                    return True
                 level = round(p.brightness(now)*255/100)
 
                 def resume_requested():
@@ -681,27 +699,19 @@ class DisplayScheduler:
                         # Retain only this attempt, never a manual off.
                         state["daylight_resume"] = (movie, group.control_generation())
                         state["next"] = monotonic()+60
-                    return
+                    return True
                 if state.get("daylight_resume") is not resume:
-                    return
+                    return True
                 if applied is False and not resume_requested():
                     # Conditions may change during read-only preflight.
                     # The next tick re-evaluates this same intent.
-                    return
+                    return True
                 state.pop("daylight_resume", None)
                 if applied:
                     state.update(mode="normal", next=monotonic()+p.movie_seconds)
-                return
+                return True
             state.pop("daylight_resume", None)
-        if (not group.native_effect and not group.active and not group.error
-                and await self.start_if_scheduled(key, group, p, state, generation, clock)):
-            return
-        if not p.enabled or not group.native_effect or group.active or group.error:
-            state.update(until=0, next=0, mode="daylight" if blocked and in_hours else "off")
-            return
-        if not self.idle():
-            return True
-        await self._rotate_native(tick)
+        return False
 
     async def _recover_pending_flourish(self, tick, pending):
         """Resolve the prior stream before any new playback decision."""
@@ -877,7 +887,7 @@ class DisplayScheduler:
     async def _shutdown_native(self, tick, shutdown_generation, daylight_generation):
         """Finish the owned native-off transition, even across retry boundaries."""
         key, group, p, state = tick.key, tick.group, tick.profile, tick.state
-        now, clock = tick.now, tick.clock
+        clock = tick.clock
         generation, revision = tick.generation, tick.revision
         outside_hours = p.enabled and not tick.in_hours
         manual_hold = tick.manual_hold
