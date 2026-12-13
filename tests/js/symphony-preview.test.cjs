@@ -117,3 +117,80 @@ test('audio ending within the accepted duration tolerance finishes normally', ()
     assert.doesNotMatch(f.elements.scene.textContent, /early/);
   }
 });
+
+
+function seasonFixture({name="Christmas_2026", confirm=false, available=["fixture"]}={}) {
+  let Card;
+  const confirmations=[], calls=[];
+  const context=vm.createContext({
+    HTMLElement:class{},customElements:{get:()=>undefined,define:(n,c)=>{Card=c}},
+    window:{confirm:message=>{confirmations.push(message);return confirm;}}
+  });
+  vm.runInContext(fs.readFileSync('examples/symphony-preview-card.js','utf8'),context);
+  const card=new Card();
+  const elements={season:{value:name},seasonAssessment:{textContent:""},status:{textContent:""}};
+  card.$=id=>elements[id];
+  card.pause=()=>{};
+  card.reset=()=>{};
+  card.selects={};
+  for(const role of ["kick","snare","tom_high","tom_low","cymbal","sleigh",
+    "strings","pluck","brass","piano","chime","baton","countdown"]){
+    let value="";
+    card.selects[role]={get value(){return value;},set value(next){value=available.includes(next)?next:"";}};
+  }
+  const profiles={Christmas_2026:{revision:2,reviewed:true,roles:{kick:"fixture",snare:"missing"}}};
+  const report={name:"Christmas_2026",revision:2,active:true,status:"blocked",
+    geometry_matches:null,physical_matches:null,roles:[
+      {role:"kick",fixture:"fixture",status:"mapped",leds:4},
+      {role:"snare",fixture:"missing",status:"fixture_missing"}]};
+  card._hass={callWS:async msg=>{
+    calls.push(msg);
+    if(msg.action==="list")return {profiles,active:"Christmas_2026"};
+    if(msg.action==="assess")return report;
+    return {revision:1,reviewed:false};
+  }};
+  return {card,elements,confirmations,calls,report};
+}
+
+test('season assessment reads saved revision without modifying assignments',async()=>{
+  const f=seasonFixture();
+  f.card.selects.kick.value="fixture";
+  await f.card.profileAction("assess");
+  assert.deepEqual(f.calls.map(c=>c.action),["list","assess"]);
+  assert.equal(f.calls[1].revision,2);
+  assert.equal(f.card.selects.kick.value,"fixture");
+  assert.match(f.elements.seasonAssessment.textContent,/Blocked/);
+  assert.match(f.elements.seasonAssessment.textContent,/snare: missing · fixture missing/);
+  assert.match(f.elements.status.textContent,/No profile or device settings changed/);
+});
+
+test('loading a season retains missing fixture warning in final status',async()=>{
+  const f=seasonFixture();
+  await f.card.profileAction("load");
+  assert.equal(f.card.selects.kick.value,"fixture");
+  assert.equal(f.card.selects.snare.value,"");
+  assert.match(f.elements.status.textContent,/Missing fixtures — snare: missing/);
+});
+
+test('saving the active season requires explicit confirmation',async()=>{
+  const f=seasonFixture();
+  await f.card.profileAction("load");
+  await f.card.profileAction("save");
+  assert.equal(f.confirmations.length,1);
+  assert.match(f.confirmations[0],/deactivate/);
+  assert.deepEqual(f.calls.map(c=>c.action),["list","list"]);
+});
+
+test('saving under a new season name sends a separate draft with no activation',async()=>{
+  const f=seasonFixture();
+  await f.card.profileAction("load");
+  f.elements.season.value="Christmas_2027";
+  await f.card.profileAction("save");
+  const msg=f.calls.at(-1);
+  assert.equal(msg.action,"save");
+  assert.equal(msg.name,"Christmas_2027");
+  assert.equal(msg.revision,null);
+  assert.equal(msg.roles.kick,"fixture");
+  assert.equal(f.confirmations.length,0);
+  assert.match(f.elements.status.textContent,/Christmas_2027 revision 1 · draft/);
+});

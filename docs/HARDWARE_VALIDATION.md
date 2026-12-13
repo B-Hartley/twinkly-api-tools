@@ -58,7 +58,21 @@ Observe an entire performance and confirm its intended final state, house
 light restoration and speaker volume. Use Stop if anything is unexpected.
 Do not treat successful browser simulation as physical playback verification.
 
-## 5. Recovery and reload
+## 5. Seasonal remapping
+
+Keep the working season under its existing name. Load its instrument
+assignments, enter a different season name and save a draft. Assess saved
+profile compares its recorded bindings with the currently loaded maps,
+reports missing/incomplete 2D fixtures and overlapping selections, and
+checks geometry and physical-binding fingerprints. It does not save, review,
+activate or write to controllers. A matching fingerprint cannot establish
+that lights have not been physically rehung. Always check orientation and
+membership visually before confirming review and activation. Saving over
+the active profile deactivates it; prefer a new name to preserve the old one.
+This workflow does not archive independent historical geometry for side-by-side
+simulation yet.
+
+## 6. Recovery and reload
 
 Observe natural communications interruptions if they occur. Record the
 affected controller, error, retry delay, ownership and eventual outcome.
