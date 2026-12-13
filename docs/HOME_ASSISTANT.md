@@ -163,6 +163,23 @@ storage, then retry the integration reload from Home Assistant. Successful
 unload removes the service registry and entry data. No automatic show restart
 is attempted.
 
+## Realtime startup and scene replacement
+
+Combined controller commands preflight all new streams before changing
+playback. If an activation fails or is cancelled, only groups that actually
+claimed a new session are rolled back. A group that never began activation
+retains its previous playback and recovery intent. A failed replacement of
+an active stream preserves its existing renderer, recovery token and scene
+until a complete replacement succeeds. Confirmed topology loss is never
+rolled back into an old local lighting state.
+
+New frame workers are created inside the startup transaction: if task
+creation fails, started workers are cancelled and joined and claimed streams
+are rolled back. For already interrupted native playback, the existing
+conservative rollback policy remains unchanged; the integration does not
+guess a previous movie or brightness. Controller communication and physical
+playback should still be validated on the installed hardware.
+
 ## Home Assistant UI / actions
 
 A **Twinkly Area Manager** device contains three buttons, also available as actions in
