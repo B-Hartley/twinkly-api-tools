@@ -101,6 +101,13 @@ brightness if a ramp changes during preflight. A failed daylight shutdown
 retains its generation-scoped cleanup even if the lux reading falls before
 the retry. Do not grant a daylight resume after a local date change or while
 a manual Off hold is active.
+A replacement flourish accepted while an older effect is finishing must
+survive that effect's cleanup and required recovery, including retry backoff.
+Keep the original request deadline; recovery must not extend it. Once native
+recovery completes, a still-valid replacement may start on the next scheduler
+tick. Expiry, Stop, daylight, disabled scheduling and operating-hour cutoffs
+cancel the queued request. A request received during a committed off write
+must not reappear when ordinary daylight playback later resumes.
 Never replace/unplug a controller during a performance. Test a routine
 reload with ordinary native playback, then check discovery, logs and
 scheduled control. A healthy native movie should not be stopped by group
