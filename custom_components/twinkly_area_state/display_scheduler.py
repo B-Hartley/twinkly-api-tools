@@ -3,7 +3,7 @@ import asyncio
 import logging
 from dataclasses import asdict
 from datetime import date, datetime
-from math import isfinite
+from math import ceil, isfinite
 from time import monotonic
 from zoneinfo import ZoneInfo
 
@@ -400,6 +400,80 @@ class DisplayScheduler:
                 except Exception:
                     _LOGGER.exception("House flourish restoration needs retry")
 
+    def daylight_resume_ready(self, key, blocked=None):
+        """Never wake a suspended display based on a missing or bright reading."""
+        if not self.idle() or self.ctx["show"].status == "error":
+            return False
+        p = self.profile(key)
+        if not p.daylight_enabled:
+            return True
+        lux = self.read_lux(p)
+        return (lux is not None and lux < p.daylight_lux
+                and not (self.daylight_blocked(key) if blocked is None else blocked))
+
+    def startup_diagnostics(self, key, group, now, clock):
+        """Explain startup eligibility without advancing timers or writing devices."""
+        p = self.profile(key)
+        state = self.runtime.get(key, {})
+        pending = bool(state.get("daylight_resume"))
+        source = "daylight_resume" if pending else "automatic" if p.auto_start else None
+        lux = self.read_lux(p) if p.daylight_enabled else None
+        since = state.get("startup_dark_since")
+        remaining = (max(0, ceil(p.daylight_minutes*60 - (clock-since if since is not None else 0)))
+                     if p.daylight_enabled and not pending else 0)
+        retry = max(0, ceil((state.get("next", 0) if pending else state.get("retry_at", 0))-clock))
+        if self.ctx.get("unloading"):
+            reason = "unloading"
+        elif self.profile_status(key) != "ok":
+            reason = "profile_invalid"
+        elif not p.enabled or source is None:
+            reason = "disabled"
+        elif getattr(group, "_stream_topology_changed", None):
+            reason = "rescan_required"
+        elif getattr(group, "_stream_release_reason", None):
+            reason = "external_control"
+        elif group.error:
+            reason = "uncertain_state"
+        elif self.ctx.get("recovery_reloading"):
+            reason = "reloading"
+        elif self.ctx["maintenance"].enabled:
+            reason = "maintenance"
+        elif getattr(self.ctx.get("mapping"), "enabled", False):
+            reason = "mapping"
+        elif self.ctx["show"].status == "error":
+            reason = "show_error"
+        elif not self.idle():
+            reason = "show_busy"
+        elif group.active:
+            reason = "realtime_control"
+        elif group.native_effect:
+            reason = "already_playing"
+        elif getattr(group, "_flourish_recovery", None) or state.get("recovery_shutdown"):
+            reason = "recovery_pending"
+        elif not pending and self.hold_storage_status != "ok":
+            reason = "storage_unavailable"
+        elif self.manual_hold_active(key, now):
+            reason = "manual_off"
+        elif not p.permits_display(now):
+            reason = "outside_hours"
+        elif p.daylight_enabled and lux is None:
+            reason = "sensor_unavailable"
+        elif p.daylight_enabled and lux >= p.daylight_lux:
+            reason = "too_bright"
+        elif p.daylight_enabled and state.get("daylight_block", False):
+            reason = "daylight_blocked"
+        elif remaining:
+            reason = "confirming_darkness"
+        elif retry:
+            reason = "retry_wait"
+        elif not pending and not p.next_movie(group.movies, None):
+            reason = "no_movies"
+        else:
+            reason = "ready_for_preflight"
+        return {"source": source, "reason": reason, "lux": lux,
+                "darkness_remaining_seconds": remaining if reason == "confirming_darkness" else 0,
+                "retry_seconds": retry if reason == "retry_wait" else 0}
+
     def startup_requested(self, key, revision):
         now = self.now()
         p, state = self.profile(key), self.state(key)
@@ -675,15 +749,19 @@ class DisplayScheduler:
                     resume = state["daylight_resume"]
                     movie, suspended_generation = resume
                     if in_hours:
-                        if clock < state["next"]:
+                        if clock < state["next"] or not self.daylight_resume_ready(key, blocked):
+                            # Keep ownership of the suspended movie; an invalid
+                            # lux sample must neither restart it nor discard it.
                             continue
+                        def resume_requested():
+                            current = self.now()
+                            return (state.get("daylight_resume") is resume
+                                    and current.date() == today and p.permits_display(current)
+                                    and self.daylight_resume_ready(key))
                         try:
                             applied = await group.resume_movie(movie, round(p.brightness(now)*255/100),
                                                                expected_generation=suspended_generation,
-                                                               still_requested=lambda: (state.get("daylight_resume") is resume
-                                                                   and self.now().date() == today
-                                                                   and p.permits_display(self.now())
-                                                                   and not self.daylight_blocked(key)))
+                                                               still_requested=resume_requested)
                         except Exception:
                             _LOGGER.exception("Daylight movie resume failed for %s", key)
                             if state.get("daylight_resume") is resume:
@@ -693,6 +771,10 @@ class DisplayScheduler:
                                 state["next"] = monotonic()+60
                             continue
                         if state.get("daylight_resume") is not resume:
+                            continue
+                        if applied is False and not resume_requested():
+                            # Conditions may change during read-only preflight.
+                            # The next tick re-evaluates this same intent.
                             continue
                         state.pop("daylight_resume", None)
                         if applied:

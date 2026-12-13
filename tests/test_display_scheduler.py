@@ -86,6 +86,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128, expected_generation=0)
 
     async def test_daylight_resume_and_manual_off(self):
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
         async def off(*, expected_generation):
             self.front.native_effect = None
         async def play(movie, level, *, expected_generation, still_requested):
@@ -193,6 +194,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_daylight_resume_retries_without_blocking_other_display(self):
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
         self.front.native_effect = None
         self.back.native_effect = "Movie: A"
         self.front.resume_movie = AsyncMock(side_effect=[RuntimeError("timeout"), True])
@@ -334,6 +336,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.back.scheduled_movie.assert_awaited_once()
 
     async def test_recovery_shutdown_retries_and_finishes_before_resume(self):
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
         self.front.native_effect = None
         pending = self.front._flourish_recovery = ("Movie: A",80)
         self.front.recover_flourish = AsyncMock()
@@ -1370,3 +1373,111 @@ class SchedulerUnloadTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(first,flush)
         self.assertEqual(writes,[{self.key:"2026-12-03"},{}])
         self.assertFalse(self.scheduler.manual_holds_dirty)
+
+class StartupDiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.front.native_effect=None
+        self.front.resume_movie=AsyncMock(return_value=True)
+        self.front.scheduled_start=AsyncMock(return_value=True)
+        self.sensor=types.SimpleNamespace(state="0")
+        self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":self.sensor})
+        self.scheduler.hold_storage_status="ok"
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_lux=25,
+            daylight_off_lux=40,daylight_minutes=5,daylight_min_off_minutes=0)
+        self.state=self.scheduler.state(self.key)
+
+    def diagnostic(self,clock=100):
+        return self.scheduler.startup_diagnostics(self.key,self.front,self.scheduler.now(),clock)
+
+    async def test_diagnostic_is_read_only_and_reports_darkness_confirmation(self):
+        self.state["startup_dark_since"]=50
+        before=dict(self.state)
+        result=self.diagnostic()
+        self.assertEqual(result["reason"],"confirming_darkness")
+        self.assertEqual(result["darkness_remaining_seconds"],250)
+        self.assertEqual(result["lux"],0)
+        self.assertEqual(self.state,before)
+        self.assertEqual(self.diagnostic(350)["reason"],"ready_for_preflight")
+        self.front.scheduled_start.assert_not_awaited()
+
+    async def test_diagnostic_distinguishes_lux_failure_and_hysteresis_band(self):
+        for value,reason in (("unavailable","sensor_unavailable"),("nan","sensor_unavailable"),
+                             ("-1","sensor_unavailable"),("25","too_bright"),("35","too_bright")):
+            self.sensor.state=value
+            self.assertEqual(self.diagnostic()["reason"],reason)
+        self.sensor.state="10"
+        self.state["daylight_block"]=True
+        self.assertEqual(self.diagnostic()["reason"],"daylight_blocked")
+
+    async def test_diagnostic_distinguishes_policy_ownership_and_retry(self):
+        self.state["startup_dark_since"]=-300
+        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.assertEqual(self.diagnostic()["reason"],"manual_off")
+        self.scheduler.manual_holds.clear()
+        self.scheduler.hold_storage_status="save_failed"
+        self.assertEqual(self.diagnostic()["reason"],"storage_unavailable")
+        self.scheduler.hold_storage_status="ok"
+        self.maintenance.enabled=True
+        self.assertEqual(self.diagnostic()["reason"],"maintenance")
+        self.maintenance.enabled=False
+        self.show.status="running"
+        self.assertEqual(self.diagnostic()["reason"],"show_busy")
+        self.show.status="error"
+        self.assertEqual(self.diagnostic()["reason"],"show_error")
+        self.show.status="idle"
+        self.front._stream_topology_changed="replaced"
+        self.assertEqual(self.diagnostic()["reason"],"rescan_required")
+        self.front._stream_topology_changed=None
+        self.front.error=True
+        self.assertEqual(self.diagnostic()["reason"],"uncertain_state")
+        self.front.error=False
+        self.state["retry_at"]=120
+        self.assertEqual(self.diagnostic()["reason"],"retry_wait")
+        self.assertEqual(self.diagnostic()["retry_seconds"],20)
+        self.front.movies={}
+        self.assertEqual(self.diagnostic(121)["reason"],"no_movies")
+        self.scheduler.now=lambda:datetime(2026,12,3,22)
+        self.assertEqual(self.diagnostic()["reason"],"outside_hours")
+        self.ctx["unloading"]=True
+        self.assertEqual(self.diagnostic()["reason"],"unloading")
+
+    async def test_daylight_resume_waits_for_valid_dark_reading_even_without_auto_start(self):
+        self.scheduler.profiles[self.key]=DisplayProfile(auto_start=False,daylight_lux=25,daylight_off_lux=40)
+        resume=self.state["daylight_resume"]=("Movie: A",0)
+        self.state["daylight_block"]=False
+        for value in ("unavailable","nan","25","35"):
+            self.sensor.state=value
+            await self.scheduler.tick()
+            self.assertIs(self.state["daylight_resume"],resume)
+            self.front.resume_movie.assert_not_awaited()
+        self.assertEqual(self.diagnostic()["source"],"daylight_resume")
+        self.sensor.state="20"
+        await self.scheduler.tick()
+        self.front.resume_movie.assert_awaited_once_with("Movie: A",191,
+            expected_generation=0,still_requested=ANY)
+        self.assertNotIn("daylight_resume",self.state)
+
+    async def test_invalid_lux_during_resume_preflight_keeps_pending_intent(self):
+        resume=self.state["daylight_resume"]=("Movie: A",0)
+        async def preflight(*args,**kwargs):
+            self.assertTrue(kwargs["still_requested"]())
+            self.sensor.state="unavailable"
+            self.assertFalse(kwargs["still_requested"]())
+            return False
+        self.front.resume_movie.side_effect=preflight
+        await self.scheduler.tick()
+        self.assertIs(self.state["daylight_resume"],resume)
+        self.assertEqual(self.diagnostic()["reason"],"sensor_unavailable")
+        self.front.resume_movie.side_effect=None
+        self.sensor.state="0"
+        await self.scheduler.tick()
+        self.assertEqual(self.front.resume_movie.await_count,2)
+        self.assertNotIn("daylight_resume",self.state)
+
+    async def test_external_mode_refusal_discards_resume_not_retries(self):
+        self.state["daylight_resume"]=("Movie: A",0)
+        self.front.resume_movie.return_value=False
+        await self.scheduler.tick()
+        self.assertNotIn("daylight_resume",self.state)
+        self.front.resume_movie.assert_awaited_once()

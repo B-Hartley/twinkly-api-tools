@@ -35,7 +35,8 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         key="light.twinkly_front"
         controller.entities=[SimpleNamespace(entity_id=key,_attr_unique_id="physical_group_front")]
         show=SimpleNamespace(status="idle",task=None,_lifecycle_lock=asyncio.Lock())
-        scheduler=DisplayScheduler(None,{"show":show,"maintenance":SimpleNamespace(enabled=False),
+        hass=SimpleNamespace(states={"sensor.drive_illuminance":SimpleNamespace(state="0")})
+        scheduler=DisplayScheduler(hass,{"show":show,"maintenance":SimpleNamespace(enabled=False),
                                          "virtual_groups":[controller]},None)
         scheduler.now=lambda:datetime(2026,12,12,18)
         return scheduler,scheduler.state(key)

@@ -155,3 +155,24 @@ test("removing a weekend override sends only that null field",()=>{
   const patch=f.card.profilePatch({weekend_enabled:true,weekend_evening_min:null,weekend_evening_end:"23:00"});
   assert.equal(JSON.stringify(patch),JSON.stringify({weekend_evening_min:null}));
 });
+
+test("startup diagnostic explains sensor, countdown and pending daylight resume",()=>{
+  const f=fixture(0);
+  for(const [reason,pattern] of [
+    ["sensor_unavailable",/Daylight resume: waiting: daylight sensor unavailable/],
+    ["confirming_darkness",/2 min remaining/],
+    ["retry_wait",/waiting to retry \(15s\)/],
+    ["rescan_required",/controller rescan required/],
+    ["ready_for_preflight",/waiting for controller mode check/]]){
+    f.card.display.startup={source:"daylight_resume",reason,darkness_remaining_seconds:61,retry_seconds:15};
+    f.card.updateStatus();
+    assert.match(f.startup.textContent,pattern);
+  }
+});
+
+test("unload failure details supersede normal profile warning",()=>{
+  const f=fixture(0);
+  f.card.entryStatus={unloading:true,unload_errors:["Show audio cleanup pending"]};
+  f.card.updateStatus();
+  assert.match(f.warning.textContent,/Integration unload incomplete.*Show audio cleanup pending/);
+});
