@@ -10,18 +10,18 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
     ".brightness-message":message,".live-status":status,".brightness-override":override,
     ".profile-warning":warning,".startup-status":startup,".schedule-status":schedule,
-    ".flourish-hours":hours,".playback-status":playback}[selector]||null)};
+    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override,warning,startup,schedule,hours,status,playback};
+  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -209,4 +209,46 @@ test("older backend clears the optional playback diagnostic",()=>{
   delete f.card.display.playback;
   f.card.updateStatus();
   assert.equal(f.playback.textContent,"");
+});
+
+test("off display during operating hours warns when automatic startup is explicitly disabled",()=>{
+  let calls=0;
+  const f=fixture(0,true,async()=>calls++);
+  Object.assign(f.card.display,{within_display_hours:true,profile_status:"ok",manual_off_today:false});
+  Object.assign(f.card.display.profile,{enabled:true,auto_start:false});
+  f.card.display.startup={source:null,reason:"disabled"};
+  f.card._hass.states["light.twinkly_front"].state="off";
+  f.card.dirty=true;
+  f.card.updateStatus();
+  assert.match(f.startupWarning.textContent,/Display is off during scheduled hours.*automatic startup is disabled.*General and save/);
+  assert.equal(f.card.dirty,true);
+  assert.equal(calls,0);
+  f.card.display.profile.auto_start=true;
+  f.card.updateStatus();
+  assert.equal(f.startupWarning.textContent,"");
+});
+
+test("startup warning does not misdiagnose intentional or unrelated off states",()=>{
+  const scenarios=[
+    f=>{f.card.display.within_display_hours=false;},
+    f=>{f.card.display.manual_off_today=true;},
+    f=>{f.card.display.profile.enabled=false;},
+    f=>{delete f.card.display.profile.auto_start;},
+    f=>{f.card._hass.states["light.twinkly_front"].state="on";},
+    f=>{f.card._hass.states["light.twinkly_front"].state="unavailable";},
+    f=>{f.card.display.startup={source:"daylight_resume",reason:"confirming_darkness"};},
+    f=>{f.card.display.profile_status="invalid";},
+    f=>{f.card.entryStatus={unloading:true};},
+  ];
+  for(const change of scenarios){
+    const f=fixture(0);
+    Object.assign(f.card.display,{within_display_hours:true,profile_status:"ok",manual_off_today:false});
+    Object.assign(f.card.display.profile,{enabled:true,auto_start:false});
+    f.card._hass.states["light.twinkly_front"].state="off";
+    f.card.updateStatus();
+    assert.notEqual(f.startupWarning.textContent,"");
+    change(f);
+    f.card.updateStatus();
+    assert.equal(f.startupWarning.textContent,"");
+  }
 });
