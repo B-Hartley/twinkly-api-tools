@@ -47,6 +47,12 @@ desired, leave the option disabled.
 Use a suitable display window and observer. Start and stop a flourish
 while an ordinary movie is running, checking that the movie and brightness
 return. Check hourly flourish cancellation and independent display behaviour.
+Before preparing Symphony, use its read-only readiness panel. Confirm the
+active season and revision, and enter the same soundtrack base URL as Prepare
+(the HTTP(S) /local/ folder containing christmas_symphony.mp3). The check
+validates the installed file size and SHA-256 checksum, not network delivery
+to Sonos. A missing or unverified file blocks audible readiness but does not
+block a silent rehearsal. Check speaker availability and volume separately.
 Prepare a Symphony programme and verify the speaker is silent until Go.
 Observe an entire performance and confirm its intended final state, house
 light restoration and speaker volume. Use Stop if anything is unexpected.

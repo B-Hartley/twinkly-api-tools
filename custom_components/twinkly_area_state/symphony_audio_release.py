@@ -30,3 +30,17 @@ def verify_installed_audio(www, url):
         if hashlib.file_digest(stream, "sha256").hexdigest() != SHA256:
             raise ValueError("Installed soundtrack checksum differs from the release")
     return True
+
+
+def installed_audio_diagnostics(www, audio_base):
+    """Read-only local validation, independent of speaker state or availability."""
+    base = audio_base.strip()
+    if not base:
+        return {"status": "not_checked", "reason": "Enter the same audio_base used for Prepare"}
+    try:
+        verify_installed_audio(www, base.rstrip("/") + "/" + FILENAME)
+    except ValueError as exc:
+        return {"status": "invalid", "reason": str(exc)}
+    except OSError:
+        return {"status": "invalid", "reason": "Cannot read the installed soundtrack"}
+    return {"status": "verified", "reason": None}
