@@ -136,6 +136,10 @@ class SymphonyPreviewCard extends HTMLElement {
       :"Preview source: current maps and assignments";
     const rolePanel=this.$("roles");
     if(rolePanel)rolePanel.hidden=!!archive;
+    for(const id of ["save","forget","saveProfile","reviewProfile","activateProfile"]){
+      const button=this.$(id);
+      if(button)button.disabled=!!archive;
+    }
   }
   showAssessment(report){
     const names={matches_reviewed:"Saved mapping matches",needs_review:"Draft needs visual review",
@@ -219,7 +223,8 @@ class SymphonyPreviewCard extends HTMLElement {
         if(!window.confirm(action==="review"?"Confirm you have checked the saved map, orientation and fixture assignments.":"Activate this reviewed profile for future orchestral playback?"))return;
       }
       if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; try again");
-      if(action==="save"&&data.active===name&&!window.confirm("Saving this active season will deactivate it until it is reviewed and activated again. Use a new name to keep the working season. Continue?"))return;
+      if(action==="save"&&data.active===name&&!window.confirm("Saving this active season will deactivate it until it is reviewed and activated again, and replace its saved maps. Use a new name to keep the working season. Continue?"))return;
+      if(action==="save"&&data.active!==name&&existing?.archive_available&&!window.confirm("Saving will replace this season's archived geometry. Use a new name to retain both layouts. Continue?"))return;
       const msg={type,action,name,revision:existing?.revision??null};
       if(action==="save")msg.roles=bindings;
       const result=await this._hass.callWS(msg);
