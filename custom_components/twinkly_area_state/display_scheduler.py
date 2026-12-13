@@ -432,6 +432,45 @@ class DisplayScheduler:
         return (lux is not None and lux < p.daylight_lux
                 and not (self.daylight_blocked(key) if blocked is None else blocked))
 
+    def playback_diagnostics(self, key, group, clock):
+        """Describe tracked playback and pending work; never query hardware."""
+        state = self.runtime.get(key, {})
+        generation = group.control_generation()
+        pending = getattr(group, "_flourish_recovery", None)
+        if getattr(group, "_stream_topology_changed", None):
+            playback = "rescan_required"
+        elif getattr(group, "_stream_release_reason", None):
+            playback = "external_control"
+        elif group.error or getattr(group, "_native_reconcile_required", False):
+            playback = "uncertain"
+        elif group.active:
+            playback = "flourish" if getattr(group, "flourish_render", None) else "realtime"
+        elif group.native_effect:
+            playback = "native_movie"
+        else:
+            playback = "untracked"
+
+        transition = None
+        retry_at = state.get("retry_at", 0)
+        if playback not in ("rescan_required", "external_control"):
+            if pending and state.get("recovery_shutdown"):
+                transition = "flourish_shutdown"
+            elif pending:
+                transition = ("flourish_restore" if self.profile(key).enabled
+                              else "flourish_restore_paused")
+            elif state.get("window_shutdown_generation") == generation:
+                transition = "window_shutdown"
+            elif state.get("daylight_shutdown_generation") == generation:
+                transition = "daylight_shutdown"
+            elif state.get("daylight_resume") and state["daylight_resume"][1] == generation:
+                transition = "daylight_resume"
+                retry_at = state.get("next", 0)
+
+        if transition == "flourish_restore_paused" or playback in ("rescan_required", "external_control"):
+            retry_at = 0
+        return {"tracked_mode": playback, "pending_transition": transition,
+                "retry_seconds": max(0, ceil(retry_at-clock))}
+
     def startup_diagnostics(self, key, group, now, clock):
         """Explain startup eligibility without advancing timers or writing devices."""
         p = self.profile(key)
@@ -465,6 +504,10 @@ class DisplayScheduler:
             reason = "show_error"
         elif not self.idle():
             reason = "show_busy"
+        elif (state.get("window_shutdown_generation") == group.control_generation()
+              or state.get("daylight_shutdown_generation") == group.control_generation()
+              or state.get("recovery_shutdown")):
+            reason = "shutdown_pending"
         elif group.active:
             reason = "realtime_control"
         elif group.native_effect:
