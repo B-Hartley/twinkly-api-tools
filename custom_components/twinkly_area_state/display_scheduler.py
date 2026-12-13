@@ -233,6 +233,8 @@ class DisplayScheduler:
                 state.pop("daylight_candidate", None)
                 state.pop("daylight_since", None)
                 state.pop("startup_dark_since", None)
+            if old["enabled"] != new["enabled"] or old["auto_start"] != new["auto_start"]:
+                state.pop("startup_dark_since", None)
             if any(old[k] != new[k] for k in ("enabled", "auto_start", "movies", "movie_seconds",
                                                "flourish_movies", "flourish_movie_seconds")):
                 state["next"] = 0
@@ -573,6 +575,9 @@ class DisplayScheduler:
                 blocked = self.daylight_blocked(key)
                 if p.enabled and p.auto_start:
                     self.startup_dark_ready(key, clock, blocked)
+                else:
+                    # Do not credit time when automatic startup was disabled.
+                    state.pop("startup_dark_since", None)
                 outside_hours = p.enabled and not in_hours
                 shutdown_generation = state.get("window_shutdown_generation")
                 if (shutdown_generation is not None
@@ -800,10 +805,16 @@ class DisplayScheduler:
                 deadline = state["until"]
                 intent = state.get("flourish_intent")
 
+                def same_intent():
+                    return (state.get("manual_revision", 0) == revision
+                            and state.get("flourish_intent") is intent
+                            and state["until"] == deadline)
+
                 def still_flourishing():
-                    return (state.get("flourish_intent") is intent
-                            and state["until"] == deadline and monotonic() < deadline
-                            and self.idle() and p.permits_flourish(self.now())
+                    current_time = self.now()
+                    return (same_intent() and monotonic() < deadline
+                            and self.idle() and current_time.date() == today
+                            and p.permits_flourish(current_time)
                             and not self.daylight_blocked(key))
 
                 mode = "flourish" if exciting else "normal"
@@ -846,15 +857,29 @@ class DisplayScheduler:
                 if changed or clock >= state["next"]:
                     effect = p.next_movie(group.movies, current, exciting) or current
                 level = (p.flourish_brightness if exciting else p.brightness(now))
-                brightness = group.native_brightness if not exciting and clock < state["override"] else round(level * 255 / 100)
+                override_deadline = state["override"]
+                overridden = not exciting and clock < override_deadline
+                brightness = group.native_brightness if overridden else round(level * 255 / 100)
+
+                def still_normal():
+                    current_time = self.now()
+                    current_clock = monotonic()
+                    return (same_intent() and self.idle() and current_time.date() == today
+                            and p.permits_display(current_time)
+                            and not self.daylight_blocked(key)
+                            and state["override"] == override_deadline
+                            and (current_clock < override_deadline) == overridden
+                            and (overridden or round(p.brightness(current_time)*255/100) == brightness))
+
+                still_requested = still_flourishing if exciting else still_normal
                 try:
-                    # Group method rechecks state inside the controller lock.
-                    guard = {"still_requested": still_flourishing} if exciting else {}
+                    # Recheck after acquiring the controller lock and after
+                    # read-only movie preflight, including ordinary rotations.
                     applied = await group.scheduled_movie(current, effect, brightness,
-                                                          expected_generation=generation, **guard)
-                    if exciting and not still_flourishing():
-                        # Do not publish an older flourish's timer over Stop or
-                        # a newer request. A subsequent tick restores brightness.
+                                                          expected_generation=generation,
+                                                          still_requested=still_requested)
+                    if not still_requested():
+                        # A newer command or boundary owns the next decision.
                         continue
                     if applied or not getattr(group, "_native_reconcile_required", False):
                         state.pop("transport_failure_since", None)
@@ -865,7 +890,8 @@ class DisplayScheduler:
                         state["mode"] = mode
                 except Exception as exc:
                     _LOGGER.exception("Display scheduler failed for %s", key)
-                    self.record_failure(group, state, exc)
+                    if same_intent():
+                        self.record_failure(group, state, exc)
 
     @staticmethod
     def record_failure(group, state, exc):
