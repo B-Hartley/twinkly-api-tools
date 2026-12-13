@@ -8,6 +8,8 @@ class SymphonyReadinessCard extends HTMLElement {
       <div>Read-only check. Does not start playback, change lights or wake the car.</div>
       <label><input id="house" type="checkbox"> Include house lights</label>
       <label><input id="car" type="checkbox" disabled> Include Jyggy</label>
+      <label>Soundtrack base URL (same as Prepare)<input id="audioBase" type="url" placeholder="http://homeassistant.local:8123/local/shows"></label>
+      <div style="font-size:12px;color:var(--secondary-text-color)">Optional for a silent rehearsal. Enter the folder URL, not the MP3 filename. No network playback is attempted.</div>
       <button id="check" type="button">Check readiness</button>
       <div id="result" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere">Not checked yet. Live playback is not authorized by this report.</div>
       <hr><strong>Latest physical rehearsal</strong>
@@ -19,6 +21,9 @@ class SymphonyReadinessCard extends HTMLElement {
     const invalidate = () => { this.generation = (this.generation || 0) + 1; root.getElementById("result").textContent = "Options changed. Check readiness again."; root.getElementById("check").disabled = false; };
     house.onchange = () => { car.disabled = !house.checked; if (!house.checked) car.checked = false; invalidate(); };
     car.onchange = invalidate;
+    const audioBase = root.getElementById("audioBase");
+    audioBase.value = this.config.audio_base || "";
+    audioBase.oninput = invalidate;
     root.getElementById("check").onclick = () => this.check();
     this.renderReports();
   }
@@ -65,19 +70,33 @@ class SymphonyReadinessCard extends HTMLElement {
     button.disabled = true; result.textContent = "Checking…";
     try {
       if (!this._hass) throw Error("Home Assistant connection unavailable");
-      const r = await this._hass.callWS({type:"twinkly_area_state/symphony_preflight",include_house:house,include_car:car});
+      const audioBase = root.getElementById("audioBase")?.value?.trim() || "";
+      const r = await this._hass.callWS({type:"twinkly_area_state/symphony_preflight",include_house:house,include_car:car,
+        ...(audioBase ? {audio_base:audioBase} : {})});
       if (generation !== this.generation) return;
       const status = value => value === true ? "PASS" : value === false ? "NOT READY" : "UNKNOWN";
       const rooms = Object.entries(r.house_rooms || {});
       const warnings = Array.isArray(r.house_warnings) ? r.house_warnings : [];
       const skipped = Array.isArray(r.optional_skipped) ? r.optional_skipped : [];
+      const installed = r.installed_audio;
+      const audioCheck = installed?.status === "verified" ? "Verified local MP3 size and checksum"
+        : installed?.status === "invalid" ? "NOT READY — "+(installed.reason || "Installed soundtrack invalid")
+        : installed?.status === "not_checked" ? "Not checked — "+(installed.reason || "Enter soundtrack base URL")
+        : "Not reported by this integration version";
+      const audible = installed
+        ? r.audible_rehearsal_available === true ? "Eligible for Prepare; physical audio delivery still unverified"
+          : "Not ready — check soundtrack, speaker and selected options"
+        : r.audible_rehearsal_available === true ? "Conditional; installed MP3 has not been verified"
+          : "Not available with these options";
       result.textContent = [
         "Checked: " + new Date().toLocaleString(),
         "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — full power and car not released"),
         "Silent rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
         "Season mapping: " + status(r.mapping_valid),
+        "Active season: " + (r.active_season || "Not reported") + (r.season_revision != null ? " · revision "+r.season_revision : ""),
         "Controllers: " + (r.controllers ?? "Unknown") + " · LEDs: " + (r.leds ?? "Unknown") + " · Groups: " + (r.groups ?? "Unknown"),
-        "Audible rehearsal: " + (r.audible_rehearsal_available === true ? "Available after installed MP3 checksum and Sonos checks" : "Not available with these options"),
+        "Audible rehearsal: " + audible,
+        "Installed soundtrack: " + audioCheck,
         "Released soundtrack: " + status(r.audio_available) + " · Duration: " + (r.duration_seconds ?? "Unknown") + " s",
         "Sonos readiness: " + status(r.speaker_ready),
         "House lights: " + (house ? (rooms.length ? rooms.map(([name,count])=>name.replace(/^house:/,"")+": "+count).join(", ") : "No resolved rooms") : "Not requested"),
