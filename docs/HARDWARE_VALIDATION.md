@@ -86,7 +86,9 @@ affected controller, error, retry delay, ownership and eventual outcome.
 A pending flourish restoration must not restart native playback if the
 display cutoff, daylight block or a newer manual command supersedes it
 during read-only validation. Preserve its pending cleanup until the next
-valid decision. The same checks apply to the first restoration attempt
+valid decision. A failed flourish startup superseded by a manual command or
+new flourish must not reinstate the old scheduler retry or failure counters;
+a failure belonging to the current request still receives ordinary backoff. The same checks apply to the first restoration attempt
 when an active flourish ends. If deferred before its stream is detached,
 keep its cleanup token; if deferred during master validation, keep the
 pending native recovery. Automatic start and daylight resume re-evaluate

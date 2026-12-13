@@ -1552,6 +1552,69 @@ class OrdinaryRotationIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state["communication_failures"], 0)
         self.assertEqual(self.state["mode"], "off")
 
+    async def test_manual_off_during_custom_flourish_start_failure_keeps_new_intent(self):
+        self.back.native_effect = "Movie: B"
+
+        async def failed(*args, still_requested, **kwargs):
+            self.assertTrue(still_requested())
+            self.scheduler.manual(self.key, off=True)
+            self.assertFalse(still_requested())
+            raise TimeoutError("controller offline")
+
+        self.front.begin_flourish = AsyncMock(side_effect=failed)
+        with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100), \
+                patch(PACKAGE + ".display_scheduler.zones_for", return_value=[object()]):
+            await self.scheduler.flourish(types.SimpleNamespace(data={"entity_id": self.key}))
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        self.front.begin_flourish.assert_awaited_once()
+        self.assertEqual(self.state["mode"], "off")
+        self.assertEqual(self.state["until"], 0)
+        self.assertEqual(self.state["next"], 0)
+        self.assertEqual(self.state["retry_at"], 0)
+        self.assertEqual(self.state["communication_failures"], 0)
+        self.assertNotIn("transport_failure_since", self.state)
+        self.back.scheduled_movie.assert_awaited_once()
+
+    async def test_replacement_flourish_does_not_inherit_failed_start_backoff(self):
+        call = types.SimpleNamespace(data={"entity_id": self.key, "flourish": "Candy cane"})
+        replacement = types.SimpleNamespace(data={"entity_id": self.key, "flourish": "Grand illumination"})
+
+        async def failed(*args, still_requested, **kwargs):
+            self.assertTrue(still_requested())
+            await self.scheduler.flourish(replacement)
+            self.assertFalse(still_requested())
+            raise TimeoutError("controller offline")
+
+        self.front.begin_flourish = AsyncMock(side_effect=failed)
+        with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100), \
+                patch(PACKAGE + ".display_scheduler.zones_for", return_value=[object()]):
+            await self.scheduler.flourish(call)
+            original = self.state["flourish_intent"]
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+            self.assertIsNot(self.state["flourish_intent"], original)
+            self.assertEqual(self.state["requested_flourish"], "Grand illumination")
+            self.assertEqual(self.state["next"], 0)
+            self.assertGreater(self.state["until"], 100)
+            self.assertEqual(self.state.get("retry_at", 0), 0)
+            self.assertEqual(self.state.get("communication_failures", 0), 0)
+            self.assertNotIn("transport_failure_since", self.state)
+
+    async def test_current_flourish_start_failure_retains_backoff(self):
+        self.front.begin_flourish = AsyncMock(side_effect=TimeoutError("controller offline"))
+        with patch(PACKAGE + ".display_scheduler.monotonic", return_value=100), \
+                patch(PACKAGE + ".display_scheduler.zones_for", return_value=[object()]):
+            await self.scheduler.flourish(types.SimpleNamespace(data={"entity_id": self.key}))
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        self.front.begin_flourish.assert_awaited_once()
+        self.assertEqual(self.state["until"], 0)
+        self.assertEqual(self.state["next"], 160)
+        self.assertEqual(self.state["retry_at"], 115)
+        self.assertEqual(self.state["communication_failures"], 1)
+        self.assertEqual(self.state["transport_failure_since"], 100)
+
     async def test_resume_automatic_brightness_cancels_queued_override(self):
         self.scheduler.manual(self.key, brightness=True)
         async def delayed(*args, still_requested, **kwargs):
