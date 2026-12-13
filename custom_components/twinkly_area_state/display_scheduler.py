@@ -154,6 +154,23 @@ class DisplayScheduler:
             return DisplayProfile(enabled=False, daylight_enabled=False)
         return self.profiles.get(key, DisplayProfile())
 
+    def startup_configuration(self):
+        """Report configured policy, independently of playback and startup gates."""
+        result = {}
+        for key, _ in self.groups():
+            status = self.profile_status(key)
+            if status != "ok":
+                result[key] = status
+                continue
+            profile = self.profile(key)
+            if not profile.enabled:
+                result[key] = "scheduling_disabled"
+            elif not profile.auto_start:
+                result[key] = "manual_start_only"
+            else:
+                result[key] = "automatic_start"
+        return result
+
     def now(self):
         return datetime.now(ZoneInfo(self.hass.config.time_zone))
 

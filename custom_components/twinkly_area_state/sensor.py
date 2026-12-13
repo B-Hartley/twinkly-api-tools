@@ -134,6 +134,7 @@ class DisplayStatus(SensorEntity):
         if scheduler.ctx["maintenance"].enabled:
             discovery = {**discovery, "status": "maintenance"}
         return {"discovery": discovery,
+                "startup_configuration": scheduler.startup_configuration(),
                 "unloading": bool(scheduler.ctx.get("unloading")),
                 "unload_errors": list(scheduler.ctx.get("unload_errors", [])),
                 "recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,

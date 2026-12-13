@@ -39,6 +39,36 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.now = lambda: datetime(2026, 12, 3, 18)
         self.key = "light.twinkly_front"
 
+    def test_startup_configuration_distinguishes_independent_profiles(self):
+        back_key = "light.twinkly_conservatory"
+        # Defaults are intentional opt-in, even when a group is playing.
+        self.assertEqual(self.scheduler.startup_configuration(), {
+            self.key: "manual_start_only", back_key: "manual_start_only"})
+        self.scheduler.profiles[self.key] = DisplayProfile(auto_start=True)
+        self.scheduler.profiles[back_key] = DisplayProfile(enabled=False, auto_start=True)
+        self.assertEqual(self.scheduler.startup_configuration(), {
+            self.key: "automatic_start", back_key: "scheduling_disabled"})
+        self.front.native_effect = None
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 23)
+        self.maintenance.enabled = True
+        self.scheduler.manual_holds[self.key] = "2026-12-03"
+        self.assertEqual(self.scheduler.startup_configuration()[self.key], "automatic_start")
+        self.assertEqual(self.scheduler.runtime, {})
+        self.front.scheduled_movie.assert_not_awaited()
+        self.back.scheduled_movie.assert_not_awaited()
+
+    def test_startup_configuration_distinguishes_invalid_storage_and_missing_groups(self):
+        back_key = "light.twinkly_conservatory"
+        self.scheduler.profiles[self.key] = DisplayProfile(auto_start=True)
+        self.scheduler.invalid_profiles[back_key] = {"invalid": True}
+        self.assertEqual(self.scheduler.startup_configuration(), {
+            self.key: "automatic_start", back_key: "invalid"})
+        self.scheduler.profile_storage_error = True
+        self.assertEqual(self.scheduler.startup_configuration(), {
+            self.key: "storage_unreadable", back_key: "storage_unreadable"})
+        self.ctx["virtual_groups"] = []
+        self.assertEqual(self.scheduler.startup_configuration(), {})
+
     async def test_only_playing_groups_are_updated(self):
         await self.scheduler.tick()
         self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0, still_requested=ANY)

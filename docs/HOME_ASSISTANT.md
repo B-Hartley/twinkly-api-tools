@@ -186,6 +186,22 @@ playback should still be validated on the installed hardware.
 
 ## Diagnosing automatic startup
 
+The Display Status sensor also exposes `startup_configuration`, a mapping from
+physical group entity IDs to `automatic_start`, `manual_start_only`,
+`scheduling_disabled`, `invalid` or `storage_unreadable`. This reports the
+configured policy even while a movie is playing or outside operating hours.
+It is not an assertion that automatic startup is currently eligible or that
+the physical LEDs are on. A manual Off hold does not change this policy.
+Groups absent from the map are not currently managed; do not interpret an
+empty map or unavailable sensor as successful configuration.
+
+For example, a Home Assistant template can monitor a required display's
+configuration before the evening window:
+
+```jinja
+{{ (state_attr('sensor.twinkly_area_manager_display_status', 'startup_configuration') or {}).get('light.twinkly_front') != 'automatic_start' }}
+```
+
 Display Settings and the per-display `startup` attribute of Display Status
 explain the current startup gate: opt-in state, manual Off, operating hours,
 lux validity, darkness confirmation/dwell, playback ownership, missing movies
