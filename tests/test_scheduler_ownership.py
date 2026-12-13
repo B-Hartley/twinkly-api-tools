@@ -520,3 +520,42 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(worker.done())
         self.assertEqual(controller.native_effect,"Movie: A")
         controller.shutdown.assert_not_awaited()
+
+
+    async def test_normal_rotation_crossing_cutoff_in_preflight_never_writes(self):
+        controller = self.make_group("Movie: A")
+        scheduler, state = self.make_scheduler(controller)
+        async def preflight():
+            scheduler.now = lambda: datetime(2026, 12, 12, 22)
+        controller.validate.side_effect = preflight
+        await scheduler.tick()
+        controller.validate.assert_awaited_once()
+        controller.native_level.assert_not_awaited()
+        controller.select_movie.assert_not_awaited()
+        self.assertEqual(controller.native_effect, "Movie: A")
+        self.assertEqual(state["next"], 0)
+
+    async def test_normal_rotation_manual_off_during_preflight_never_writes(self):
+        controller = self.make_group("Movie: A")
+        scheduler, state = self.make_scheduler(controller)
+        async def preflight():
+            scheduler.manual("light.twinkly_front", off=True)
+        controller.validate.side_effect = preflight
+        await scheduler.tick()
+        controller.validate.assert_awaited_once()
+        controller.native_level.assert_not_awaited()
+        controller.select_movie.assert_not_awaited()
+        self.assertEqual(state["mode"], "off")
+
+    async def test_queued_normal_brightness_crossing_cutoff_never_writes(self):
+        controller = self.make_group("Movie: A")
+        scheduler, state = self.make_scheduler(controller)
+        from test_display_scheduler import DisplayProfile
+        scheduler.profiles["light.twinkly_front"] = DisplayProfile(movies=("Movie: A",))
+        async with controller.lock:
+            tick = await self.queue(scheduler.tick())
+            scheduler.now = lambda: datetime(2026, 12, 12, 22)
+        await tick
+        controller.native_level.assert_not_awaited()
+        controller.select_movie.assert_not_awaited()
+        self.assertEqual(state["next"], 0)

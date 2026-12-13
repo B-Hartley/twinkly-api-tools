@@ -41,7 +41,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_playing_groups_are_updated(self):
         await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0, still_requested=ANY)
         self.back.scheduled_movie.assert_not_awaited()
         self.front.native_effect = None
         self.front.scheduled_movie.reset_mock()
@@ -61,7 +61,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_override_and_off(self):
         self.scheduler.manual(self.key, brightness=True)
         await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 80, expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 80, expected_generation=0, still_requested=ANY)
         self.scheduler.manual(self.key, off=True)
         self.assertEqual(self.scheduler.state(self.key)["override"], 0)
         self.assertEqual(self.scheduler.state(self.key)["until"], 0)
@@ -74,7 +74,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.front.scheduled_movie.reset_mock()
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=221):
             await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0, still_requested=ANY)
         self.back.scheduled_movie.assert_not_awaited()
 
     async def test_independent_profiles(self):
@@ -82,8 +82,8 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.scheduler.profiles["light.twinkly_conservatory"] = DisplayProfile(
             evening_max=60, evening_min=30, movies=("Movie: B",))
         await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0)
-        self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128, expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0, still_requested=ANY)
+        self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128, expected_generation=0, still_requested=ANY)
 
     async def test_daylight_resume_and_manual_off(self):
         self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
@@ -457,7 +457,7 @@ class ClearBrightnessOverrideTests(unittest.IsolatedAsyncioTestCase):
         with patch(PACKAGE+".display_scheduler.monotonic",return_value=100):
             await self.scheduler.clear_brightness_override(self.call)
             await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: A",191,expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: A",191,expected_generation=0, still_requested=ANY)
         self.assertEqual(state["next"],200)
         self.assertEqual(state["override"],0)
         self.back.scheduled_movie.assert_not_awaited()
@@ -503,7 +503,7 @@ class ClearBrightnessOverrideTests(unittest.IsolatedAsyncioTestCase):
             await self.scheduler.clear_brightness_override(self.call)
             self.scheduler.manual(self.key,brightness=True)
             await self.scheduler.tick()
-        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: B",80,expected_generation=0)
+        self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: B",80,expected_generation=0, still_requested=ANY)
         self.assertEqual(self.scheduler.state(self.key)["override"],3700)
 
     async def test_unknown_or_individual_entity_is_rejected_without_changes(self):
@@ -684,7 +684,7 @@ class FlourishIntentTests(unittest.IsolatedAsyncioTestCase):
     async def test_stop_supersedes_waiting_flourish_movie_rotation(self):
         entered,released=asyncio.Event(),asyncio.Event()
         async def rotate(expected,effect,brightness,**kwargs):
-            if "still_requested" in kwargs:
+            if brightness == 255:
                 entered.set()
                 await released.wait()
                 self.assertFalse(kwargs["still_requested"]())
@@ -732,7 +732,7 @@ class FlourishIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["until"],0)
         self.assertEqual(state["mode"],"normal")
         for call in self.front.scheduled_movie.await_args_list:
-            self.assertNotIn("still_requested",call.kwargs)
+            self.assertTrue(callable(call.kwargs["still_requested"]))
 
     async def test_hourly_flourish_does_not_replace_active_manual_request(self):
         self.scheduler.profiles[self.key]=DisplayProfile(hourly_flourish=True)
@@ -1147,7 +1147,7 @@ class WeekendScheduleTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         # 50% to 25% over seven hours from 16:00; at 18:00 rounds to 43%.
         self.front.scheduled_movie.assert_awaited_once_with("Movie: A","Movie: B",110,
-                                                           expected_generation=0)
+                                                           expected_generation=0, still_requested=ANY)
 
     async def test_weekend_flourish_request_uses_effective_hours(self):
         self.saturday=datetime(2026,12,12,16,30)
@@ -1481,3 +1481,67 @@ class StartupDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.assertNotIn("daylight_resume",self.state)
         self.front.resume_movie.assert_awaited_once()
+
+
+class OrdinaryRotationIntentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.scheduler.profiles[self.key] = DisplayProfile(daylight_enabled=False)
+        self.state = self.scheduler.state(self.key)
+
+    async def test_cutoff_during_preflight_does_not_publish_rotation(self):
+        async def delayed(*args, still_requested, **kwargs):
+            self.assertTrue(still_requested())
+            self.scheduler.now = lambda: datetime(2026, 12, 3, 22)
+            self.assertFalse(still_requested())
+            return False
+        self.front.scheduled_movie.side_effect = delayed
+        await self.scheduler.tick()
+        self.assertEqual(self.state["next"], 0)
+        self.assertNotEqual(self.state["mode"], "normal")
+
+    async def test_new_flourish_supersedes_waiting_normal_rotation(self):
+        async def delayed(*args, still_requested, **kwargs):
+            self.assertTrue(still_requested())
+            await self.scheduler.flourish()
+            self.assertFalse(still_requested())
+            return False
+        self.front.scheduled_movie.side_effect = delayed
+        await self.scheduler.tick()
+        self.assertGreater(self.state["until"], 0)
+        self.assertEqual(self.state["next"], 0)
+
+    async def test_manual_off_during_rotation_failure_keeps_new_intent(self):
+        async def delayed(*args, still_requested, **kwargs):
+            self.scheduler.manual(self.key, off=True)
+            self.assertFalse(still_requested())
+            raise RuntimeError("offline")
+        self.front.scheduled_movie.side_effect = delayed
+        await self.scheduler.tick()
+        self.assertEqual(self.state["communication_failures"], 0)
+        self.assertEqual(self.state["mode"], "off")
+
+    async def test_resume_automatic_brightness_cancels_queued_override(self):
+        self.scheduler.manual(self.key, brightness=True)
+        async def delayed(*args, still_requested, **kwargs):
+            self.assertTrue(still_requested())
+            await self.scheduler.clear_brightness_override(
+                types.SimpleNamespace(data={"entity_id": self.key}))
+            self.assertFalse(still_requested())
+            return False
+        self.front.scheduled_movie.side_effect = delayed
+        await self.scheduler.tick()
+        self.assertEqual(self.state["override"], 0)
+        self.assertEqual(self.state["next"], 0)
+
+    async def test_disabled_auto_start_does_not_accrue_darkness(self):
+        self.state["startup_dark_since"] = 10
+        await self.scheduler.tick()
+        self.assertNotIn("startup_dark_since", self.state)
+
+    async def test_enabling_auto_start_restarts_darkness_confirmation(self):
+        self.scheduler.store = types.SimpleNamespace(async_save=AsyncMock())
+        self.state["startup_dark_since"] = 10
+        await self.scheduler.configure(types.SimpleNamespace(data={
+            "entity_id": self.key, "profile": {"auto_start": True}}))
+        self.assertNotIn("startup_dark_since", self.state)

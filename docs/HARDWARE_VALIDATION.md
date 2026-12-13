@@ -33,6 +33,10 @@ that valid darkness and the configured confirmation period are required,
 and that a manual Off pauses automatic startup for that day. Recheck the
 hold after an ordinary Home Assistant reload. Explicit On clears the pause.
 Observe the real evening cutoff and, if opted in, next morning startup.
+Ordinary movie rotations queued before a cutoff must not begin their writes
+after it. A newer manual command or flourish request supersedes an older
+queued rotation; changing automatic-start enablement restarts darkness
+confirmation rather than crediting time spent disabled.
 Do not alter the host clock or falsify the production illuminance sensor.
 When testing a weekend override, record both the effective weekend schedule
 and the return to weekday settings. If no separate weekend schedule is
