@@ -1,10 +1,13 @@
 """Tests for the released soundtrack and installation validation."""
+import ast
+import asyncio
 import hashlib
 import importlib.util
 import pathlib
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("audio_release", ROOT / "custom_components/twinkly_area_state/symphony_audio_release.py")
@@ -87,3 +90,74 @@ class ReleasedAudioTests(unittest.TestCase):
         with patch.object(release, "verify_installed_audio", side_effect=OSError("private path")):
             result = release.installed_audio_diagnostics(".", "https://ha.example/local/shows")
             self.assertEqual(result, {"status": "invalid", "reason": "Cannot read the installed soundtrack"})
+
+
+class PreflightReadinessTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        source = ROOT / "custom_components/twinkly_area_state/show_preview.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "websocket_symphony_preflight")
+        node.decorator_list = []
+
+        class StripImports(ast.NodeTransformer):
+            def visit_ImportFrom(self, node):
+                return None
+
+        node = StripImports().visit(node)
+        self.audio = Mock(return_value={"status": "verified", "reason": None})
+        namespace = {"DOMAIN": "twinkly_area_state", "HomeAssistantError": RuntimeError,
+                     "build_timeline": lambda plan: ([], 240),
+                     "installed_audio_diagnostics": self.audio}
+        exec(compile(ast.Module(body=[node], type_ignores=[]),
+                     str(source), "exec"), namespace)
+        self.handler = namespace["websocket_symphony_preflight"]
+        score = SimpleNamespace(season=SimpleNamespace(
+            controllers={"controller": SimpleNamespace(count=4)}), skipped=[])
+        self.plan = {"targets": ["front"], "speaker": "media_player.test",
+                     "soundtrack": {"available": True, "duration": 240},
+                     "_prepared_orchestra": score,
+                     "_season_identity": ("Christmas_2027", 3, "map", "physical")}
+        self.show = SimpleNamespace(_lifecycle_lock=asyncio.Lock(), guard=Mock(),
+                                    task=None, _symphony_plan=AsyncMock(return_value=self.plan))
+        self.speaker = SimpleNamespace(state="idle", attributes={})
+        self.hass = SimpleNamespace(
+            data={"twinkly_area_state": {"entry": {"show": self.show}}},
+            states={"media_player.test": self.speaker},
+            config=SimpleNamespace(path=lambda name: "/config/" + name),
+            async_add_executor_job=AsyncMock(side_effect=lambda fn, *args: fn(*args)))
+        self.connection = SimpleNamespace(send_result=Mock(), send_error=Mock())
+
+    async def check(self, **options):
+        self.connection.send_result.reset_mock()
+        await self.handler(self.hass, self.connection, {
+            "id": 1, "include_house": False, "include_car": False, **options})
+        self.connection.send_error.assert_not_called()
+        return self.connection.send_result.call_args.args[1]
+
+    async def test_verified_audio_reports_active_revision_and_eligible_rehearsal(self):
+        result = await self.check(audio_base="https://ha.example/local/shows")
+        self.assertEqual(result["active_season"], "Christmas_2027")
+        self.assertEqual(result["season_revision"], 3)
+        self.assertTrue(result["audible_rehearsal_available"])
+        self.assertFalse(result["live_released"])
+        self.audio.assert_called_once_with("/config/www", "https://ha.example/local/shows")
+
+    async def test_unverified_audio_does_not_block_silent_rehearsal(self):
+        for status in ("not_checked", "invalid"):
+            self.audio.return_value = {"status": status, "reason": "Not verified"}
+            result = await self.check()
+            self.assertFalse(result["audible_rehearsal_available"])
+            self.assertTrue(result["silent_rehearsal_available"])
+            self.assertEqual(result["installed_audio"]["status"], status)
+
+    async def test_verified_file_does_not_override_speaker_or_release_gate(self):
+        for attributes in ({"is_volume_muted": True}, {"group_members": ["a", "b"]}):
+            self.speaker.attributes = attributes
+            self.assertFalse((await self.check())["audible_rehearsal_available"])
+        self.speaker.attributes = {}
+        self.speaker.state = "playing"
+        self.assertFalse((await self.check())["audible_rehearsal_available"])
+        self.speaker.state = "idle"
+        self.plan["soundtrack"]["available"] = False
+        self.assertFalse((await self.check())["audible_rehearsal_available"])
