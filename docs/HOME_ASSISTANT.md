@@ -83,7 +83,11 @@ if a manual brightness override is active. Failed overnight shutdowns retry
 with backoff and do not authorize a next-morning restart. An off display stays
 off unless **Automatic startup within display hours** is enabled for that
 display. Existing profiles default to startup disabled; enable it individually
-in Display Settings. When enabled, the scheduler starts a stored movie at the
+in Display Settings. An off display within its operating hours shows a prominent
+warning if automatic rotation is enabled but automatic startup is disabled.
+The warning is read-only and does not override a manual Off hold, pending
+resume or daylight protection. Enable Automatic startup in General and save
+if automatic starts are wanted. When enabled, the scheduler starts a stored movie at the
 scheduled brightness during operating hours, only after confirmed darkness
 below the switch-on threshold (or with daylight protection explicitly disabled).
 The controller must report mode off during read-only preflight. External

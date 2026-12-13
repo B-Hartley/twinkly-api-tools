@@ -1567,6 +1567,18 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
         :d.within_display_hours===false?"Automatic startup enabled · outside display hours"
         :"Automatic startup enabled · waits for eligible darkness";
     }
+    // This is a saved-settings warning, not a command or a claim that daylight
+    // permits startup. An intentional manual Off or pending resume is not a fault.
+    const startupWarning=this.shadowRoot.querySelector(".startup-warning");
+    if(startupWarning){
+      const needsAttention=p.enabled===true&&p.auto_start===false&&
+        d.within_display_hours===true&&on==="off"&&!d.manual_off_today&&
+        d.startup?.source!=="daylight_resume"&&!this.entryStatus?.unloading&&
+        (!d.profile_status||d.profile_status==="ok");
+      startupWarning.textContent=needsAttention
+        ?"Display is off during scheduled hours and automatic startup is disabled. Enable Automatic startup in General and save to allow startup when eligible."
+        :"";
+    }
     const playback=this.shadowRoot.querySelector(".playback-status");
     if(playback){
       const diagnostic=d.playback;
@@ -1776,7 +1788,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-status hint"></div><div class="startup-warning" style="color:var(--warning-color,var(--error-color));font-weight:500" role="status"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
