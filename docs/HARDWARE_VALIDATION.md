@@ -88,7 +88,12 @@ display cutoff, daylight block or a newer manual command supersedes it
 during read-only validation. Preserve its pending cleanup until the next
 valid decision. A failed flourish startup superseded by a manual command or
 new flourish must not reinstate the old scheduler retry or failure counters;
-a failure belonging to the current request still receives ordinary backoff. The same checks apply to the first restoration attempt
+a failure belonging to the current request still receives ordinary backoff.
+Authentication rejections and malformed controller responses retain ordinary
+retry backoff but must not accumulate the transport-failure timer that can
+authorize automatic integration reload. A non-transport failure resets that
+continuous timer.
+The same checks apply to the first restoration attempt
 when an active flourish ends. If deferred before its stream is detached,
 keep its cleanup token; if deferred during master validation, keep the
 pending native recovery. Automatic start and daylight resume re-evaluate
