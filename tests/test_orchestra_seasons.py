@@ -64,6 +64,7 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "HomeAssistantError": RuntimeError,
             "preview_targets": lambda: set(),
             "loaded_preview_data": lambda ctx, archive, required: self.geometry,
+            "preview_geometry": lambda ctx, archive: self.geometry,
         }
         tree = ast.parse((ROOT / "show_preview.py").read_text())
         handler = next(node for node in tree.body
@@ -220,3 +221,64 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.call("save")
         self.connection.send_error.assert_called_once()
         self.assertEqual(await self.library.list(), before)
+
+
+    async def test_assessment_matches_reviewed_active_profile_without_saving(self):
+        before = await self.library.list()
+        saves = self.library.store.saves
+        await self.call("assess")
+        self.connection.send_error.assert_not_called()
+        report = self.connection.send_result.call_args.args[1]
+        self.assertEqual(report["status"], "matches_reviewed")
+        self.assertTrue(report["active"])
+        self.assertTrue(report["geometry_matches"])
+        self.assertTrue(report["physical_matches"])
+        self.assertEqual(report["mapped_leds"], 4)
+        self.assertEqual(await self.library.list(), before)
+        self.assertEqual(self.library.store.saves, saves)
+
+    async def test_assessment_detects_changed_geometry_and_physical_binding(self):
+        self.geometry["maps"]["fixture"]["points"] = [(0, 0), (0, 1), (2, 0), (2, 1)]
+        self.library._physical.return_value = "changed"
+        report = await self.library.assess("season", self.geometry, 1)
+        self.assertEqual(report["status"], "changed")
+        self.assertFalse(report["geometry_matches"])
+        self.assertFalse(report["physical_matches"])
+        self.assertEqual((await self.library.list())["active"], "season")
+
+    async def test_assessment_reports_missing_or_incomplete_fixture(self):
+        self.geometry["maps"]["fixture"]["source"] = "3d-projection"
+        report = await self.library.assess("season", self.geometry, 1)
+        self.assertEqual(report["status"], "blocked")
+        self.assertTrue(all(r["status"] == "map_missing"
+                            for r in report["roles"] if r["fixture"]))
+        self.geometry["maps"].clear()
+        report = await self.library.assess("season", self.geometry, 1)
+        self.assertEqual(report["status"], "blocked")
+        self.assertTrue(all(r["status"] == "fixture_missing"
+                            for r in report["roles"] if r["fixture"]))
+
+    async def test_assessment_detects_new_overlap_between_saved_selections(self):
+        self.geometry["maps"]["other"] = copy.deepcopy(self.geometry["maps"]["fixture"])
+        self.geometry["aliases"]["combined"] = ["other"]
+        bindings = dict(self.roles)
+        bindings["kick"] = "combined"
+        await self.library.save("new_season", bindings, self.geometry)
+        self.geometry["aliases"]["combined"] = ["fixture", "other"]
+        report = await self.library.assess("new_season", self.geometry, 1)
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(next(r for r in report["roles"] if r["role"] == "kick")["status"], "overlap")
+        self.assertEqual(next(r for r in report["roles"] if r["role"] == "snare")["status"], "overlap")
+        self.assertEqual((await self.library.list())["active"], "season")
+
+    async def test_new_draft_assessment_does_not_activate_or_review(self):
+        await self.library.save("new_season", self.roles, self.geometry)
+        report = await self.library.assess("new_season", self.geometry, 1)
+        self.assertEqual(report["status"], "needs_review")
+        self.assertFalse(report["reviewed"])
+        self.assertFalse(report["active"])
+        self.assertEqual((await self.library.list())["active"], "season")
+
+    async def test_assessment_requires_current_revision(self):
+        with self.assertRaisesRegex(ValueError, "reload"):
+            await self.library.assess("season", self.geometry, 2)
