@@ -317,6 +317,7 @@ async def websocket_orchestra_seasons(hass, connection, msg):
     vol.Required("type"): DOMAIN + "/symphony_preflight",
     vol.Optional("include_house", default=False): bool,
     vol.Optional("include_car", default=False): bool,
+    vol.Optional("audio_base", default=""): vol.All(str, vol.Length(max=2048)),
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -354,12 +355,21 @@ async def websocket_symphony_preflight(hass, connection, msg):
             speaker_ready = bool(speaker and speaker.state in ("idle", "standby", "off", "paused")
                                  and not speaker.attributes.get("is_volume_muted")
                                  and len(speaker.attributes.get("group_members") or [plan["speaker"]]) <= 1)
+            from .symphony_audio_release import installed_audio_diagnostics
+            audio_install = await hass.async_add_executor_job(
+                installed_audio_diagnostics, hass.config.path("www"), msg.get("audio_base", ""))
         score = plan["_prepared_orchestra"]
+        season_name, season_revision, *_ = plan["_season_identity"]
         connection.send_result(msg["id"], {
             "mapping_valid": True,
             "live_released": False,
             "silent_rehearsal_available": not include_car,
-            "audible_rehearsal_available": not include_car,
+            "audible_rehearsal_available": (not include_car and speaker_ready
+                                            and plan["soundtrack"]["available"]
+                                            and audio_install["status"] == "verified"),
+            "active_season": season_name,
+            "season_revision": season_revision,
+            "installed_audio": audio_install,
             "silent_rehearsal_max_brightness_pct": 10,
             "house_rehearsal_max_brightness_pct": 25,
             "audio_available": plan["soundtrack"]["available"],
