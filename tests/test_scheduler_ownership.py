@@ -24,6 +24,7 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         controller.refresh_movies=AsyncMock()
         controller.movie_current_path=AsyncMock(return_value="/xled/v1/movies/current")
         controller.native_level=AsyncMock()
+        controller.authenticated_read=AsyncMock(return_value={"mode":"off"})
         controller.select_movie=AsyncMock()
         controller.shutdown=AsyncMock()
         controller.notify_registered=Mock()
@@ -391,3 +392,74 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await automatic)
         controller.authenticated_read.assert_not_awaited()
         self.assertEqual(controller.native_effect,"Movie: B")
+
+    async def test_daylight_resume_respects_external_playback(self):
+        for mode in ("movie","playlist","color","effect","rt"):
+            controller=self.make_group()
+            controller.authenticated_read.return_value={"mode":mode}
+            self.assertFalse(await controller.resume_movie("Movie: A",180,expected_generation=0))
+            controller.native_level.assert_not_awaited()
+            controller.select_movie.assert_not_awaited()
+            controller.mode.assert_not_awaited()
+
+    async def test_manual_on_cancels_daylight_resume_during_physical_read(self):
+        controller=self.make_group()
+        scheduler,state=self.make_scheduler(controller)
+        state["daylight_resume"]=("Movie: A",0)
+        entered,released=asyncio.Event(),asyncio.Event()
+        async def read(*args):
+            entered.set()
+            await released.wait()
+            return {"mode":"off"}
+        controller.authenticated_read.side_effect=read
+        tick=asyncio.create_task(scheduler.tick())
+        await asyncio.wait_for(entered.wait(),1)
+        scheduler.manual("light.twinkly_front")
+        released.set()
+        await tick
+        controller.native_level.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        self.assertNotIn("daylight_resume",state)
+
+    async def test_uncertain_start_rollback_requires_explicit_off_before_restart(self):
+        controller=self.make_group()
+        controller.native_level.side_effect=RuntimeError("write failed")
+        controller.mode.side_effect=RuntimeError("off failed")
+        with self.assertRaisesRegex(RuntimeError,"off failed"):
+            await controller.scheduled_start("Movie: A",180,expected_generation=0,
+                                             still_requested=lambda:True)
+        self.assertTrue(controller.error)
+        self.assertIsNone(controller.native_effect)
+        self.assertFalse(await controller.scheduled_start("Movie: A",180,
+            expected_generation=controller.control_generation(),still_requested=lambda:True))
+        self.assertEqual(controller.native_level.await_count,1)
+        controller.mode.side_effect=None
+        await controller.turn_off()
+        controller.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(controller.error)
+
+    async def test_explicit_off_of_pending_flourish_retains_uncertainty_on_failure(self):
+        controller=self.make_group()
+        controller._flourish_recovery=("Movie: A",80)
+        controller.mode.side_effect=RuntimeError("off failed")
+        with self.assertRaisesRegex(RuntimeError,"off failed"):
+            await controller.turn_off()
+        self.assertIsNone(controller._flourish_recovery)
+        self.assertTrue(controller.error)
+        await controller.turn_off()
+        controller.shutdown.assert_awaited_once_with("off")
+        self.assertFalse(controller.error)
+
+    async def test_queued_flourish_end_cannot_consume_token_after_intent_cancelled(self):
+        controller=self.make_group()
+        token=object()
+        controller.active=True
+        render=controller.flourish_render=(token,"Grand illumination",[],[],0,30,255,("Movie: A",80))
+        wanted=True
+        async with controller.lock:
+            ending=await self.queue(controller.end_flourish(token,180,still_requested=lambda:wanted))
+            wanted=False
+        self.assertFalse(await ending)
+        self.assertIs(controller.flourish_render,render)
+        controller.mode.assert_not_awaited()
+        controller.native_level.assert_not_awaited()

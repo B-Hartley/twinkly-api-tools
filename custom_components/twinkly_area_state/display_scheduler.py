@@ -247,11 +247,12 @@ class DisplayScheduler:
     def manual(self, key, brightness=False, off=False):
         state = self.state(key)
         revision = state["manual_revision"] = state.get("manual_revision", 0) + 1
+        # Any explicit aggregate command supersedes a queued daylight resume.
+        state.pop("daylight_resume", None)
         if off:
             if self.hold_store is not None:
                 self.manual_holds[key] = self.now().date().isoformat()
             state.pop("window_shutdown_generation", None)
-            state.pop("daylight_resume", None)
             state.pop("custom", None)
             state.pop("recovery_shutdown", None)
             state.pop("transport_failure_since", None)
@@ -289,7 +290,11 @@ class DisplayScheduler:
         started = False
         for key, group in self.groups():
             p = self.profile(key)
-            if (target is None or target == key) and p.enabled and p.permits_flourish(now) and (group.native_effect or self.state(key).get("custom")) and not self.daylight_blocked(key):
+            if ((target is None or target == key) and p.enabled and p.permits_flourish(now)
+                    and not getattr(group, "_stream_topology_changed", None)
+                    and not getattr(group, "_stream_release_reason", None)
+                    and (group.native_effect or self.state(key).get("custom"))
+                    and not self.daylight_blocked(key)):
                 self.state(key).update(until=monotonic() + p.flourish_seconds, next=0,
                                        flourish_intent=object())
                 self.state(key)["requested_flourish"] = requested
@@ -460,6 +465,23 @@ class DisplayScheduler:
                 now, clock = self.now(), monotonic()
                 p, state = self.profile(key), self.state(key)
                 generation = group.control_generation()
+                revision = state.get("manual_revision", 0)
+                topology_changed = getattr(group, "_stream_topology_changed", None)
+                released = getattr(group, "_stream_release_reason", None)
+                if topology_changed or released:
+                    # Group has relinquished physical ownership. No automatic
+                    # action, including cleanup, may address stale hardware.
+                    for field in ("daylight_resume", "window_shutdown_generation",
+                                  "recovery_shutdown", "custom", "custom_end",
+                                  "custom_previous_level", "flourish_intent",
+                                  "requested_flourish", "transport_failure_since",
+                                  "startup_dark_since"):
+                        state.pop(field, None)
+                    state.update(mode="rescan_required" if topology_changed else "external_control",
+                                 until=0, next=0, override=0, retry_at=0)
+                    if key == "light.twinkly_front":
+                        await self._try_stop_house_flourish()
+                    continue
                 in_hours = p.permits_display(now)
                 today = now.date()
                 if state.get("schedule_date", today) != today:
@@ -492,7 +514,10 @@ class DisplayScheduler:
                 if pending:
                     state.update(custom=None, until=0, mode="recovering")
                     if not p.enabled and not state.get("recovery_shutdown"):
-                        group.cancel_flourish_recovery()
+                        # Disabled means no new physical writes. Keep the
+                        # exact pending intent until explicitly superseded or
+                        # scheduling is re-enabled, rather than losing it.
+                        state["mode"] = "recovery_paused"
                         continue
                     if blocked or not in_hours or state.get("recovery_shutdown"):
                         # Once an off transition starts, finish it even if the
@@ -508,7 +533,10 @@ class DisplayScheduler:
                             applied = await group.native_off(expected_recovery=pending)
                         except Exception as exc:
                             _LOGGER.exception("Could not switch off recovering display %s", key)
-                            self.record_failure(group, state, exc)
+                            if state.get("manual_revision", 0) == revision:
+                                self.record_failure(group, state, exc)
+                            continue
+                        if state.get("manual_revision", 0) != revision:
                             continue
                         state.pop("recovery_shutdown", None)
                         state.pop("transport_failure_since", None)
@@ -528,23 +556,38 @@ class DisplayScheduler:
                         applied = await group.recover_flourish(level, expected_recovery=pending)
                     except Exception as exc:
                         _LOGGER.exception("Native movie recovery failed for %s", key)
-                        self.record_failure(group, state, exc)
+                        if state.get("manual_revision", 0) == revision:
+                            self.record_failure(group, state, exc)
                     else:
-                        if applied is False:
+                        if applied is False or state.get("manual_revision", 0) != revision:
                             continue
                         state.pop("transport_failure_since", None)
                         state.update(mode="normal", next=monotonic()+p.movie_seconds,
                                      communication_failures=0, retry_at=0)
                     continue
                 state.pop("recovery_shutdown", None)
-                if state.get("custom") is not None:
-                    if not render or render[0] is not state["custom"]:
+                token = state.get("custom")
+                if token is not None:
+                    if not render or render[0] is not token:
                         state.update(custom=None, until=0, next=0)
                         continue
                     if blocked or outside_hours or not p.enabled or not p.permits_flourish(now) or not group.active or group.error or clock >= min(state["custom_end"], state["until"]):
-                        level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
+                        def still_owns_flourish():
+                            return (state.get("manual_revision", 0) == revision
+                                    and state.get("custom") is token
+                                    and group.control_generation() == generation
+                                    and getattr(group, "flourish_render", None) is render)
                         if key == "light.twinkly_front":
                             await self._try_stop_house_flourish()
+                        # House restoration can take time. A manual command may
+                        # have replaced the token, or the display may have closed.
+                        if not still_owns_flourish():
+                            continue
+                        now, clock = self.now(), monotonic()
+                        in_hours = p.permits_display(now)
+                        blocked = self.daylight_blocked(key)
+                        outside_hours = p.enabled and not in_hours
+                        level = state["custom_previous_level"] if clock < state["override"] else round(p.brightness(now)*255/100)
                         shut_down = blocked or outside_hours
                         if shut_down:
                             state["recovery_shutdown"] = True
@@ -552,13 +595,18 @@ class DisplayScheduler:
                                 state["daylight_resume"] = (render[-1][0], generation)
                         try:
                             if shut_down:
-                                ended = await group.end_flourish(state["custom"], level, restore=False, retry_off=True)
+                                ended = await group.end_flourish(token, level, restore=False, retry_off=True,
+                                                                 still_requested=still_owns_flourish)
                             else:
-                                ended = await group.end_flourish(state["custom"], level, restore=True)
+                                ended = await group.end_flourish(token, level, restore=True,
+                                                                 still_requested=still_owns_flourish)
                         except Exception as exc:
                             _LOGGER.exception("Custom flourish cleanup failed for %s", key)
-                            state.update(custom=None, until=0)
-                            self.record_failure(group, state, exc)
+                            if state.get("manual_revision", 0) == revision:
+                                state.update(custom=None, until=0)
+                                self.record_failure(group, state, exc)
+                            continue
+                        if state.get("manual_revision", 0) != revision:
                             continue
                         state.pop("recovery_shutdown", None)
                         if ended is False:
@@ -595,9 +643,12 @@ class DisplayScheduler:
                         applied = await group.native_off(expected_generation=generation)
                     except Exception as exc:
                         _LOGGER.exception("Scheduled display shutdown failed for %s", key)
-                        if window_shutdown and state.get("window_shutdown_generation") == generation:
-                            state["mode"] = "shutdown_pending"
-                        self.record_failure(group, state, exc)
+                        if state.get("manual_revision", 0) == revision:
+                            if window_shutdown and state.get("window_shutdown_generation") == generation:
+                                state["mode"] = "shutdown_pending"
+                            self.record_failure(group, state, exc)
+                        continue
+                    if state.get("manual_revision", 0) != revision:
                         continue
                     state.pop("window_shutdown_generation", None)
                     if applied is False:
