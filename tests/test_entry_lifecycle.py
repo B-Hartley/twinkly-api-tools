@@ -20,7 +20,7 @@ class DrainTests(unittest.IsolatedAsyncioTestCase):
             "lock":asyncio.Lock(),
             "maintenance":SimpleNamespace(transition=asyncio.Lock()),
             "recovery":SimpleNamespace(close=AsyncMock()),
-            "display_scheduler":SimpleNamespace(close=AsyncMock(),notify=Mock()),
+            "display_scheduler":SimpleNamespace(close=AsyncMock(),notify=Mock(),flush_manual_holds=AsyncMock()),
             "soak":SimpleNamespace(stop=AsyncMock()),
             "visitor":SimpleNamespace(close=AsyncMock()),
             "show":SimpleNamespace(stop=AsyncMock(),_pending_audio_cleanup=None),
@@ -80,3 +80,21 @@ class DrainTests(unittest.IsolatedAsyncioTestCase):
             await entered.wait()
             self.assertFalse(task.done())
         self.assertTrue(await task)
+
+    async def test_manual_holds_flushed_after_last_group_cleanup(self):
+        order=[]
+        async def close():
+            order.append("group")
+        async def flush():
+            order.append("hold")
+        self.second.close.side_effect=close
+        self.ctx["display_scheduler"].flush_manual_holds.side_effect=flush
+        self.assertTrue(await module.drain_entry(self.ctx))
+        self.assertEqual(order,["group","hold"])
+
+    async def test_unresolved_hold_write_prevents_platform_unload(self):
+        self.ctx["display_scheduler"].flush_manual_holds.side_effect=OSError("disk")
+        with self.assertLogs(level="ERROR"):
+            self.assertFalse(await module.drain_entry(self.ctx))
+        self.assertIn("Manual display holds: OSError",self.ctx["unload_errors"])
+        self.second.close.assert_awaited_once()

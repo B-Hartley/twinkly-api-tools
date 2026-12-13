@@ -44,6 +44,9 @@ async def drain_entry(ctx):
             pass
         for index, group in enumerate(list(ctx.get("virtual_groups", [])), 1):
             await attempt(f"Controller group {index}", group.close)
+        # The last admitted light command may finish and update its manual
+        # hold while we are waiting for the wire lock. Flush after draining.
+        await attempt("Manual display holds", ctx["display_scheduler"].flush_manual_holds)
 
     ctx["unload_errors"] = errors
     publish_unload_state(ctx)

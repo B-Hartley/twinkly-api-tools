@@ -511,3 +511,11 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError,"unloading"):
             await controller.play_movie("Movie: A",80)
         controller.validate.assert_not_awaited()
+
+    async def test_close_joins_stranded_worker_without_stopping_native_movie(self):
+        controller=self.make_group("Movie: A")
+        controller.task=worker=asyncio.create_task(asyncio.sleep(100))
+        await controller.close()
+        self.assertTrue(worker.done())
+        self.assertEqual(controller.native_effect,"Movie: A")
+        controller.shutdown.assert_not_awaited()

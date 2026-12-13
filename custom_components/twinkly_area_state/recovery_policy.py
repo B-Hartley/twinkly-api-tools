@@ -9,7 +9,8 @@ DISCOVERY_PROBE_INTERVAL = 60
 
 def safe_to_reload(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=False):
     if (not scheduler.idle() or ctx.get("recovery_reloading")
-            or getattr(scheduler, "manual_holds_dirty", False)):
+            or getattr(scheduler, "manual_holds_dirty", False)
+            or getattr(scheduler, "hold_storage_status", None) == "save_failed"):
         return False
     show = ctx["show"]
     if (show.status != "idle" or getattr(show, "prepared", None) is not None

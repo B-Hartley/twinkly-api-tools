@@ -1280,6 +1280,7 @@ class Group:
                     return
                 pending = getattr(self, "_flourish_recovery", None)
                 if not self.active and not self.error and pending is None:
+                    worker = self.detach_stream()
                     self.flourish_render = None
                     self.close_udp()
                     return

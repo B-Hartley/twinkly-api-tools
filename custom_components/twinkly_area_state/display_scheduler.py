@@ -817,5 +817,17 @@ class DisplayScheduler:
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
         await self.stop_house_flourish()
-        if self.manual_holds_dirty and not await self.save_manual_holds():
-            raise RuntimeError("Manual display holds have not been saved")
+
+    async def flush_manual_holds(self):
+        """Wait for any in-flight hold save, and resolve uncertain persistence."""
+        if self.manual_holds_dirty or self.hold_storage_status == "save_failed":
+            if not await self.save_manual_holds():
+                raise RuntimeError("Manual display holds have not been saved")
+        else:
+            # A save may already be in flight, with the desired state changed
+            # back to the last acknowledged snapshot during that write.
+            async with self._hold_lock:
+                pass
+            if self.manual_holds_dirty or self.hold_storage_status == "save_failed":
+                if not await self.save_manual_holds():
+                    raise RuntimeError("Manual display holds have not been saved")
