@@ -1034,9 +1034,11 @@ class DisplayScheduler:
                                                        still_requested=still_flourishing)
                 except Exception as exc:
                     _LOGGER.exception("Custom flourish failed for %s", key)
-                    if state.get("flourish_intent") is intent and state["until"] == deadline:
+                    # An older failed start must not reintroduce a retry
+                    # after a manual command or replacement flourish.
+                    if same_intent():
                         state.update(until=0, next=monotonic()+60)
-                    self.record_failure(group, state, exc)
+                        self.record_failure(group, state, exc)
                     return
                 if token is not None:
                     # If Stop or a replacement arrived during the writes,
