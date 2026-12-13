@@ -516,7 +516,7 @@ class Group:
         """Explicit commands supersede any deferred native-movie restoration."""
         self._flourish_recovery = None
 
-    async def _restore_flourish_locked(self, brightness=None):
+    async def _restore_flourish_locked(self, brightness=None, *, still_requested=None):
         """Restore the unchanged native movie without a group-wide off command.
 
         Restore the master before brightness writes to the slaves, so one
@@ -524,7 +524,7 @@ class Group:
         Retain recovery intent until all writes succeed.
         """
         pending = getattr(self, "_flourish_recovery", None)
-        if pending is None:
+        if pending is None or (still_requested is not None and not still_requested()):
             return False
         effect, previous_level = pending
         level = previous_level if brightness is None else brightness
@@ -540,6 +540,10 @@ class Group:
                 # Verify the known master, not every slave. The flourish has
                 # never changed the selected native movie ID.
                 await self.validate_member(self.master)
+                if still_requested is not None and not still_requested():
+                    # Preserve pending recovery for the next scheduler decision.
+                    # No physical playback write has been made.
+                    return False
                 await self.mode("movie")
                 self.native_effect = self.last_movie = effect
                 self.error = False
@@ -563,12 +567,12 @@ class Group:
             self._flourish_resilience = previous_resilience
             self.notify_registered()
 
-    async def recover_flourish(self, brightness=None, *, expected_recovery=None):
+    async def recover_flourish(self, brightness=None, *, expected_recovery=None, still_requested=None):
         async with self.lock:
             if (expected_recovery is not None
                     and getattr(self, "_flourish_recovery", None) is not expected_recovery):
                 return False
-            return await self._restore_flourish_locked(brightness)
+            return await self._restore_flourish_locked(brightness, still_requested=still_requested)
 
     async def begin_flourish(self, expected, name, zones, palette, duration, brightness, *, expected_generation=None, still_requested=None):
         """Own the existing RT stream only while the expected movie is playing."""

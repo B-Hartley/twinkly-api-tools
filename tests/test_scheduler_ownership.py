@@ -559,3 +559,44 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         controller.native_level.assert_not_awaited()
         controller.select_movie.assert_not_awaited()
         self.assertEqual(state["next"], 0)
+
+
+    async def test_pending_recovery_crossing_cutoff_during_preflight_never_writes(self):
+        controller = self.make_group()
+        pending = controller._flourish_recovery = ("Movie: A", 80)
+        scheduler, state = self.make_scheduler(controller)
+        async def preflight(member):
+            scheduler.now = lambda: datetime(2026, 12, 12, 22)
+        controller.validate_member.side_effect = preflight
+        await scheduler.tick()
+        controller.validate_member.assert_awaited_once()
+        controller.mode.assert_not_awaited()
+        controller.native_level.assert_not_awaited()
+        self.assertIs(controller._flourish_recovery, pending)
+        self.assertEqual(state["mode"], "recovering")
+
+    async def test_pending_recovery_manual_off_during_preflight_never_restores(self):
+        controller = self.make_group()
+        pending = controller._flourish_recovery = ("Movie: A", 80)
+        scheduler, state = self.make_scheduler(controller)
+        async def preflight(member):
+            scheduler.manual("light.twinkly_front", off=True)
+        controller.validate_member.side_effect = preflight
+        await scheduler.tick()
+        controller.mode.assert_not_awaited()
+        controller.native_level.assert_not_awaited()
+        self.assertIs(controller._flourish_recovery, pending)
+        self.assertEqual(state["mode"], "off")
+
+    async def test_queued_pending_recovery_crossing_cutoff_preserves_intent(self):
+        controller = self.make_group()
+        pending = controller._flourish_recovery = ("Movie: A", 80)
+        scheduler, state = self.make_scheduler(controller)
+        async with controller.lock:
+            tick = await self.queue(scheduler.tick())
+            scheduler.now = lambda: datetime(2026, 12, 12, 22)
+        await tick
+        controller.validate_member.assert_not_awaited()
+        controller.native_level.assert_not_awaited()
+        controller.mode.assert_not_awaited()
+        self.assertIs(controller._flourish_recovery, pending)
