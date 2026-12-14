@@ -305,7 +305,11 @@ include suspended scheduling, unsaved manual holds, show or house activity,
 soak/visitor activity, maintenance and active streams or group errors.
 These are read-only policy snapshots, not live probes. A discovery candidate
 count does not override the probe interval, and may change as playback or
-controller identity changes.
+controller identity changes. Display Settings shows this entry-wide recovery
+summary in plain language on each display card, separately from that group's
+playback and controller health. Older integrations omit the new policy summary
+rather than assuming recovery is safe; reported recovery-storage errors remain
+visible.
 
 For a manual rediscovery, stop active shows and virtual playback first,
 then use Developer Tools → Actions → `twinkly_area_state.rescan_controllers`.

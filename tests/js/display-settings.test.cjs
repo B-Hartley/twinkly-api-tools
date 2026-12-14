@@ -10,18 +10,18 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""},policy={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""},policy={textContent:""},recovery={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
     ".brightness-message":message,".live-status":status,".brightness-override":override,
     ".profile-warning":warning,".startup-status":startup,".schedule-status":schedule,
-    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning,".startup-policy":policy}[selector]||null)};
+    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning,".startup-policy":policy,".recovery-status":recovery}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning,policy};
+  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning,policy,recovery};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -308,4 +308,61 @@ test("older backend derives startup policy only from known saved flags",()=>{
   f.card.display.profile_status="storage_unreadable";
   f.card.updateStatus();
   assert.match(f.policy.textContent,/could not be read/);
+});
+
+test("recovery safety and transport threshold are separate entry-wide diagnostics",()=>{
+  let calls=0;
+  const f=fixture(0,true,async()=>calls++);
+  f.card.entryStatus={recovery:{reload_blocker:null,transport_failure_threshold_met:false,
+    cooldown_remaining_seconds:0,discovery_probe_candidates:0}};
+  f.card.dirty=true;
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/Integration recovery: No reload safety gate active/);
+  assert.match(f.recovery.textContent,/Transport failure threshold not reached/);
+  assert.match(f.recovery.textContent,/Rediscovery candidates: 0/);
+  f.card.entryStatus.recovery={reload_blocker:"display_transition_or_override",
+    transport_failure_threshold_met:true,cooldown_remaining_seconds:61,discovery_probe_candidates:0};
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/Reload deferred: pending display transition or override/);
+  assert.match(f.recovery.textContent,/Transport failure threshold reached/);
+  assert.match(f.recovery.textContent,/Cooldown: 2 min/);
+  assert.equal(f.card.dirty,true);
+  assert.equal(calls,0);
+});
+
+test("recovery display handles older integrations, unknown gates and storage errors conservatively",()=>{
+  const f=fixture(0);
+  f.card.updateStatus();
+  assert.equal(f.recovery.textContent,"");
+  f.card.entryStatus={recovery:{outcome:"never",storage_error:false}};
+  f.card.updateStatus();
+  assert.equal(f.recovery.textContent,"");
+  f.card.entryStatus.recovery.storage_error=true;
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/Recovery storage needs attention/);
+  f.card.entryStatus.recovery={reload_blocker:"toString",transport_failure_threshold_met:null,
+    cooldown_remaining_seconds:"60",discovery_probe_candidates:-1};
+  f.card.updateStatus();
+  assert.equal(f.recovery.textContent,"Integration recovery: Reload deferred: unrecognised safety gate");
+  delete f.card.entryStatus.recovery;
+  f.card.updateStatus();
+  assert.equal(f.recovery.textContent,"");
+});
+
+test("every current recovery gate receives a human-readable description",()=>{
+  const f=fixture(0);
+  for(const [gate,pattern] of [
+    ["closed",/recovery closed/],["reload_in_progress",/reload in progress/],
+    ["scheduler_suspended",/scheduler suspended/],["manual_hold_storage",/manual Off storage/],
+    ["show_or_house_activity",/show or house activity/],["soak_activity",/network soak active/],
+    ["visitor_activity",/visitor activity/],["maintenance",/maintenance in progress/],
+    ["controller_io",/controller communication in progress/],
+    ["stream_or_group_error",/active stream or group error/],
+    ["display_transition_or_override",/pending display transition or override/],
+    ["invalid_cooldown",/invalid reload cooldown/],["reload_cooldown",/reload cooldown/]]){
+    f.card.entryStatus={recovery:{reload_blocker:gate,transport_failure_threshold_met:false}};
+    f.card.updateStatus();
+    assert.match(f.recovery.textContent,pattern);
+    assert.doesNotMatch(f.recovery.textContent,/unrecognised/);
+  }
 });
