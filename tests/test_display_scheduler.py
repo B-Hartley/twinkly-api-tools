@@ -234,6 +234,9 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertLogs(level="ERROR"):
                 await self.scheduler.tick()
         self.assertEqual(state["daylight_resume"], ("Movie: A", 0))
+        self.assertEqual(state["communication_failures"], 1)
+        self.assertEqual(state["retry_at"], 160)
+        self.assertEqual(state["next"], 160)
         self.back.scheduled_movie.assert_awaited()
         with patch(PACKAGE + ".display_scheduler.monotonic", return_value=159):
             await self.scheduler.tick()
@@ -242,6 +245,66 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             await self.scheduler.tick()
         self.assertEqual(self.front.resume_movie.await_count, 2)
         self.assertNotIn("daylight_resume", state)
+        self.assertEqual(state["communication_failures"], 0)
+        self.assertEqual(state["retry_at"], 0)
+        self.assertNotIn("transport_failure_since", state)
+
+    async def test_daylight_resume_repeated_failures_use_bounded_backoff_and_classification(self):
+        self.scheduler.hass = types.SimpleNamespace(states={
+            "sensor.drive_illuminance": types.SimpleNamespace(state="0")})
+        self.front.native_effect = None
+        self.front._transient_transport = lambda exc: isinstance(exc, TimeoutError)
+        state = self.scheduler.state(self.key)
+        state["daylight_resume"] = ("Movie: A", 0)
+        self.front.resume_movie = AsyncMock(side_effect=[
+            TimeoutError("timed out"), TimeoutError("timed out"),
+            RuntimeError("authentication rejected"), TimeoutError("timed out"),
+            TimeoutError("timed out"), TimeoutError("timed out"),
+            TimeoutError("timed out"), True])
+        cases = ((100, 160, 100), (160, 220, 100), (220, 280, None),
+                 (280, 400, 280), (400, 640, 280), (640, 940, 280),
+                 (940, 1240, 280))
+        for count, (clock, retry, since) in enumerate(cases, 1):
+            with self.subTest(clock=clock):
+                with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock):
+                    with self.assertLogs(level="ERROR"):
+                        await self.scheduler.tick()
+                    self.assertEqual(state["communication_failures"], count)
+                    self.assertEqual(state["retry_at"], retry)
+                    self.assertEqual(state["next"], retry)
+                    self.assertEqual(state.get("transport_failure_since"), since)
+                    self.assertEqual(self.scheduler.playback_diagnostics(
+                        self.key, self.front, clock)["retry_seconds"], retry-clock)
+                with patch(PACKAGE+".display_scheduler.monotonic", return_value=retry-1):
+                    await self.scheduler.tick()
+                self.assertEqual(self.front.resume_movie.await_count, count)
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=1240):
+            await self.scheduler.tick()
+        self.assertNotIn("daylight_resume", state)
+        self.assertNotIn("transport_failure_since", state)
+        self.assertEqual(state["communication_failures"], 0)
+        self.assertEqual(state["retry_at"], 0)
+
+    async def test_manual_off_during_daylight_resume_failure_does_not_reinstate_retry(self):
+        self.scheduler.hass = types.SimpleNamespace(states={
+            "sensor.drive_illuminance": types.SimpleNamespace(state="0")})
+        self.front.native_effect = None
+        state = self.scheduler.state(self.key)
+        state["daylight_resume"] = ("Movie: A", 0)
+
+        async def resume(*args, **kwargs):
+            self.scheduler.manual(self.key, off=True)
+            raise TimeoutError("timed out")
+
+        self.front.resume_movie = AsyncMock(side_effect=resume)
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        self.assertNotIn("daylight_resume", state)
+        self.assertNotIn("transport_failure_since", state)
+        self.assertEqual(state["communication_failures"], 0)
+        self.assertEqual(state["retry_at"], 0)
+        self.assertEqual(state["mode"], "off")
 
     async def test_dusk_dwell_and_asymmetric_confirmation(self):
         sensor = types.SimpleNamespace(state="50")
