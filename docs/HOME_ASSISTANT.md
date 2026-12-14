@@ -303,7 +303,11 @@ must finish first; `controller_io` means the shared controller lock is busy;
 `reload_cooldown` means the persisted cooldown has not elapsed. Other gates
 include suspended scheduling, unsaved manual holds, show or house activity,
 soak/visitor activity, maintenance and active streams or group errors.
-These are read-only policy snapshots, not live probes. A discovery candidate
+Display Settings shows these entry-wide recovery diagnostics in the expandable
+Controller health section on each display card. It distinguishes a transport
+failure threshold from an active reload safety gate and reports older or
+unavailable status explicitly. There is no reload button or automatic action
+attached to these diagnostics. These are read-only policy snapshots, not live probes. A discovery candidate
 count does not override the probe interval, and may change as playback or
 controller identity changes.
 

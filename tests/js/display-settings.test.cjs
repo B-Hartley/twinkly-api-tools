@@ -10,18 +10,18 @@ function fixture(remaining=120,available=true,callService=async()=>{}){
   vm.runInNewContext(source,{HTMLElement:class{},customElements});
   const card=new Card();
   const button={disabled:false,title:""},message={textContent:""};
-  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""},policy={textContent:""};
+  const status={textContent:""},override={textContent:""},warning={textContent:""},startup={textContent:""},schedule={textContent:""},hours={textContent:""},playback={textContent:""},startupWarning={textContent:""},policy={textContent:""},recovery={textContent:""};
   card.shadowRoot={querySelector:selector=>({".resume-brightness":button,
     ".brightness-message":message,".live-status":status,".brightness-override":override,
     ".profile-warning":warning,".startup-status":startup,".schedule-status":schedule,
-    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning,".startup-policy":policy}[selector]||null)};
+    ".flourish-hours":hours,".playback-status":playback,".startup-warning":startupWarning,".startup-policy":policy,".recovery-status":recovery}[selector]||null)};
   card.config={entity:"light.twinkly_front"};
   card.display={profile:{daylight_sensor:"sensor.lux",flourish_start:"16:00",flourish_end:"21:00"},
     mode:"normal",override_remaining_seconds:remaining,scheduled_brightness_pct:52,
     brightness_pct:100};
   card._hass={states:{"sensor.lux":{state:"1"},"light.twinkly_front":{state:"on"}},
     services:{twinkly_area_state:available?{clear_brightness_override:{}}:{}},callService};
-  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning,policy};
+  return {card,button,message,override,warning,startup,schedule,hours,status,playback,startupWarning,policy,recovery};
 }
 test("status distinguishes scheduled and overridden brightness",()=>{
   const f=fixture();
@@ -308,4 +308,59 @@ test("older backend derives startup policy only from known saved flags",()=>{
   f.card.display.profile_status="storage_unreadable";
   f.card.updateStatus();
   assert.match(f.policy.textContent,/could not be read/);
+});
+
+test("recovery status separates a safety gate from a sustained failure",()=>{
+  const f=fixture(0);
+  f.card.entryStatus={recovery:{reload_blocker:null,transport_failure_threshold_met:false,
+    cooldown_remaining_seconds:0,discovery_probe_candidates:0,outcome:"never"}};
+  f.card.dirty=true;
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/no sustained native-playback transport failure reported/);
+  assert.match(f.recovery.textContent,/No reload safety gate currently active/);
+  assert.match(f.recovery.textContent,/Eligible discovery candidates: 0/);
+  assert.match(f.recovery.textContent,/Last automatic reload: Never attempted/);
+  assert.equal(f.card.dirty,true);
+  Object.assign(f.card.entryStatus.recovery,{reload_blocker:"reload_cooldown",
+    transport_failure_threshold_met:true,cooldown_remaining_seconds:61,
+    discovery_probe_candidates:0,outcome:"failed",storage_error:true});
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/sustained transport failure threshold met/);
+  assert.match(f.recovery.textContent,/Reload blocked: reload cooldown active/);
+  assert.match(f.recovery.textContent,/Cooldown: 2 min remaining/);
+  assert.match(f.recovery.textContent,/storage needs attention/);
+  assert.match(f.recovery.textContent,/Last automatic reload: Reload failed/);
+});
+
+test("recovery status does not claim readiness with absent or unavailable diagnostics",()=>{
+  const f=fixture(0);
+  f.card.entryStatus={recovery:{outcome:"never"}};
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/detailed readiness not reported/);
+  f.card.entryStatus.recovery={reload_blocker:null,transport_failure_threshold_met:false};
+  f.card.config.status_entity="sensor.custom_status";
+  f.card._hass.states["sensor.custom_status"]={state:"unavailable"};
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/status unavailable/);
+  f.card._hass.states["sensor.custom_status"].state="idle";
+  f.card.entryStatus.recovery.reload_blocker="constructor";
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/unrecognised safety gate/);
+  assert.doesNotMatch(f.recovery.textContent,/No reload safety gate/);
+});
+
+test("recovery status distinguishes pending playback, busy controller and rediscovery candidates",()=>{
+  const f=fixture(0);
+  f.card.entryStatus={recovery:{reload_blocker:"display_transition_or_override",
+    transport_failure_threshold_met:false,discovery_probe_candidates:0}};
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/pending display transition or brightness override/);
+  f.card.entryStatus.recovery.reload_blocker="controller_io";
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/controller communications busy/);
+  Object.assign(f.card.entryStatus.recovery,{reload_blocker:null,discovery_probe_candidates:2,
+    cooldown_remaining_seconds:0,storage_error:false});
+  f.card.updateStatus();
+  assert.match(f.recovery.textContent,/Eligible discovery candidates: 2/);
+  assert.doesNotMatch(f.recovery.textContent,/Cooldown:|Reload blocked:|needs attention/);
 });
