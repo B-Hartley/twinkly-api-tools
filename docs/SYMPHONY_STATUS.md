@@ -1,6 +1,6 @@
 # Symphony implementation and review status
 
-This page describes the implementation reviewed on 8 December 2026. The full
+This page describes the implementation reviewed on 14 December 2026. The full
 [design in issue #80](https://github.com/B-Hartley/twinkly-api-tools/issues/80)
 remains the acceptance checklist; it includes work that is not implemented yet.
 
@@ -61,10 +61,59 @@ individual `/local/*-card.js` resources, perform the one-time migration in the
 Subsequent integration updates carry the matching JavaScript; fully reload the
 browser or app after updating.
 
-The soundtrack is installed separately under Home Assistant's `www` directory.
+For Sonos, install the soundtrack separately under Home Assistant's `www` directory.
 See [audible rehearsal](../examples/symphony-audible-rehearsal.md) for the MP3,
 URL and Prepare options. The readiness check does not start playback and does
 not replace a physical check of speech, countdown, emergency stop and handover.
+
+### Review a release and its rehearsal settings
+
+1. As a Home Assistant administrator, open `custom:symphony-preview-card`,
+   load the current maps and assign the roles. To keep a working season
+   available, load it and enter a different name for the draft.
+2. Open **Rehearsal settings for this draft**. Enable **Lock settings** to
+   specify the Twinkly level, optional house level and whether audio is on.
+   Audible settings include speaker volume in whole percentage points
+   and a lighting offset. The speaker URL stays out of saved profiles.
+   Leave the lock off for the existing adjustable rehearsal workflow.
+3. Choose **Save draft / copy**. Check the maps, orientation and assignments.
+   Select **Use saved lighting levels** to simulate the selected levels. The
+   room display is approximate. Browser audio volume and timing remain
+   independent of Sonos volume and physical latency compensation.
+4. Choose **Confirm map review**. Check the release, soundtrack checksum and
+   settings in the confirmation, then **Activate reviewed**. To change or
+   remove a lock, save and review a new revision.
+5. In the readiness card, match the house selection and check the active
+   revision. Supply the locked values to Prepare or a one-call Start.
+   GO inherits the prepared settings. An audible rehearsal rechecks the
+   installed MP3 after warm-up and before GO. A changed release, physical
+   mapping or locked speaker level requires preparing again.
+
+Previously reviewed flexible seasons remain usable. Neither review nor
+activation starts playback, raises the brightness limits or enables the car.
+
+### Rehearse a saved revision
+
+Use **List profiles**, enter a name and optional revision number, then
+choose **Preview saved maps**. **Compare saved maps** accepts a second
+season or a different revision under the same name. Play or seek to see
+the comparison of role assignments, LED counts and ordered coordinates.
+The two canvases fit their maps independently. Matching coordinates cannot
+confirm a physical rehang or prove the lights still face the same way.
+
+**Load saved version’s soundtrack** appears for the exact bundled release.
+The administrator-only request verifies the packaged MP3 against its
+release length and SHA-256, then transfers bounded chunks. Playback starts
+only on **Play**. Switching revisions clears the bundled track. A manually
+chosen file is labelled unverified. **Use silent preview** removes the
+browser audio. In a comparison the primary season supplies house cues and
+the optional bundled audio. Neither panel sends physical commands.
+
+Use **Previous frame** or **Next frame** to inspect the 15 fps output.
+Repeat ranges use whole seconds and exclude the end point. For example,
+185 to 190 repeats the five countdown digits and stops before the finale.
+Choose ¼×, ½× or 1× speed. Loading, seeking, looping and changing speed
+operate in the browser, including when audio is present.
 
 ## Remaining design work
 
@@ -90,8 +139,9 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    imports code or module names from stored profiles. CI verifies the frozen
    source identifiers independently of the current release. Comparison uses
    each selected revision's renderer; the shared house view follows the
-   primary revision. Historical audio files and approved full-power output
-   settings are not yet archived.
+   primary revision. The matching 1.0.0 audio is retained alongside its
+   renderer. Future releases need their own renderer and audio entries.
+   Physical approval currently covers limited rehearsals only.
    Content identifiers are conservative: even a source-only refactor requires
    updating the manifest and reviewing a new draft. For each changed file, use
    `git hash-object custom_components/twinkly_area_state/<filename>` and update
@@ -117,21 +167,29 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    calibration, unavailable-device rehearsals and final creative approval
    remain separate acceptance steps.
 
-The next feature milestone is explicit release/output-profile approval
-and historical audio preservation, followed by further annual remapping improvements. The current maintenance
-pass fixes the confirmed bugs before expanding those interfaces.
+Further annual remapping work includes editable masks and stable identities
+for replacement fixtures. Production release still requires local testing.
 
 ## Developer verification
 
 Run the repository workflows from the root:
 
 ```sh
-python -m pip install mido==1.3.3 PyYAML==6.0.3
+python -m pip install mido==1.3.3 PyYAML==6.0.3 Jinja2==3.1.6
 python -W error::DeprecationWarning -m unittest discover -s tests -v
 node --test tests/js/*.test.cjs
 python tools/build_dashboard_bundle.py --check
 node --check custom_components/twinkly_area_state/frontend/twinkly-dashboard.js
+python tools/benchmark_symphony.py --verify-preview
 ```
+
+The optional benchmark uses twelve synthetic 500-LED RGB grids, a shared
+piano/countdown fixture and 10% brightness. It measures direct rendering
+and separately compares all 3,600 frames with decoded preview bytes. On the
+development machine the verification run measured 18.25 ms median and
+30.47 ms at the 95th percentile. Three frames exceeded 66.67 ms. These
+numbers exclude transport and speaker timing. They cannot establish actual
+frame drops, hardware throughput or physical synchronisation.
 
 The Orchestra workflow also installs its audio dependencies and requires the
 audio-rendering tests to execute. Edit canonical modules in `examples/`, then

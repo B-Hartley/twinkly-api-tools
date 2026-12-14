@@ -6,6 +6,13 @@ is available only with an explicit `house_brightness_pct` from 1–25%; it defau
 off. Car participation and full-power Symphony remain disabled. The first
 example below uses Twinkly only.
 
+The [saved-season preview](../docs/SYMPHONY_STATUS.md#rehearse-a-saved-revision)
+can use the bundled 1.0.0 MP3 without a Sonos installation. The following
+instructions are for physical rehearsals. If the active season has locked
+settings, match them exactly. For example, 10% speaker volume in the card
+is `volume: 0.1` in the action. Changing the house selection or levels on
+a locked season requires a new reviewed draft.
+
 1. Install the integration from the release containing this change and restart Home Assistant.
 2. Copy [christmas_symphony.mp3](../assets/symphony/christmas_symphony.mp3) to the existing soundtrack directory under Home Assistant's `www` directory. Do not re-encode or rename the file. The server verifies the local file's release checksum and size before preparing the show.
 3. Use the same Home Assistant HTTP(S) `/local/` base URL as your installed legacy soundtracks (Sonos must be able to reach it). For example, if the MP3 is at `/config/www/shows/christmas_symphony.mp3`, the base URL ends in `/local/shows`.
