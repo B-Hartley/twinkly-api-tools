@@ -770,7 +770,7 @@ class DisplayScheduler:
                     applied = await group.resume_movie(movie, level,
                                                        expected_generation=suspended_generation,
                                                        still_requested=resume_requested)
-                except Exception:
+                except Exception as exc:
                     _LOGGER.exception("Daylight movie resume failed for %s", key)
                     if state.get("daylight_resume") is resume:
                         # A failed activation may have claimed control.
