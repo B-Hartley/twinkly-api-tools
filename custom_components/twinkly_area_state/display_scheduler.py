@@ -490,7 +490,7 @@ class DisplayScheduler:
                 transition = "daylight_shutdown"
             elif state.get("daylight_resume") and state["daylight_resume"][1] == generation:
                 transition = "daylight_resume"
-                retry_at = state.get("next", 0)
+                retry_at = max(retry_at, state.get("next", 0))
 
         if transition == "flourish_restore_paused" or playback in ("rescan_required", "external_control"):
             retry_at = 0
@@ -507,7 +507,10 @@ class DisplayScheduler:
         since = state.get("startup_dark_since")
         remaining = (max(0, ceil(p.daylight_minutes*60 - (clock-since if since is not None else 0)))
                      if p.daylight_enabled and not pending else 0)
-        retry = max(0, ceil((state.get("next", 0) if pending else state.get("retry_at", 0))-clock))
+        retry_at = state.get("retry_at", 0)
+        if pending:
+            retry_at = max(retry_at, state.get("next", 0))
+        retry = max(0, ceil(retry_at-clock))
         if self.ctx.get("unloading"):
             reason = "unloading"
         elif self.profile_status(key) != "ok":
@@ -747,6 +750,11 @@ class DisplayScheduler:
         blocked, in_hours = tick.blocked, tick.in_hours
         if not p.enabled or group.active or group.native_effect:
             state.pop("daylight_resume", None)
+        if in_hours and state.get("daylight_resume") and (blocked or group.error):
+            # The owned resume is still pending. Do not fall through to the
+            # generic off branch, which resets the movie/retry deadline.
+            state.update(until=0, mode="daylight" if blocked else "off")
+            return True
         if (not blocked and p.enabled and not group.native_effect and not group.active
                 and not group.error and state.get("daylight_resume")):
             # Only resume a movie that this scheduler suspended, and only
@@ -754,7 +762,8 @@ class DisplayScheduler:
             resume = state["daylight_resume"]
             movie, suspended_generation = resume
             if in_hours:
-                if clock < state["next"] or not self.daylight_resume_ready(key, blocked):
+                if (clock < max(state["next"], state.get("retry_at", 0))
+                        or not self.daylight_resume_ready(key, blocked)):
                     # Keep ownership of the suspended movie; an invalid
                     # lux sample must neither restart it nor discard it.
                     return True
