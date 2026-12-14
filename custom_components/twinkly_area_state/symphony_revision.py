@@ -31,10 +31,21 @@ def current_revision():
     }
 
 
+def matches_manifest(actual, expected):
+    """Match exact JSON field types, including the schema (True == 1 in Python)."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            matches_manifest(actual[key], value) for key, value in expected.items()
+        )
+    return actual == expected
+
+
 def revision_status(profile):
     if "show_revision" not in profile:
         return "unpinned"
-    return "current" if profile["show_revision"] == current_revision() else "changed"
+    return "current" if matches_manifest(profile["show_revision"], current_revision()) else "changed"
 
 
 def require_current_revision(profile):

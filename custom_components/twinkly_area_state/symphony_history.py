@@ -1,5 +1,5 @@
 """Allowlisted historical browser renderers. Never load code from season storage."""
-from .symphony_revision import revision_status
+from .symphony_revision import matches_manifest, revision_status
 
 _V1_MANIFEST = {
     "schema": 1,
@@ -28,14 +28,14 @@ def archived_renderer_status(profile):
     status = revision_status(profile)
     if status != "changed":
         return status
-    if profile.get("show_revision") == _V1_MANIFEST:
+    if matches_manifest(profile.get("show_revision"), _V1_MANIFEST):
         return "historical"
     return "unavailable"
 
 
 def historical_renderer(profile):
     """Resolve an exact known historical manifest to a trusted shipped module."""
-    if profile.get("show_revision") != _V1_MANIFEST:
+    if not matches_manifest(profile.get("show_revision"), _V1_MANIFEST):
         raise ValueError("No bundled historical renderer matches this show revision")
     from .symphony_releases.v1_0_0 import symphony_preview
     return symphony_preview

@@ -15,9 +15,12 @@ sys.modules[package.__name__] = package
 storage = types.ModuleType("homeassistant.helpers.storage")
 storage.Store = object
 with patch.dict(sys.modules, {"homeassistant.helpers.storage": storage}):
+    # patch.dict restores sys.modules on exit. Keep the actual modules used
+    # by the library so later patches cannot target a second import.
+    from _orchestra_season_tests import orchestra_seasons, symphony_revision
     from _orchestra_season_tests.orchestra_seasons import SeasonLibrary, render_archived_preview
-from _orchestra_season_tests.symphony import draft_score
-from _orchestra_season_tests.symphony_revision import current_revision
+    from _orchestra_season_tests.symphony import draft_score
+    from _orchestra_season_tests.symphony_revision import current_revision
 
 
 class Store:
@@ -464,15 +467,12 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_frozen_historical_renderer_preserves_frames_when_current_release_changes(self):
         profile = await self.library.archived_profile("season", 1)
         expected = render_archived_preview(profile, 2850, 2, 0.5)
-        from _orchestra_season_tests.symphony_history import archived_renderer_status
-        # Change the actual release constant rather than replacing a function
-        # imported into several test modules.
-        with patch.dict(current_revision.__globals__, {"SCORE_VERSION": "future"}):
+        with patch.object(symphony_revision, "SCORE_VERSION", "future"):
             self.assertNotEqual(profile["show_revision"], current_revision())
-            self.assertEqual(archived_renderer_status(profile), "historical")
-            with patch("_orchestra_season_tests.orchestra_seasons.compile_preview",
+            self.assertEqual(orchestra_seasons.archived_renderer_status(profile), "historical")
+            with patch.object(orchestra_seasons, "compile_preview",
                        side_effect=AssertionError("Historical preview used current compiler")), \
-                    patch("_orchestra_season_tests.orchestra_seasons.preview_chunk",
+                    patch.object(orchestra_seasons, "preview_chunk",
                           side_effect=AssertionError("Historical preview used current renderer")):
                 result = render_archived_preview(profile, 2850, 2, 0.5)
             for key in ("frames", "points", "leaves", "acts", "house_timeline",

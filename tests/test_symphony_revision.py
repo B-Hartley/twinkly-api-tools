@@ -31,7 +31,8 @@ class RevisionTests(unittest.TestCase):
         manifest["render_sources"]["orchestra.py"] = "changed"
         self.assertEqual(revision_status(profile), "changed")
         self.assertNotEqual(current_revision()["render_sources"]["orchestra.py"], "changed")
-        for bad in (None, [], {}, {"schema": 1}):
+        for bad in (None, [], {}, {"schema": 1}, dict(current_revision(), schema=True),
+                    dict(current_revision(), schema=1.0)):
             self.assertEqual(revision_status({"show_revision": bad}), "changed")
         self.assertEqual(revision_status({}), "unpinned")
 
@@ -55,3 +56,5 @@ class RevisionTests(unittest.TestCase):
         self.assertEqual(archived_renderer_status({}), "unpinned")
         with self.assertRaisesRegex(ValueError, "No bundled historical renderer"):
             historical_renderer({"show_revision": {"module": "os"}})
+        with self.assertRaisesRegex(ValueError, "No bundled historical renderer"):
+            historical_renderer({"show_revision": dict(_V1_MANIFEST, schema=True)})
