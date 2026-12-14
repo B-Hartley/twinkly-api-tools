@@ -316,8 +316,7 @@ async def websocket_orchestra_seasons(hass, connection, msg):
             result = await hass.async_add_executor_job(
                 render_archived_preview, profile, msg["start_frame"],
                 msg.get("count", 15), msg.get("brightness", 0.5))
-            result.update(season_name=name, season_revision=revision,
-                          fidelity="Saved seasonal 2D geometry; current score; simulated output")
+            result.update(season_name=name, season_revision=revision)
         else:
             show=ctx.get("show")
             if show is None:

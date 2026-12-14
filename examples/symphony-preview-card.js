@@ -170,6 +170,7 @@ class SymphonyPreviewCard extends HTMLElement {
       report.name+" · revision "+report.revision+(report.active?" · active":" · inactive"),
       names[report.status]||"Assessment incomplete",
       "Geometry: "+comparison(report.geometry_matches)+" · Physical binding: "+comparison(report.physical_matches),
+      ...(report.revision_status?["Show revision: "+(report.revision_status==="current"?"matches pinned release":report.revision_status==="unpinned"?"unpinned; save and review a new draft":"changed; matching release required")]:[]),
       ...(Number.isFinite(report.mapped_leds)?["Unique mapped LEDs: "+report.mapped_leds]:[]),
       ...(report.message?[report.message]:[]),
       ...(report.roles||[]).map(r=>r.role.replaceAll("_"," ")+": "+(r.fixture||"unassigned")+
@@ -190,7 +191,7 @@ class SymphonyPreviewCard extends HTMLElement {
       const data=await this._hass.callWS({type,action:"list"});
       const existing=data.profiles[name];
       if(action==="list"){
-        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none"));return;
+        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+(p.revision_status==="unpinned"?", show unpinned":p.revision_status==="changed"?", show changed":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none"));return;
       }
       if(!name)throw Error("Enter a season profile name");
       if(action==="archive"){
