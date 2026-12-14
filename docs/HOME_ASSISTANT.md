@@ -99,6 +99,11 @@ separately from profiles and survives a reload or restart. If pause storage
 cannot be read or written, new automatic starts are suspended and a warning
 is shown; a failed write cannot guarantee persistence across restart.
 Daylight resumption only applies to the current daylight suspension.
+Each display's startup diagnostic also records its last successful scheduler-owned
+automatic start or daylight resume (source, completion time and movie). Display
+Settings presents this separately from the current startup gate. It is runtime
+history only: it resets on integration reload, is not inferred from an already
+playing movie, and is not proof of current physical illumination.
 Shows, maintenance and manually controlled realtime effects retain their own
 lifecycle; disabling automatic rotation also disables this cutoff and startup.
 

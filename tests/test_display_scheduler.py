@@ -932,6 +932,38 @@ class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state["mode"],"normal")
         self.assertEqual(self.state["next"],160)
 
+    async def test_last_automatic_activation_records_completed_start_not_current_playback(self):
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 6, 30, 7)
+        self.assertIsNone(self.scheduler.startup_diagnostics(
+            self.key, self.front, self.scheduler.now(), 100)["last_automatic_activation"])
+        await self.scheduler.tick()
+        expected = {"source": "automatic", "completed_at": "2026-12-03T06:30:07",
+                    "movie": "Movie: A"}
+        diagnostic = self.scheduler.startup_diagnostics(
+            self.key, self.front, self.scheduler.now(), 100)
+        self.assertEqual(diagnostic["last_automatic_activation"], expected)
+        diagnostic["last_automatic_activation"]["movie"] = "changed"
+        self.scheduler.manual(self.key, off=True)
+        self.assertEqual(self.state["last_automatic_activation"], expected)
+        self.assertNotIn("last_automatic_activation",
+                         self.scheduler.state("light.twinkly_conservatory"))
+        fresh = DisplayScheduler(None, self.ctx, None)
+        self.assertNotIn("last_automatic_activation", fresh.state(self.key))
+
+    async def test_refused_or_superseded_start_does_not_record_success(self):
+        self.front.scheduled_start.return_value = False
+        await self.scheduler.tick()
+        self.assertNotIn("last_automatic_activation", self.state)
+        self.state["retry_at"] = 0
+
+        async def start(*args, **kwargs):
+            self.scheduler.manual(self.key, off=True)
+            return True
+
+        self.front.scheduled_start.side_effect = start
+        await self.scheduler.tick()
+        self.assertNotIn("last_automatic_activation", self.state)
+
     async def test_window_is_start_inclusive_end_exclusive(self):
         self.scheduler.profiles[self.key]=DisplayProfile(auto_start=True,daylight_enabled=False,
             morning_start="06:30",morning_peak="08:00",evening_end="22:00")
@@ -1488,6 +1520,9 @@ class StartupDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.front.resume_movie.assert_awaited_once_with("Movie: A",191,
             expected_generation=0,still_requested=ANY)
         self.assertNotIn("daylight_resume",self.state)
+        self.assertEqual(self.diagnostic()["last_automatic_activation"], {
+            "source": "daylight_resume", "completed_at": "2026-12-03T18:00:00",
+            "movie": "Movie: A"})
 
     async def test_invalid_lux_during_resume_preflight_keeps_pending_intent(self):
         resume=self.state["daylight_resume"]=("Movie: A",0)
@@ -1500,6 +1535,7 @@ class StartupDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.assertIs(self.state["daylight_resume"],resume)
         self.assertEqual(self.diagnostic()["reason"],"sensor_unavailable")
+        self.assertIsNone(self.diagnostic()["last_automatic_activation"])
         self.front.resume_movie.side_effect=None
         self.sensor.state="0"
         await self.scheduler.tick()
