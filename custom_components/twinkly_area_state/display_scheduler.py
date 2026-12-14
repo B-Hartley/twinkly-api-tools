@@ -562,7 +562,15 @@ class DisplayScheduler:
             reason = "ready_for_preflight"
         return {"source": source, "reason": reason, "lux": lux,
                 "darkness_remaining_seconds": remaining if reason == "confirming_darkness" else 0,
-                "retry_seconds": retry if reason == "retry_wait" else 0}
+                "retry_seconds": retry if reason == "retry_wait" else 0,
+                "last_automatic_activation": dict(state["last_automatic_activation"])
+                if "last_automatic_activation" in state else None}
+
+    def record_automatic_activation(self, state, source, movie):
+        """Record a successful scheduler-owned activation for this runtime."""
+        state["last_automatic_activation"] = {
+            "source": source, "completed_at": self.now().isoformat(), "movie": movie,
+        }
 
     def startup_requested(self, key, revision):
         now = self.now()
@@ -613,6 +621,7 @@ class DisplayScheduler:
             state.pop("transport_failure_since", None)
             state.update(mode="normal", next=monotonic()+p.movie_seconds,
                          retry_at=0, communication_failures=0)
+            self.record_automatic_activation(state, "automatic", movie)
         else:
             # External playback or superseded ownership: no writes, and do not
             # query the controller every five seconds.
@@ -778,6 +787,7 @@ class DisplayScheduler:
                 state.pop("daylight_resume", None)
                 if applied:
                     state.update(mode="normal", next=monotonic()+p.movie_seconds)
+                    self.record_automatic_activation(state, "daylight_resume", movie)
                 return True
             state.pop("daylight_resume", None)
         return False
