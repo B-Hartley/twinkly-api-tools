@@ -15,6 +15,7 @@ with patch.dict(sys.modules, {"homeassistant.helpers.storage":storage}):
     from _orchestra_live_tests.orchestra_seasons import fingerprint
 from _orchestra_live_tests.symphony_preview import compile_preview
 from _orchestra_live_tests.symphony import draft_score
+from _orchestra_live_tests.symphony_revision import current_revision
 
 class PhysicalMappingTests(unittest.TestCase):
     def setUp(self):
@@ -33,6 +34,7 @@ class PhysicalMappingTests(unittest.TestCase):
         self.ctx={"virtual_groups":[self.group]}
         self.preview,_=compile_preview(self.geometry,roles)
         self.profile=dict(roles=roles,reviewed=True,revision=1,fingerprint=fingerprint(self.preview),
+                          show_revision=current_revision(),
                           physical_fingerprint=physical_fingerprint(self.ctx,self.preview))
 
     def compile(self):
@@ -67,6 +69,14 @@ class PhysicalMappingTests(unittest.TestCase):
     def test_legacy_review_cannot_enable_live(self):
         del self.profile["physical_fingerprint"]
         with self.assertRaisesRegex(ValueError,"lacks physical mapping approval"):
+            self.compile()
+
+    def test_live_rejects_missing_or_changed_show_revision(self):
+        self.profile["show_revision"]["output"]["fps"] = 30
+        with self.assertRaisesRegex(ValueError, "show revision changed"):
+            self.compile()
+        del self.profile["show_revision"]
+        with self.assertRaisesRegex(ValueError, "unpinned"):
             self.compile()
 
     def test_geometry_change(self):

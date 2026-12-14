@@ -17,6 +17,7 @@ storage.Store = object
 with patch.dict(sys.modules, {"homeassistant.helpers.storage": storage}):
     from _orchestra_season_tests.orchestra_seasons import SeasonLibrary, render_archived_preview
 from _orchestra_season_tests.symphony import draft_score
+from _orchestra_season_tests.symphony_revision import current_revision
 
 
 class Store:
@@ -354,3 +355,41 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["season_revision"], 1)
         self.assertEqual(len(report["frames"]), 1)
         self.assertEqual(self.library.store.data, before)
+
+
+    async def test_show_revision_pinning_and_mismatch_are_read_only(self):
+        stored = self.library.store.data["profiles"]["season"]
+        self.assertEqual(stored["show_revision"], current_revision())
+        stored["show_revision"]["soundtrack"]["sha256"] = "different"
+        before = copy.deepcopy(self.library.store.data)
+        listing = await self.library.list()
+        self.assertEqual(listing["profiles"]["season"]["revision_status"], "changed")
+        report = await self.library.assess("season", self.geometry, 1)
+        self.assertEqual(report["status"], "changed")
+        self.assertTrue(report["geometry_matches"])
+        self.assertEqual(report["revision_status"], "changed")
+        archived = await self.library.archived_profile("season", 1)
+        with self.assertRaisesRegex(ValueError, "show revision changed"):
+            render_archived_preview(archived, 0, 1, 0.5)
+        for operation in (self.library.review, self.library.activate):
+            with self.assertRaisesRegex(ValueError, "show revision changed"):
+                await operation("season", self.geometry, 1)
+        self.assertEqual(self.library.store.data, before)
+
+    async def test_legacy_preview_is_labelled_and_requires_explicit_new_draft(self):
+        del self.library.store.data["profiles"]["season"]["show_revision"]
+        old = await self.library.archived_profile("season", 1)
+        self.assertIn("unpinned", render_archived_preview(old, 0, 1, 0.5)["fidelity"])
+        self.assertEqual((await self.library.list())["profiles"]["season"]["revision_status"],
+                         "unpinned")
+        for operation in (self.library.review, self.library.activate):
+            with self.assertRaisesRegex(ValueError, "unpinned"):
+                await operation("season", self.geometry, 1)
+        self.assertNotIn("show_revision", self.library.store.data["profiles"]["season"])
+        draft = await self.library.save("new_season", self.roles, self.geometry)
+        self.assertFalse(draft["reviewed"])
+        self.assertEqual(draft["revision_status"], "current")
+        await self.library.review("new_season", self.geometry, 1)
+        await self.library.activate("new_season", self.geometry, 1)
+        self.assertEqual((await self.library.list())["active"], "new_season")
+        self.assertNotIn("show_revision", self.library.store.data["profiles"]["season"])

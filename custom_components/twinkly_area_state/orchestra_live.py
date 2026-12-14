@@ -5,6 +5,7 @@ import json
 from .orchestra_score import Controller, Fixture, Season, PreparedScore
 from .symphony_preview import compile_preview
 from .orchestra_seasons import fingerprint
+from .symphony_revision import require_current_revision
 
 def _compile_physical(ctx, preview):
     leaves={}
@@ -70,6 +71,7 @@ def physical_fingerprint(ctx, preview):
 def compile_live(ctx, geometry, profile):
     if not profile or not profile.get("reviewed"):
         raise ValueError("An explicitly reviewed season is required")
+    require_current_revision(profile)
     preview, _ = compile_preview(geometry, profile["roles"])
     if fingerprint(preview) != profile["fingerprint"]:
         raise ValueError("Season geometry changed; review and activate again")

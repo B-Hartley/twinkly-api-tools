@@ -75,9 +75,21 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    require all constituent maps, and duplicate archived fixture keys are
    excluded. Full-show previews retain their complete-map requirement.
    General physical auditions and preset editing remain separate work.
-2. **Complete revision manifests.** Profiles pin geometry and role bindings;
-   the design's full effect/audio/output-profile revision manifest is not yet
-   implemented. A released show's visual version needs explicit preservation.
+2. **Revision manifests.** New season drafts pin the current score, instrument
+   library, rendering-source content identifiers, house cues, soundtrack
+   checksum/size and output contract, independently of geometry. CI checks
+   the renderer source identifiers against the shipped files. A changed or
+   unpinned revision cannot be reviewed, activated or prepared for live use;
+   save and review a new draft explicitly (use a new season name to preserve
+   the old mapping). Existing unpinned archives remain viewable as labelled
+   current-score simulations. A mismatched pinned archive refuses simulation
+   rather than silently substituting the current renderer. Historical renderer
+   packages and approved full-power output settings are not yet archived.
+   Content identifiers are conservative: even a source-only refactor requires
+   updating the manifest and reviewing a new draft. For each changed file, use
+   `git hash-object custom_components/twinkly_area_state/<filename>` and update
+   `symphony_revision.py` deliberately. The audio checksum remains a SHA-256
+   verification of the separately installed release.
 3. **Annual remapping.** Stable fixture identity migration, editable masks and
    orientation review, calibrated multi-part/3D geometry, and side-by-side
    season comparison remain incomplete.
@@ -86,8 +98,8 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    calibration, unavailable-device rehearsals and final creative approval
    remain separate acceptance steps.
 
-The next feature milestone is the complete revision manifest, followed by
-further annual remapping improvements. The current maintenance
+The next feature milestone is historical renderer availability and explicit
+release/output-profile approval, followed by further annual remapping improvements. The current maintenance
 pass fixes the confirmed bugs before expanding those interfaces.
 
 ## Developer verification

@@ -7,6 +7,7 @@ import re
 from homeassistant.helpers.storage import Store
 from .symphony_preview import compile_preview, preview_chunk
 from .symphony import draft_score
+from .symphony_revision import current_revision, revision_status, require_current_revision
 
 def fingerprint(prepared):
     """Changes when selected geometry, LED ordering or role binding changes."""
@@ -66,17 +67,27 @@ def snapshot_geometry(geometry, roles, points):
 def profile_summary(profile):
     """Keep coordinates out of profile listings and ordinary mutation replies."""
     return {**{key: value for key, value in profile.items() if key != "preview_geometry"},
-            "archive_available": profile.get("preview_geometry") is not None}
+            "archive_available": profile.get("preview_geometry") is not None,
+            "revision_status": revision_status(profile)}
 
 
 def render_archived_preview(profile, start_frame, count, brightness):
     """Render saved maps only, never a substitute current/live layout."""
+    status = revision_status(profile)
+    if status == "changed":
+        require_current_revision(profile)
     geometry = profile["preview_geometry"]
     roles = profile["roles"]
     prepared, _ = compile_preview(geometry, roles)
     if fingerprint(prepared) != profile["fingerprint"]:
         raise ValueError("Archived geometry failed its fingerprint check")
-    return preview_chunk(geometry, roles, start_frame, count, brightness)
+    result = preview_chunk(geometry, roles, start_frame, count, brightness)
+    result["revision_status"] = status
+    result["fidelity"] = (
+        "Saved seasonal 2D geometry; matching pinned score; simulated output"
+        if status == "current" else
+        "Saved seasonal 2D geometry; unpinned, using current score; simulated output")
+    return result
 
 
 class SeasonLibrary:
@@ -138,6 +149,7 @@ class SeasonLibrary:
                 raise ValueError("Profile changed; reload before assessing")
             result = {"name": name, "revision": revision, "active": data["active"] == name,
                       "reviewed": profile["reviewed"], "roles": assess_roles(geometry, profile["roles"]),
+                      "revision_status": revision_status(profile),
                       "geometry_matches": None, "physical_matches": None}
             try:
                 prepared, _ = compile_preview(geometry, profile["roles"])
@@ -151,6 +163,9 @@ class SeasonLibrary:
             if not result["geometry_matches"] or not result["physical_matches"]:
                 return {**result, "status": "changed",
                         "message": "Mapping differs; save and review a new draft"}
+            if result["revision_status"] != "current":
+                return {**result, "status": "changed",
+                        "message": "Show revision changed or is unpinned; save and review a new draft"}
             if not profile["reviewed"]:
                 return {**result, "status": "needs_review",
                         "message": "Mapping matches the draft; confirm visual review"}
@@ -174,6 +189,7 @@ class SeasonLibrary:
             profile={"roles":dict(roles),"fingerprint":digest,
                      "physical_fingerprint":physical,
                      "revision":(revision or 0)+1,"reviewed":False,
+                     "show_revision": current_revision(),
                      "preview_geometry":snapshot}
             data["profiles"][name]=profile
             if data["active"]==name:
@@ -198,6 +214,7 @@ class SeasonLibrary:
             profile=data["profiles"].get(name)
             if not profile or profile["revision"]!=revision:
                 raise ValueError("Profile changed; reload before reviewing")
+            require_current_revision(profile)
             prepared,_=compile_preview(geometry,profile["roles"])
             if fingerprint(prepared)!=profile["fingerprint"]:
                 raise ValueError("Geometry changed; save a new draft before reviewing")
@@ -212,6 +229,7 @@ class SeasonLibrary:
             profile=data["profiles"].get(name)
             if not profile or profile["revision"]!=revision or not profile["reviewed"]:
                 raise ValueError("Review current profile before activation")
+            require_current_revision(profile)
             prepared,_=compile_preview(geometry,profile["roles"])
             if fingerprint(prepared)!=profile["fingerprint"]:
                 raise ValueError("Geometry changed; review a new draft")
