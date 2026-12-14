@@ -34,3 +34,24 @@ class RevisionTests(unittest.TestCase):
         for bad in (None, [], {}, {"schema": 1}):
             self.assertEqual(revision_status({"show_revision": bad}), "changed")
         self.assertEqual(revision_status({}), "unpinned")
+
+
+    def test_frozen_release_sources_are_exact_and_independent(self):
+        from _symphony_revision_tests.symphony_history import (
+            _V1_MANIFEST, historical_renderer, archived_renderer_status,
+        )
+        folder = ROOT / "symphony_releases" / "v1_0_0"
+        for name, expected in _V1_MANIFEST["render_sources"].items():
+            with self.subTest(source=name):
+                source = (folder / name).read_bytes()
+                header = f"blob {len(source)}\0".encode()
+                self.assertEqual(hashlib.sha1(header + source, usedforsecurity=False).hexdigest(),
+                                 expected)
+        renderer = historical_renderer({"show_revision": _V1_MANIFEST})
+        self.assertEqual(renderer.draft_score().duration_ms, 240000)
+        from _symphony_revision_tests import symphony_preview
+        self.assertIsNot(renderer, symphony_preview)
+        self.assertEqual(renderer.house_timeline(), symphony_preview.house_timeline())
+        self.assertEqual(archived_renderer_status({}), "unpinned")
+        with self.assertRaisesRegex(ValueError, "No bundled historical renderer"):
+            historical_renderer({"show_revision": {"module": "os"}})

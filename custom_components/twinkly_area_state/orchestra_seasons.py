@@ -8,6 +8,7 @@ from homeassistant.helpers.storage import Store
 from .symphony_preview import compile_preview, preview_chunk
 from .symphony import draft_score
 from .symphony_revision import current_revision, revision_status, require_current_revision
+from .symphony_history import archived_renderer_status, historical_renderer
 
 MAX_HISTORICAL_REVISIONS = 100
 
@@ -70,25 +71,32 @@ def profile_summary(profile):
     """Keep coordinates out of profile listings and ordinary mutation replies."""
     return {**{key: value for key, value in profile.items() if key != "preview_geometry"},
             "archive_available": profile.get("preview_geometry") is not None,
-            "revision_status": revision_status(profile)}
+            "revision_status": revision_status(profile),
+            "preview_status": archived_renderer_status(profile)}
 
 
 def render_archived_preview(profile, start_frame, count, brightness):
     """Render saved maps only, never a substitute current/live layout."""
-    status = revision_status(profile)
-    if status == "changed":
+    status = archived_renderer_status(profile)
+    if status == "unavailable":
         require_current_revision(profile)
+    compiler, renderer = compile_preview, preview_chunk
+    if status == "historical":
+        release = historical_renderer(profile)
+        compiler, renderer = release.compile_preview, release.preview_chunk
     geometry = profile["preview_geometry"]
     roles = profile["roles"]
-    prepared, _ = compile_preview(geometry, roles)
+    prepared, _ = compiler(geometry, roles)
     if fingerprint(prepared) != profile["fingerprint"]:
         raise ValueError("Archived geometry failed its fingerprint check")
-    result = preview_chunk(geometry, roles, start_frame, count, brightness)
-    result["revision_status"] = status
-    result["fidelity"] = (
-        "Saved seasonal 2D geometry; matching pinned score; simulated output"
-        if status == "current" else
-        "Saved seasonal 2D geometry; unpinned, using current score; simulated output")
+    result = renderer(geometry, roles, start_frame, count, brightness)
+    result["revision_status"] = revision_status(profile)
+    result["preview_status"] = status
+    result["fidelity"] = {
+        "current": "Saved seasonal 2D geometry; matching pinned score; simulated output",
+        "historical": "Saved seasonal 2D geometry; matching bundled historical renderer; simulated output",
+        "unpinned": "Saved seasonal 2D geometry; unpinned, using current score; simulated output",
+    }[status]
     return result
 
 
@@ -162,6 +170,7 @@ class SeasonLibrary:
             result = {"name": name, "revision": revision, "active": data["active"] == name,
                       "reviewed": profile["reviewed"], "roles": assess_roles(geometry, profile["roles"]),
                       "revision_status": revision_status(profile),
+                      "preview_status": archived_renderer_status(profile),
                       "geometry_matches": None, "physical_matches": None}
             try:
                 prepared, _ = compile_preview(geometry, profile["roles"])

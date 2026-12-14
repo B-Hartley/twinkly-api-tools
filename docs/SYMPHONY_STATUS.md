@@ -82,9 +82,16 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    unpinned revision cannot be reviewed, activated or prepared for live use;
    save and review a new draft explicitly (use a new season name to keep
    the previous active season available for live use). Existing unpinned archives remain viewable as labelled
-   current-score simulations. A mismatched pinned archive refuses simulation
-   rather than silently substituting the current renderer. Historical renderer
-   packages and approved full-power output settings are not yet archived.
+   current-score simulations. The original 1.0.0 renderer and house timeline
+   are now retained as a frozen, bundled release. An exact manifest match
+   permits historical simulation even when the current renderer has changed;
+   unrecognized releases still refuse simulation rather than substitute newer
+   code. Historical rendering never permits physical playback and never
+   imports code or module names from stored profiles. CI verifies the frozen
+   source identifiers independently of the current release. Comparison uses
+   each selected revision's renderer; the shared house view follows the
+   primary revision. Historical audio files and approved full-power output
+   settings are not yet archived.
    Content identifiers are conservative: even a source-only refactor requires
    updating the manifest and reviewing a new draft. For each changed file, use
    `git hash-object custom_components/twinkly_area_state/<filename>` and update
@@ -110,8 +117,8 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    calibration, unavailable-device rehearsals and final creative approval
    remain separate acceptance steps.
 
-The next feature milestone is historical renderer availability and explicit
-release/output-profile approval, followed by further annual remapping improvements. The current maintenance
+The next feature milestone is explicit release/output-profile approval
+and historical audio preservation, followed by further annual remapping improvements. The current maintenance
 pass fixes the confirmed bugs before expanding those interfaces.
 
 ## Developer verification

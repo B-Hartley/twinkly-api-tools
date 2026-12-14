@@ -119,7 +119,7 @@
       this.left=new SymphonyFrameAdapter(hass,{},brightness,first);
       this.right=new SymphonyFrameAdapter(hass,{},brightness,second);
       this.generation=0;
-      this.fidelity="Synchronized saved seasonal geometry; current score";
+      this.fidelity="Synchronized saved seasonal geometry; house cues from primary";
     }
     clear(){
       this.generation++;
@@ -150,6 +150,8 @@
                    ...this.right.leaves.map(leaf=>({...leaf,key:"right:"+leaf.key}))];
       this.acts=this.left.acts;this.countdown=this.left.countdown;
       this.houseTimeline=this.left.houseTimeline;
+      this.fidelity="Primary: "+(this.left.fidelity||"not reported")+" · Comparison: "+
+        (this.right.fidelity||"not reported")+" · House cues from primary";
       return this.combine(left,right);
     }
   }
@@ -1100,7 +1102,8 @@ class SymphonyPreviewCard extends HTMLElement {
       report.name+" · revision "+report.revision+(report.active?" · active":" · inactive"),
       names[report.status]||"Assessment incomplete",
       "Geometry: "+comparison(report.geometry_matches)+" · Physical binding: "+comparison(report.physical_matches),
-      ...(report.revision_status?["Show revision: "+(report.revision_status==="current"?"matches pinned release":report.revision_status==="unpinned"?"unpinned; save and review a new draft":"changed; matching release required")]:[]),
+      ...(report.revision_status?["Show revision: "+(report.revision_status==="current"?"matches pinned release":report.revision_status==="unpinned"?"unpinned; save and review a new draft":"changed; new draft required for live use")]:[]),
+      ...(report.preview_status==="historical"?["Archived preview: matching historical renderer available"]:report.preview_status==="unavailable"?["Archived preview: no matching bundled renderer"]:[]),
       ...(Number.isFinite(report.mapped_leds)?["Unique mapped LEDs: "+report.mapped_leds]:[]),
       ...(report.message?[report.message]:[]),
       ...(report.roles||[]).map(r=>r.role.replaceAll("_"," ")+": "+(r.fixture||"unassigned")+
@@ -1137,11 +1140,13 @@ class SymphonyPreviewCard extends HTMLElement {
       const data=await this._hass.callWS({type,action:"list"});
       const existing=data.profiles[name];
       if(action==="list"){
+        const releaseLabel=p=>p.preview_status==="historical"?", historical renderer available":
+          p.revision_status==="changed"?", show changed":p.revision_status==="unpinned"?", show unpinned":"";
         const retained=Object.entries(data.history||{}).flatMap(([key,items])=>items.map(p=>
           key+" rev "+p.revision+" ("+(p.reviewed?"reviewed":"draft")+
           (p.archive_available?", maps archived":", no saved maps")+
-          (p.revision_status==="changed"?", show changed":p.revision_status==="unpinned"?", show unpinned":"")+")"));
-        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+(p.revision_status==="unpinned"?", show unpinned":p.revision_status==="changed"?", show changed":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none")+(retained.length?" · Earlier revisions: "+retained.join(", "):""));return;
+          releaseLabel(p)+")"));
+        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+releaseLabel(p)+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none")+(retained.length?" · Earlier revisions: "+retained.join(", "):""));return;
       }
       if(!name)throw Error("Enter a season profile name");
       if(action==="archive"){
@@ -1158,6 +1163,8 @@ class SymphonyPreviewCard extends HTMLElement {
           throw Error("Select two different saved seasons or revisions");
         if(!selected?.archive_available||!other?.archive_available)
           throw Error("Archive both saved seasons before comparing");
+        if(selected.preview_status==="unavailable"||other.preview_status==="unavailable")
+          throw Error("A selected revision has no matching bundled renderer");
         if(!previewSelectionUnchanged()||this.$("compareSeason").value.trim()!==compareName||
           (this.$("compareRevision")?.value?.trim()||"")!==compareRevision)return;
         this.reset();
@@ -1168,6 +1175,7 @@ class SymphonyPreviewCard extends HTMLElement {
       if(action==="preview"){
         const selected=this.archiveSelection(data,name,previewRevision);
         if(!selected?.archive_available)throw Error("Archive the matching saved maps before previewing");
+        if(selected.preview_status==="unavailable")throw Error("No matching bundled renderer for this revision");
         if(!previewSelectionUnchanged())return;
         this.reset();
         this.setArchiveMode({name,revision:selected.revision});

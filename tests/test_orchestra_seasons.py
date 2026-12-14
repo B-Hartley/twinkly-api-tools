@@ -459,3 +459,37 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "No saved geometry"):
             await self.library.archived_profile("season", 1)
         self.assertEqual((await self.library.archived_profile("season", 2))["revision"], 2)
+
+
+    async def test_frozen_historical_renderer_preserves_frames_when_current_release_changes(self):
+        profile = await self.library.archived_profile("season", 1)
+        expected = render_archived_preview(profile, 2850, 2, 0.5)
+        future = current_revision()
+        future["score_version"] = "future"
+        with patch("_orchestra_season_tests.symphony_revision.current_revision", return_value=future):
+            with patch("_orchestra_season_tests.orchestra_seasons.compile_preview",
+                       side_effect=AssertionError("Historical preview used current compiler")), \
+                    patch("_orchestra_season_tests.orchestra_seasons.preview_chunk",
+                          side_effect=AssertionError("Historical preview used current renderer")):
+                result = render_archived_preview(profile, 2850, 2, 0.5)
+            for key in ("frames", "points", "leaves", "acts", "house_timeline",
+                        "countdown_markers", "fps", "duration_ms"):
+                self.assertEqual(result[key], expected[key], key)
+            self.assertEqual(result["revision_status"], "changed")
+            self.assertEqual(result["preview_status"], "historical")
+            self.assertIn("historical renderer", result["fidelity"])
+            summary = (await self.library.list())["profiles"]["season"]
+            self.assertEqual(summary["revision_status"], "changed")
+            self.assertEqual(summary["preview_status"], "historical")
+            for operation in (self.library.review, self.library.activate):
+                with self.assertRaisesRegex(ValueError, "show revision changed"):
+                    await operation("season", self.geometry, 1)
+            profile["preview_geometry"]["maps"]["fixture"]["points"][0] = [0.1, 0.1]
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                render_archived_preview(profile, 0, 1, 0.5)
+
+    async def test_unrecognized_historical_manifest_cannot_select_a_renderer(self):
+        profile = await self.library.archived_profile("season", 1)
+        profile["show_revision"]["render_sources"]["orchestra.py"] = "untrusted"
+        with self.assertRaisesRegex(ValueError, "show revision changed"):
+            render_archived_preview(profile, 0, 1, 0.5)

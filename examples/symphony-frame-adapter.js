@@ -116,7 +116,7 @@
       this.left=new SymphonyFrameAdapter(hass,{},brightness,first);
       this.right=new SymphonyFrameAdapter(hass,{},brightness,second);
       this.generation=0;
-      this.fidelity="Synchronized saved seasonal geometry; current score";
+      this.fidelity="Synchronized saved seasonal geometry; house cues from primary";
     }
     clear(){
       this.generation++;
@@ -147,6 +147,8 @@
                    ...this.right.leaves.map(leaf=>({...leaf,key:"right:"+leaf.key}))];
       this.acts=this.left.acts;this.countdown=this.left.countdown;
       this.houseTimeline=this.left.houseTimeline;
+      this.fidelity="Primary: "+(this.left.fidelity||"not reported")+" · Comparison: "+
+        (this.right.fidelity||"not reported")+" · House cues from primary";
       return this.combine(left,right);
     }
   }
