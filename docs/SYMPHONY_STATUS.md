@@ -68,9 +68,13 @@ not replace a physical check of speech, countdown, emergency stop and handover.
 
 ## Remaining design work
 
-1. **Independent fixture previews.** Instrument discovery and archived fallback
-   still depend on the complete Front/V3 map footprint. A single valid fixture
-   should support an offline audition without unrelated maps.
+1. **Independent fixture previews.** The Instrument Library now discovers
+   valid saved 2D fixtures independently of the full Front/V3 map, including
+   panes and other archived groups. Complete topology is still validated;
+   missing individual maps do not prevent other auditions. Combined aliases
+   require all constituent maps, and duplicate archived fixture keys are
+   excluded. Full-show previews retain their complete-map requirement.
+   General physical auditions and preset editing remain separate work.
 2. **Complete revision manifests.** Profiles pin geometry and role bindings;
    the design's full effect/audio/output-profile revision manifest is not yet
    implemented. A released show's visual version needs explicit preservation.
@@ -82,8 +86,8 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    calibration, unavailable-device rehearsals and final creative approval
    remain separate acceptance steps.
 
-The next feature milestone is independent offline fixture discovery and
-audition, followed by the complete revision manifest. The current maintenance
+The next feature milestone is the complete revision manifest, followed by
+further annual remapping improvements. The current maintenance
 pass fixes the confirmed bugs before expanding those interfaces.
 
 ## Developer verification

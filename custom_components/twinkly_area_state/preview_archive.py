@@ -124,8 +124,8 @@ def pack(patterns, width, indices=None):
             for label, frame in patterns.items()}
 
 
-def build_group(record, archive):
-    """Validate a complete archived group and build the existing preview schema."""
+def validated_members(record):
+    """Validate the captured topology separately from any individual map."""
     members = record["members"]
     if not isinstance(members, list) or len(members) < 2:
         raise ValueError("Incomplete archived group")
@@ -149,7 +149,12 @@ def build_group(record, archive):
         end += count
     if end != total:
         raise ValueError("Incomplete archived LED coverage")
+    return members, total
 
+
+def build_group(record, archive):
+    """Validate a complete archived group and build the existing preview schema."""
+    members, total = validated_members(record)
     originals = archive.get("_area_manager", {}).get("maps_3d", {})
     maps, aliases = {}, {}
     estimated_widths = []
@@ -235,3 +240,71 @@ def archive_preview(archive, required_targets):
     if len(matches) != 1:
         raise ValueError("No unambiguous complete saved group map covers the Christmas show")
     return matches[0]
+
+
+def instrument_maps(record, archive, required_targets):
+    """Project valid individual 2D fixtures without requiring every member map.
+
+    Topology must still be complete. Do not construct a partial parent, bush
+    or Front alias. No movie catalogue, RGBW pattern or 3D fallback is needed
+    for the RGB instrument renderer.
+    """
+    members, total = validated_members(record)
+    maps, aliases = {}, {}
+    for member in members:
+        try:
+            name, count = member["name"], member["led_count"]
+            layout = member["layout"]
+            coords = points(layout, count)
+            if layout.get("source") != "2d" or coords is None or not 2 <= count <= 6000:
+                continue
+            xs, ys = zip(*coords)
+            if min(xs) == max(xs) or min(ys) == max(ys):
+                continue
+            stem = controller_slug(name)
+            parent = "light.twinkly_" + stem
+            name_key = " ".join(name.casefold().split())
+            reverse = archive.get("_virtual_panes", {}).get(member["mac"], {}).get("reverse")
+            partitions = pane_indices(name_key, count, reverse) if name_key in DEFAULTS else None
+            local = {}
+            for index, indices in enumerate(partitions or [list(range(count))]):
+                pane_stem = "front_right" if stem == "front_right_bush" else stem
+                key = ("light.twinkly_" + pane_stem + "_" + slug(pane_label(name, index))
+                       if partitions else parent)
+                local[key] = {"points": [coords[i] for i in indices],
+                              "count": len(indices), "source": "2d"}
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            continue
+        # A collision is an ambiguous topology, not a usable partial map.
+        if set(local) & set(maps) or parent in aliases:
+            raise ValueError("Ambiguous saved instrument fixture")
+        maps.update(local)
+        aliases[parent] = list(local)
+    for key, pairs in (
+        ("light.twinkly_front_left_bush", ("front_left_top", "front_left_bottom")),
+        ("light.twinkly_back_right_bush", ("back_right_top", "back_right_bottom")),
+    ):
+        parts = ["light.twinkly_" + p for p in pairs]
+        if all(p in aliases for p in parts):
+            aliases[key] = [leaf for p in parts for leaf in aliases[p]]
+    targets = {t for t in required_targets if t.startswith("light.twinkly_")}
+    if (targets and sum(m["count"] for m in maps.values()) == total
+            and all(t == GROUP_KEY or t in maps or aliases.get(t) for t in targets)):
+        aliases[GROUP_KEY] = list(maps)
+    return {"maps": maps, "aliases": aliases}
+
+
+def archived_instrument_fixtures(archive, required_targets=()):
+    """Return unambiguous fixture projections from any saved group."""
+    from .orchestra_preview import instrument_fixtures
+    result, ambiguous = {}, set()
+    for record in archive.get("_area_manager", {}).get("groups", {}).values():
+        try:
+            candidates = instrument_fixtures(instrument_maps(record, archive, required_targets))
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            continue
+        for key, fixture in candidates.items():
+            if key in result:
+                ambiguous.add(key)
+            result[key] = fixture
+    return {key: fixture for key, fixture in result.items() if key not in ambiguous}

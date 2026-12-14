@@ -50,13 +50,13 @@ class OrchestraInstrumentCard extends HTMLElement {
     this.stop();
     const generation=this.generation;
     try {
-      const data=await this._hass.callWS({type:"twinkly_area_state/show_preview",variant:"elf_chase_v3"});
+      const data=await this._hass.callWS({type:"twinkly_area_state/orchestra_fixtures"});
       if(generation!==this.generation)return;
       const select=this.$("fixture");select.replaceChildren();
-      const keys=[...new Set([...Object.keys(data.maps||{}),...Object.keys(data.aliases||{})])].sort();
+      const keys=data.fixtures.map(fixture=>fixture.key);
       for(const key of keys)select.add(new Option(key.replace(/^light\.twinkly_/,"").replaceAll("_"," "),key));
       if(this.config?.fixture && keys.includes(this.config.fixture))select.value=this.config.fixture;
-      this.status(keys.length+" mapped performers available");
+      this.status(keys.length?keys.length+" mapped performers available":"No valid saved 2D performer maps available");
     } catch(e){this.status(e.message||String(e));}
   }
   async chunk(index,generation){

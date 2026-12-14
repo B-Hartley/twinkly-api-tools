@@ -9,7 +9,7 @@ from homeassistant.components import websocket_api
 
 from .const import DOMAIN
 from .show import SHOW_VARIANTS, build_timeline
-from .preview_archive import archive_preview, GROUP_KEY
+from .preview_archive import archive_preview, archived_instrument_fixtures, GROUP_KEY
 
 PROGRAMMES = {**SHOW_VARIANTS, "countdown": "countdown_test.json"}
 
@@ -182,6 +182,39 @@ async def websocket_preview(hass, connection, msg):
                               "Check the existing group archive; no controller contact was attempted.")
 
 
+async def available_instrument_fixtures(hass, ctx, archive):
+    """Live saved projections take precedence over unambiguous offline maps."""
+    from .orchestra_preview import instrument_fixtures
+    try:
+        loaded = instrument_fixtures(preview_geometry(ctx, archive))
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        loaded = {}
+    required = await hass.async_add_executor_job(preview_targets)
+    saved = await hass.async_add_executor_job(archived_instrument_fixtures, archive, required)
+    return {**saved, **loaded}
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/orchestra_fixtures",
+})
+@websocket_api.async_response
+async def websocket_orchestra_fixtures(hass, connection, msg):
+    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
+               if isinstance(ctx, dict) and "store" in ctx]
+    if len(entries) != 1:
+        connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
+        return
+    try:
+        ctx = entries[0]
+        archive = await ctx["store"].async_load() or {}
+        fixtures = await available_instrument_fixtures(hass, ctx, archive)
+        connection.send_result(msg["id"], {"fixtures": [
+            {"key": key, "count": len(fixture["points"])}
+            for key, fixture in sorted(fixtures.items())]})
+    except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError):
+        connection.send_error(msg["id"], "preview_error", "Unable to read saved instrument maps")
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/orchestra_audition",
     vol.Required("fixture"): str,
@@ -202,18 +235,12 @@ async def websocket_orchestra_audition(hass, connection, msg):
     ctx = entries[0]
     try:
         archive = await ctx["store"].async_load() or {}
-        data = preview_geometry(ctx, archive)
+        fixtures = await available_instrument_fixtures(hass, ctx, archive)
         key = msg["fixture"]
-        if key not in data["maps"] and key not in data["aliases"]:
-            required = await hass.async_add_executor_job(preview_targets)
-            data = await hass.async_add_executor_job(offline_preview_data, archive, required)
-        keys = [key] if key in data["maps"] else data["aliases"].get(key, [])
-        if not keys or len(keys) != len(set(keys)):
-            raise ValueError("Unknown or ambiguous fixture")
-        maps = [data["maps"][k] for k in keys]
-        if any(m.get("source") != "2d" or not m.get("points") for m in maps):
-            raise ValueError("Audition requires saved group 2D coordinates")
-        points = [p for m in maps for p in m["points"]]
+        fixture = fixtures.get(key)
+        if fixture is None:
+            raise ValueError("Unknown, ambiguous or incomplete saved 2D fixture")
+        keys, points = fixture["leaves"], fixture["points"]
         result = await hass.async_add_executor_job(
             lambda: audition(points, msg["preset"], bpm=msg["bpm"],
                              brightness=msg["brightness"], start_frame=msg["start_frame"],
