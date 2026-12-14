@@ -285,6 +285,48 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["communication_failures"], 0)
         self.assertEqual(state["retry_at"], 0)
 
+    async def test_daylight_resume_backoff_survives_brightness_change_or_group_error(self):
+        self.scheduler.hass = types.SimpleNamespace(states={
+            "sensor.drive_illuminance": types.SimpleNamespace(state="0")})
+        self.front.native_effect = None
+        state = self.scheduler.state(self.key)
+        state["daylight_resume"] = ("Movie: A", 0)
+        self.front.resume_movie = AsyncMock(side_effect=[TimeoutError("timed out"), True])
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=100):
+            with self.assertLogs(level="ERROR"):
+                await self.scheduler.tick()
+        pending = state["daylight_resume"]
+        self.assertEqual(state["next"], 160)
+        for clock, blocked, error in ((110, True, False), (120, False, True),
+                                       (130, False, False)):
+            self.front.error = error
+            with patch(PACKAGE+".display_scheduler.monotonic", return_value=clock), \
+                    patch.object(self.scheduler, "daylight_blocked", return_value=blocked):
+                await self.scheduler.tick()
+                self.assertIs(state["daylight_resume"], pending)
+                self.assertEqual(state["next"], 160)
+                self.assertEqual(state["retry_at"], 160)
+                self.assertEqual(self.scheduler.playback_diagnostics(
+                    self.key, self.front, clock)["retry_seconds"], 160-clock)
+            self.front.resume_movie.assert_awaited_once()
+        # Changing saved movie timing can legitimately reset next; it must
+        # not bypass the communication backoff.
+        state["next"] = 0
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=159):
+            await self.scheduler.tick()
+            self.front.resume_movie.assert_awaited_once()
+            diagnostic = self.scheduler.startup_diagnostics(
+                self.key, self.front, self.scheduler.now(), 159)
+            self.assertEqual(diagnostic["reason"], "retry_wait")
+            self.assertEqual(diagnostic["retry_seconds"], 1)
+            self.assertEqual(self.scheduler.playback_diagnostics(
+                self.key, self.front, 159)["retry_seconds"], 1)
+        with patch(PACKAGE+".display_scheduler.monotonic", return_value=160):
+            await self.scheduler.tick()
+        self.assertEqual(self.front.resume_movie.await_count, 2)
+        self.assertNotIn("daylight_resume", state)
+        self.assertEqual(state["retry_at"], 0)
+
     async def test_manual_off_during_daylight_resume_failure_does_not_reinstate_retry(self):
         self.scheduler.hass = types.SimpleNamespace(states={
             "sensor.drive_illuminance": types.SimpleNamespace(state="0")})

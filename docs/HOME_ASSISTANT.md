@@ -103,8 +103,10 @@ Failed daylight resumes retain the owned movie and report scheduler failure
 counts and retry timing. The first retries wait at least one minute, with the
 usual bounded backoff up to five minutes for repeated failures. Only transport
 errors extend the transport-failure timer, and a successful resume clears the
-failure and retry state. Pending daylight resumption still blocks automatic
-integration reload.
+failure and retry state. A brighter reading or temporary group error does
+not discard a pending resume's retry deadline. Changing saved movie timing
+also cannot bypass the communication backoff. Pending daylight resumption
+still blocks automatic integration reload.
 Each display's startup diagnostic also records its last successful scheduler-owned
 automatic start or daylight resume (source, completion time and movie). Display
 Settings presents this separately from the current startup gate. It is runtime
