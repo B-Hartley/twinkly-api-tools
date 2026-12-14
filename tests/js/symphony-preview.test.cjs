@@ -128,7 +128,7 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
   });
   vm.runInContext(fs.readFileSync('examples/symphony-preview-card.js','utf8'),context);
   const card=new Card();
-  const elements={season:{value:name},compareSeason:{value:"Christmas_2027"},primaryCaption:{},comparisonCaption:{},comparisonView:{},previewCanvases:{style:{}},seasonAssessment:{textContent:""},status:{textContent:""},previewSource:{textContent:""},roles:{},saveProfile:{},activateProfile:{}};
+  const elements={season:{value:name},compareSeason:{value:"Christmas_2027"},previewRevision:{value:""},compareRevision:{value:""},primaryCaption:{},comparisonCaption:{},comparisonView:{},previewCanvases:{style:{}},seasonAssessment:{textContent:""},status:{textContent:""},previewSource:{textContent:""},roles:{},saveProfile:{},activateProfile:{}};
   card.$=id=>elements[id];
   card.pause=()=>{};
   card.reset=()=>{};
@@ -139,13 +139,14 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
     card.selects[role]={get value(){return value;},set value(next){value=available.includes(next)?next:"";}};
   }
   const profiles={Christmas_2026:{revision:2,reviewed:true,archive_available:archived,roles:{kick:"fixture",snare:"missing"}},Christmas_2027:{revision:1,reviewed:false,archive_available:secondArchived,roles:{kick:"fixture"}}};
+  const history={Christmas_2026:[{revision:1,reviewed:true,archive_available:true,revision_status:"current"}]};
   const report={name:"Christmas_2026",revision:2,active:true,status:"blocked",
     geometry_matches:null,physical_matches:null,roles:[
       {role:"kick",fixture:"fixture",status:"mapped",leds:4},
       {role:"snare",fixture:"missing",status:"fixture_missing"}]};
   card._hass={callWS:async msg=>{
     calls.push(msg);
-    if(msg.action==="list")return {profiles,active:"Christmas_2026"};
+    if(msg.action==="list")return {profiles,history,active:"Christmas_2026"};
     if(msg.action==="assess")return report;
     if(msg.action==="archive")return {revision:2,archive_available:true};
     return {revision:1,reviewed:false};
@@ -289,4 +290,39 @@ test('finishing comparison clears both canvases',()=>{
   f.card.finish();
   assert.deepEqual(cleared,[[0,0,900,480]]);
   assert.deepEqual(f.cleared,[[0,0,900,480]]);
+});
+
+
+test('historical revision selection is read-only and can compare the same season',async()=>{
+  const f=seasonFixture({archived:true});
+  f.elements.previewRevision.value="1";
+  await f.card.profileAction("preview");
+  assert.equal(f.card.archivePreview.revision,1);
+  f.elements.compareSeason.value="Christmas_2026";
+  f.elements.compareRevision.value="2";
+  await f.card.profileAction("compare");
+  assert.equal(f.card.archivePreview.revision,1);
+  assert.equal(f.card.comparisonPreview.revision,2);
+  assert.match(f.elements.primaryCaption.textContent,/revision 1/);
+  assert.match(f.elements.comparisonCaption.textContent,/revision 2/);
+  assert.deepEqual(f.calls.map(c=>c.action),["list","list"]);
+  f.elements.compareRevision.value="1";
+  await f.card.profileAction("compare");
+  assert.match(f.elements.status.textContent,/two different/);
+});
+
+test('listing identifies retained revisions and unavailable choices fail explicitly',async()=>{
+  const f=seasonFixture({archived:true});
+  await f.card.profileAction("list");
+  assert.match(f.elements.status.textContent,/Earlier revisions: Christmas_2026 rev 1/);
+  f.elements.previewRevision.value="99";
+  await f.card.profileAction("preview");
+  assert.match(f.elements.status.textContent,/Saved revision not available/);
+  assert.equal(f.card.archivePreview,undefined);
+  f.elements.previewRevision.value="1.5";
+  await f.card.profileAction("preview");
+  assert.match(f.elements.status.textContent,/positive whole revision/);
+  f.elements.previewRevision.value="1";
+  await f.card.profileAction("load");
+  assert.equal(f.card.loadedProfile.revision,2);
 });

@@ -393,3 +393,69 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.library.activate("new_season", self.geometry, 1)
         self.assertEqual((await self.library.list())["active"], "new_season")
         self.assertNotIn("show_revision", self.library.store.data["profiles"]["season"])
+
+
+    async def test_same_season_save_retains_exact_previous_revision(self):
+        first = await self.library.archived_profile("season", 1)
+        original = render_archived_preview(first, 180, 1, 0.5)
+        self.geometry["maps"]["fixture"]["points"] = [(0, 0), (0, 1), (2, 0), (2, 1)]
+        draft = await self.library.save("season", self.roles, self.geometry, 1)
+        self.assertEqual(draft["revision"], 2)
+        self.assertFalse(draft["reviewed"])
+        self.assertEqual(await self.library.archived_profile("season", 1), first)
+        new = await self.library.archived_profile("season", 2)
+        self.assertEqual(render_archived_preview(first, 180, 1, 0.5), original)
+        self.assertNotEqual(render_archived_preview(new, 180, 1, 0.5)["points"],
+                            original["points"])
+        listing = await self.library.list()
+        self.assertIsNone(listing["active"])
+        self.assertEqual(listing["profiles"]["season"]["revision"], 2)
+        earlier = listing["history"]["season"][0]
+        self.assertEqual(earlier["revision"], 1)
+        self.assertTrue(earlier["reviewed"])
+        self.assertEqual(earlier["show_revision"], first["show_revision"])
+        self.assertNotIn("preview_geometry", earlier)
+        before = copy.deepcopy(self.library.store.data)
+        for operation in (self.library.review, self.library.activate, self.library.archive):
+            with self.assertRaises(ValueError):
+                await operation("season", self.geometry, 1)
+        with self.assertRaisesRegex(ValueError, "Profile changed"):
+            await self.library.save("season", self.roles, self.geometry, 1)
+        self.assertEqual(self.library.store.data, before)
+
+    async def test_history_retention_limit_refuses_save_without_pruning(self):
+        before = copy.deepcopy(self.library.store.data)
+        saves = self.library.store.saves
+        with patch("_orchestra_season_tests.orchestra_seasons.MAX_HISTORICAL_REVISIONS", 0):
+            with self.assertRaisesRegex(ValueError, "history limit reached"):
+                await self.library.save("season", self.roles, self.geometry, 1)
+        self.assertEqual(self.library.store.data, before)
+        self.assertEqual(self.library.store.saves, saves)
+        self.assertEqual((await self.library.list())["active"], "season")
+
+    async def test_historical_revision_preview_is_read_only_during_show(self):
+        await self.library.save("season", self.roles, self.geometry, 1)
+        self.show.status = "running"
+        self.show.guard.side_effect = AssertionError("No live guard on archived preview")
+        self.geometry.clear()
+        before = copy.deepcopy(self.library.store.data)
+        await self.handler(self.hass, self.connection, {
+            "id": 1, "action": "preview", "name": "season", "revision": 1,
+            "start_frame": 0, "count": 1, "brightness": 0.5})
+        self.connection.send_error.assert_not_called()
+        self.assertEqual(self.connection.send_result.call_args.args[1]["season_revision"], 1)
+        self.assertEqual(self.library.store.data, before)
+
+    async def test_multiple_previous_drafts_and_legacy_maps_are_preserved(self):
+        legacy = self.library.store.data["profiles"]["season"]
+        legacy.pop("show_revision")
+        legacy.pop("preview_geometry")
+        await self.library.save("season", self.roles, self.geometry, 1)
+        await self.library.save("season", self.roles, self.geometry, 2)
+        history = (await self.library.list())["history"]["season"]
+        self.assertEqual([item["revision"] for item in history], [2, 1])
+        self.assertFalse(history[1]["archive_available"])
+        self.assertEqual(history[1]["revision_status"], "unpinned")
+        with self.assertRaisesRegex(ValueError, "No saved geometry"):
+            await self.library.archived_profile("season", 1)
+        self.assertEqual((await self.library.archived_profile("season", 2))["revision"], 2)

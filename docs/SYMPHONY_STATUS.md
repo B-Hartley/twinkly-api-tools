@@ -80,8 +80,8 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    checksum/size and output contract, independently of geometry. CI checks
    the renderer source identifiers against the shipped files. A changed or
    unpinned revision cannot be reviewed, activated or prepared for live use;
-   save and review a new draft explicitly (use a new season name to preserve
-   the old mapping). Existing unpinned archives remain viewable as labelled
+   save and review a new draft explicitly (use a new season name to keep
+   the previous active season available for live use). Existing unpinned archives remain viewable as labelled
    current-score simulations. A mismatched pinned archive refuses simulation
    rather than silently substituting the current renderer. Historical renderer
    packages and approved full-power output settings are not yet archived.
@@ -90,9 +90,21 @@ not replace a physical check of speech, countdown, emergency stop and handover.
    `git hash-object custom_components/twinkly_area_state/<filename>` and update
    `symphony_revision.py` deliberately. The audio checksum remains a SHA-256
    verification of the separately installed release.
-3. **Annual remapping.** Stable fixture identity migration, editable masks and
-   orientation review, calibrated multi-part/3D geometry, and side-by-side
-   season comparison remain incomplete.
+3. **Annual remapping and saved history.** Saving a new revision under the
+   same season name retains the exact previous profile, including ordered
+   geometry, review status and pinned show revision. Earlier revisions are
+   preview-only: review, activation and editing still require the latest
+   revision. List profiles to see retained versions; set the optional preview
+   and comparison revision fields to compare different revisions of the same
+   season, or leave them blank for the latest. Existing storage migrates
+   lazily, without fabricating older revisions. The library permits up to 100
+   historical revisions in addition to its current profile limit; further
+   replacement saves are refused rather than silently deleting history.
+   Historical records without saved geometry cannot be reconstructed after
+   remapping; archive them before saving a replacement. No history deletion
+   or export UI is implemented yet. Stable fixture identity migration,
+   editable masks, orientation review and calibrated multi-part/3D geometry
+   remain incomplete.
 4. **Performance and production acceptance.** Renderer tests and deterministic
    frame parity do not qualify 6,000 LEDs under real network load. Audio/visual
    calibration, unavailable-device rehearsals and final creative approval

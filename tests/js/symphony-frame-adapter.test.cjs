@@ -208,3 +208,23 @@ test('comparison requires distinct valid archived revisions',()=>{
  assert.throws(()=>new ctx.SymphonyComparisonAdapter({},a,a),/two different/);
  assert.throws(()=>new ctx.SymphonyComparisonAdapter({},a,{name:'other',revision:0}),/two different/);
 });
+
+
+test('comparison requests distinct revisions of one season independently',async()=>{
+ const ctx=vm.createContext({atob:s=>Buffer.from(s,'base64').toString('binary')});
+ vm.runInContext(src,ctx);
+ const requests=[];
+ const adapter=new ctx.SymphonyComparisonAdapter({callWS:async req=>{
+   requests.push(req);
+   return {start_frame:req.start_frame,fps:15,format:'RGB',house_timeline:[],
+     season_name:req.name,season_revision:req.revision,
+     leaves:[{key:'leaf',count:1}],points:[[0,0]],
+     frames:Array(15).fill(req.revision===1?'AQID':'BAUG')};
+ }},{name:'Christmas_2026',revision:1},{name:'Christmas_2026',revision:2},0.5);
+ const frame=await adapter.frame(0);
+ assert.equal(frame['left:leaf'].attributes.symphony_rgb[0],1);
+ assert.equal(frame['right:leaf'].attributes.symphony_rgb[0],4);
+ assert.deepEqual([...new Set(requests.map(req=>req.revision))].sort(),[1,2]);
+ assert.ok(requests.every(req=>req.name==='Christmas_2026'));
+ adapter.clear();
+});

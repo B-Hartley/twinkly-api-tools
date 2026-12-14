@@ -51,9 +51,10 @@ class SymphonyPreviewCard extends HTMLElement {
     </style><div class="body">
     <div class="muted">Browser-only simulation · optional soundtrack · draft choreography · countdown uses mapped LEDs when assigned</div>
     <label>Central season profile<input id="season" placeholder="Christmas_2027"></label>
+    <label>Preview revision (optional)<input id="previewRevision" type="number" min="1" step="1" placeholder="Latest"></label>
     <div class="row"><button id="profiles">List profiles</button><button id="openProfile">Load profile</button><button id="assessProfile">Assess saved profile</button><button id="archiveProfile">Archive matching maps</button><button id="previewProfile">Preview saved maps</button><button id="saveProfile">Save draft / copy</button><button id="reviewProfile">Confirm map review</button><button id="activateProfile">Activate reviewed</button><button id="preflight">Check active season</button></div>
-    <div class="muted">To reuse a season, load its assignments, change the profile name, then save a new draft. Review and activate only after checking the current mapping.</div>
-    <div class="row"><label>Compare with saved season<input id="compareSeason" placeholder="Christmas_2026"></label><button id="compareProfiles">Compare saved maps</button></div>
+    <div class="muted">List profiles to see retained revisions. Revision fields apply only to preview and comparison; editing always uses the latest draft. To keep an active season running, copy it under a new name before editing.</div>
+    <div class="row"><label>Compare with saved season<input id="compareSeason" placeholder="Christmas_2026"></label><label>Comparison revision (optional)<input id="compareRevision" type="number" min="1" step="1" placeholder="Latest"></label><button id="compareProfiles">Compare saved maps</button></div>
     <div id="previewSource" class="muted">Preview source: current maps and assignments</div>
     <div id="seasonAssessment" class="muted" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
     <div class="roles" id="roles"></div>
@@ -179,6 +180,18 @@ class SymphonyPreviewCard extends HTMLElement {
     ];
     this.$("seasonAssessment").textContent=lines.join("\n");
   }
+  archiveSelection(data,name,revisionText){
+    const latest=Object.hasOwn(data.profiles,name)?data.profiles[name]:null;
+    if(!revisionText)return latest;
+    const revision=Number(revisionText);
+    if(!/^\d+$/.test(revisionText)||!Number.isSafeInteger(revision)||revision<1)
+      throw Error("Enter a positive whole revision number");
+    if(latest?.revision===revision)return latest;
+    const history=Object.hasOwn(data.history||{},name)?data.history[name]:[];
+    const saved=history.find(profile=>profile.revision===revision);
+    if(!saved)throw Error("Saved revision not available: "+name+" revision "+revision);
+    return saved;
+  }
   async profileAction(action){
     if(this.profileBusy)return;
     this.profileBusy=true;
@@ -187,11 +200,19 @@ class SymphonyPreviewCard extends HTMLElement {
       const type="twinkly_area_state/orchestra_seasons";
       const name=this.$("season").value.trim();
       const compareName=this.$("compareSeason")?.value?.trim()||"";
+      const previewRevision=this.$("previewRevision")?.value?.trim()||"";
+      const compareRevision=this.$("compareRevision")?.value?.trim()||"";
+      const previewSelectionUnchanged=()=>this.$("season").value.trim()===name&&
+        (this.$("previewRevision")?.value?.trim()||"")===previewRevision;
       this.$("seasonAssessment").textContent="";
       const data=await this._hass.callWS({type,action:"list"});
       const existing=data.profiles[name];
       if(action==="list"){
-        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+(p.revision_status==="unpinned"?", show unpinned":p.revision_status==="changed"?", show changed":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none"));return;
+        const retained=Object.entries(data.history||{}).flatMap(([key,items])=>items.map(p=>
+          key+" rev "+p.revision+" ("+(p.reviewed?"reviewed":"draft")+
+          (p.archive_available?", maps archived":", no saved maps")+
+          (p.revision_status==="changed"?", show changed":p.revision_status==="unpinned"?", show unpinned":"")+")"));
+        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+(p.revision_status==="unpinned"?", show unpinned":p.revision_status==="changed"?", show changed":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none")+(retained.length?" · Earlier revisions: "+retained.join(", "):""));return;
       }
       if(!name)throw Error("Enter a season profile name");
       if(action==="archive"){
@@ -201,21 +222,26 @@ class SymphonyPreviewCard extends HTMLElement {
         return;
       }
       if(action==="compare"){
-        if(!compareName||name===compareName)throw Error("Select two different saved seasons");
-        const other=data.profiles[compareName];
-        if(!existing?.archive_available||!other?.archive_available)
+        if(!compareName)throw Error("Select two different saved seasons or revisions");
+        const selected=this.archiveSelection(data,name,previewRevision);
+        const other=this.archiveSelection(data,compareName,compareRevision);
+        if(name===compareName&&selected?.revision===other?.revision)
+          throw Error("Select two different saved seasons or revisions");
+        if(!selected?.archive_available||!other?.archive_available)
           throw Error("Archive both saved seasons before comparing");
-        if(this.$("season").value.trim()!==name||this.$("compareSeason").value.trim()!==compareName)return;
+        if(!previewSelectionUnchanged()||this.$("compareSeason").value.trim()!==compareName||
+          (this.$("compareRevision")?.value?.trim()||"")!==compareRevision)return;
         this.reset();
-        this.setArchiveMode({name,revision:existing.revision},{name:compareName,revision:other.revision});
-        this.status("Saved seasons selected. Play or seek to compare both on the same timeline.");
+        this.setArchiveMode({name,revision:selected.revision},{name:compareName,revision:other.revision});
+        this.status("Saved revisions selected. Play or seek to compare both on the same timeline.");
         return;
       }
       if(action==="preview"){
-        if(!existing?.archive_available)throw Error("Archive the matching saved maps before previewing");
-        if(this.$("season").value.trim()!==name)return;
+        const selected=this.archiveSelection(data,name,previewRevision);
+        if(!selected?.archive_available)throw Error("Archive the matching saved maps before previewing");
+        if(!previewSelectionUnchanged())return;
         this.reset();
-        this.setArchiveMode({name,revision:existing.revision});
+        this.setArchiveMode({name,revision:selected.revision});
         this.status("Saved maps selected. Press Play or seek to rehearse; no physical output.");
         return;
       }
@@ -255,8 +281,8 @@ class SymphonyPreviewCard extends HTMLElement {
         if(!window.confirm(action==="review"?"Confirm you have checked the saved map, orientation and fixture assignments.":"Activate this reviewed profile for future orchestral playback?"))return;
       }
       if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; try again");
-      if(action==="save"&&data.active===name&&!window.confirm("Saving this active season will deactivate it until it is reviewed and activated again, and replace its saved maps. Use a new name to keep the working season. Continue?"))return;
-      if(action==="save"&&data.active!==name&&existing?.archive_available&&!window.confirm("Saving will replace this season's archived geometry. Use a new name to retain both layouts. Continue?"))return;
+      if(action==="save"&&data.active===name&&!window.confirm("Saving this active season will deactivate it until it is reviewed and activated again. Its previous revision will be retained for preview. Use a new name to keep the working season active. Continue?"))return;
+      if(action==="save"&&data.active!==name&&existing?.archive_available&&!window.confirm("Saving creates a new draft; the previous revision will be retained for preview only. Continue?"))return;
       const msg={type,action,name,revision:existing?.revision??null};
       if(action==="save")msg.roles=bindings;
       const result=await this._hass.callWS(msg);
