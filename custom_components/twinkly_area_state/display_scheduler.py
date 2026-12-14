@@ -776,7 +776,12 @@ class DisplayScheduler:
                         # A failed activation may have claimed control.
                         # Retain only this attempt, never a manual off.
                         state["daylight_resume"] = (movie, group.control_generation())
-                        state["next"] = monotonic()+60
+                        self.record_failure(group, state, exc)
+                        # Keep the existing one-minute minimum, then apply the
+                        # ordinary bounded backoff to repeated failures.
+                        retry = max(state["retry_at"], monotonic()+60)
+                        state.update(next=retry, retry_at=retry,
+                                     mode="daylight")
                     return True
                 if state.get("daylight_resume") is not resume:
                     return True
@@ -786,7 +791,9 @@ class DisplayScheduler:
                     return True
                 state.pop("daylight_resume", None)
                 if applied:
-                    state.update(mode="normal", next=monotonic()+p.movie_seconds)
+                    state.pop("transport_failure_since", None)
+                    state.update(mode="normal", next=monotonic()+p.movie_seconds,
+                                 retry_at=0, communication_failures=0)
                     self.record_automatic_activation(state, "daylight_resume", movie)
                 return True
             state.pop("daylight_resume", None)
