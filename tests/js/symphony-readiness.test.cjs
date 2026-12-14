@@ -96,6 +96,17 @@ test('missing or corrupt soundtrack is not represented as ready',async()=>{
   assert.equal(Object.hasOwn(f.calls[0],'audio_base'),false);
 });
 
+test('reviewed settings are visible even when the house selection blocks preparation',async()=>{
+  const f=readinessFixture({score_version:"release-1",output_profile:{
+    brightness_pct:5,symphony_house:true,house_brightness_pct:10,audio:true,volume:0.1,offset_ms:-50
+  },silent_rehearsal_available:false,audible_rehearsal_available:false});
+  await f.card.check();
+  const text=f.elements.result.textContent;
+  assert.match(text,/Release: release-1/);
+  assert.match(text,/Twinkly 5% · house 10% · speaker volume 10% · offset -50 ms/);
+  assert.match(text,/Match the reviewed house selection/);
+});
+
 test('old backend response stays conditional instead of claiming verification',async()=>{
   const f=readinessFixture({mapping_valid:true,audible_rehearsal_available:true});
   await f.card.check();

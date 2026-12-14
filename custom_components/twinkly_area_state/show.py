@@ -281,6 +281,7 @@ class Show:
         from .show_preview import preview_geometry
         from .orchestra_live import compile_live
         from .orchestra_seasons import SeasonLibrary
+        from .symphony_output import approved_output
         from .const import DOMAIN
         if "orchestra_seasons" not in self.ctx:
             entry_id = next((key for key,ctx in self.hass.data.get(DOMAIN,{}).items()
@@ -295,6 +296,7 @@ class Show:
             raise HomeAssistantError("Activate a reviewed Symphony season first")
         archive = await self.ctx["store"].async_load() or {}
         try:
+            output = approved_output(saved["active"], profile)
             geometry = preview_geometry(self.ctx,archive)
             score, groups = compile_live(self.ctx,geometry,profile)
             targets = []
@@ -325,19 +327,33 @@ class Show:
                 "speaker":"media_player.sonos_move",
                 "soundtrack":{"file":"christmas_symphony.mp3","duration":duration,"available":True},
                 "_prepared_orchestra":score,
+                "_output_profile": output,
+                "_show_revision": profile["show_revision"],
                 "_preview_roles":dict(profile["roles"]),
                 "_season_identity":(saved["active"], profile["revision"],
                                     profile["fingerprint"], profile["physical_fingerprint"]),
                 "_physical_groups":tuple(id(group) for group in groups)}
 
-    async def _check_prepared_symphony(self, plan):
-        """Revalidate the cached mapping without touching controllers or audio."""
+    async def _verify_symphony_audio(self, url):
+        if not url:
+            return
+        from .symphony_audio_release import verify_installed_audio
+        try:
+            await self.hass.async_add_executor_job(verify_installed_audio, self.hass.config.path("www"), url)
+        except (ValueError, OSError) as exc:
+            raise HomeAssistantError("Symphony soundtrack verification failed: " + str(exc)) from exc
+
+    async def _check_prepared_symphony(self, plan, url):
+        """Revalidate local dependencies after warming up and just before GO."""
         if plan.get("variant") != "symphony":
             return
         current = await self._symphony_plan(include_house=any(key.startswith("house:") for key in plan["targets"]))
         if (current["_season_identity"] != plan["_season_identity"]
+                or current["_show_revision"] != plan["_show_revision"]
+                or current["_output_profile"] != plan["_output_profile"]
                 or current["_physical_groups"] != plan["_physical_groups"]):
-            raise HomeAssistantError("Symphony season or group changed; prepare again")
+            raise HomeAssistantError("Symphony season, release, output or group changed; prepare again")
+        await self._verify_symphony_audio(url)
 
     async def _start(self, call, filename=None, prepare_only=False):
         self.guard()
@@ -354,6 +370,10 @@ class Show:
         if variant == "symphony" and kind == "show":
             validate_symphony_rehearsal(options)
             plan = await self._symphony_plan(include_house=options["symphony_house"])
+            for key, expected in (plan.get("_output_profile") or {}).items():
+                if options.get(key) != expected:
+                    raise HomeAssistantError(
+                        f"Season requires {key} = {expected}. Use the reviewed settings or review a new draft.")
             plan["symphony_car"] = False
             plan["guest_advance_ms"] = options["guest_advance_ms"]
             plan["farewell_advance_ms"] = options["farewell_advance_ms"]
@@ -366,12 +386,8 @@ class Show:
         build_timeline(plan)
         entities = self.resolve(plan)
         audio_url = self.audio_ready(plan, options)
-        if variant == "symphony" and audio_url:
-            from .symphony_audio_release import verify_installed_audio
-            try:
-                await self.hass.async_add_executor_job(verify_installed_audio, self.hass.config.path("www"), audio_url)
-            except (ValueError, OSError) as exc:
-                raise HomeAssistantError("Symphony soundtrack verification failed: " + str(exc)) from exc
+        if variant == "symphony":
+            await self._verify_symphony_audio(audio_url)
         if self.ctx.get("soak"):
             await self.ctx["soak"].stop()
         house = None
@@ -475,6 +491,17 @@ class Show:
             raise HomeAssistantError("The prepared speaker was grouped; ungroup it and prepare again")
         if state.attributes.get("is_volume_muted"):
             raise HomeAssistantError("The prepared speaker was muted; unmute it and prepare again")
+        output = prepared["plan"].get("_output_profile")
+        if output and "ready_at" in prepared:
+            # The preload temporarily mutes the speaker. Only enforce a locked
+            # level after preparation, once the requested volume was applied.
+            volume = state.attributes.get("volume_level")
+            if type(volume) not in (int, float) or not math.isfinite(volume):
+                raise HomeAssistantError("Cannot confirm the reviewed speaker volume")
+            if not math.isclose(volume, output["volume"], abs_tol=0.0001):
+                # Still stop our track, but leave the user's new volume alone.
+                prepared["audio_cleanup"]["volume"] = None
+                raise HomeAssistantError("Speaker volume changed after preparation. Prepare again.")
         position = state.attributes.get("media_position")
         if (isinstance(position, bool) or not isinstance(position, (int, float)) or
                 not math.isfinite(position) or not 0 <= position <= 0.25):
@@ -531,7 +558,7 @@ class Show:
                 self._require_audio_owner(plan["speaker"], url)
                 await self.call("media_player", "volume_set", plan["speaker"],
                                 volume_level=options["volume"])
-            await self._check_prepared_symphony(plan)
+            await self._check_prepared_symphony(plan, url)
             self.lights.check_ready(duration)
             prepared["ready_at"] = monotonic()
             self.prepared = prepared
@@ -602,7 +629,17 @@ class Show:
         self._check_paused(prepared)
         if monotonic() - prepared["ready_at"] >= PREPARED_TTL:
             raise HomeAssistantError("Prepared show expired; prepare again")
-        await self._check_prepared_symphony(prepared["plan"])
+        try:
+            await self._check_prepared_symphony(prepared["plan"], prepared["url"])
+        except HomeAssistantError as exc:
+            self.last_error = str(exc)
+            self.set_status("stopping")
+            try:
+                await self._release_prepared()
+                await self._stop_lights()
+            finally:
+                self.set_status("error")
+            raise
         self.guard()
         self._check_paused(prepared)
         self.lights.check_ready(prepared["duration"])
@@ -836,6 +873,10 @@ class Show:
                 "house_cleanup_ok": None, "display_handover_ok": None,
                 "display_unrestorable_groups": None,
             }
+            if plan.get("_season_identity"):
+                report["season"], report["season_revision"] = plan["_season_identity"][:2]
+                report["score_version"] = plan.get("_show_revision", {}).get("score_version")
+                report["output_profile"] = plan.get("_output_profile")
         report_start = monotonic()
         self._drift_since = None
         self._clock_correction = 0.0
@@ -861,6 +902,7 @@ class Show:
                 await self.lights.prepare(twinkly_plan(plan))
                 if self.house_lights is not None:
                     await self.house_lights.prepare(plan, self._house_brightness)
+                await self._check_prepared_symphony(plan, url)
             self.guard()
             audio = None
             if url is not None:

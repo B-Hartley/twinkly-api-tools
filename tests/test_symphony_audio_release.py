@@ -151,6 +151,22 @@ class PreflightReadinessTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result["silent_rehearsal_available"])
             self.assertEqual(result["installed_audio"]["status"], status)
 
+    async def test_readiness_honours_reviewed_output_and_house_selection(self):
+        output = self.plan["_output_profile"] = dict(
+            brightness_pct=4, symphony_house=False, audio=True, volume=0.1, offset_ms=0)
+        result = await self.check()
+        self.assertEqual(result["output_profile"], output)
+        self.assertFalse(result["silent_rehearsal_available"])
+        self.assertTrue(result["audible_rehearsal_available"])
+        self.plan["_output_profile"] = dict(brightness_pct=4, symphony_house=False, audio=False)
+        result = await self.check()
+        self.assertTrue(result["silent_rehearsal_available"])
+        self.assertFalse(result["audible_rehearsal_available"])
+        self.plan["_output_profile"].update(symphony_house=True, house_brightness_pct=5)
+        result = await self.check()
+        self.assertFalse(result["silent_rehearsal_available"])
+        self.assertFalse(result["audible_rehearsal_available"])
+
     async def test_verified_file_does_not_override_speaker_or_release_gate(self):
         for attributes in ({"is_volume_muted": True}, {"group_members": ["a", "b"]}):
             self.speaker.attributes = attributes

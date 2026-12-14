@@ -1,5 +1,12 @@
 """Allowlisted historical browser renderers. Never load code from season storage."""
+import base64
+from functools import lru_cache
+import hashlib
+from pathlib import Path
+
 from .symphony_revision import matches_manifest, revision_status
+
+AUDIO_CHUNK_BYTES = 384 * 1024
 
 _V1_MANIFEST = {
     "schema": 1,
@@ -39,3 +46,35 @@ def historical_renderer(profile):
         raise ValueError("No bundled historical renderer matches this show revision")
     from .symphony_releases.v1_0_0 import symphony_preview
     return symphony_preview
+
+
+@lru_cache(maxsize=1)
+def _verified_v1_audio():
+    """Hold one verified immutable copy for all chunks. Run in an executor."""
+    path = Path(__file__).parent / "symphony_releases" / "v1_0_0" / "christmas_symphony.mp3"
+    expected = _V1_MANIFEST["soundtrack"]
+    try:
+        with path.open("rb") as stream:
+            audio = stream.read(expected["bytes"] + 1)
+    except OSError as exc:
+        raise ValueError("Bundled Symphony soundtrack is unavailable") from exc
+    if len(audio) != expected["bytes"] or hashlib.sha256(audio).hexdigest() != expected["sha256"]:
+        raise ValueError("Bundled Symphony soundtrack failed verification")
+    return audio
+
+
+def has_bundled_audio(profile):
+    return matches_manifest(profile.get("show_revision"), _V1_MANIFEST)
+
+
+def soundtrack_chunk(profile, offset):
+    """Read only the exact release bundled for this saved simulation."""
+    if not has_bundled_audio(profile):
+        raise ValueError("No bundled soundtrack matches this show revision")
+    expected = _V1_MANIFEST["soundtrack"]
+    if (type(offset) is not int or not 0 <= offset < expected["bytes"]
+            or offset % AUDIO_CHUNK_BYTES):
+        raise ValueError("Invalid soundtrack chunk offset")
+    audio = _verified_v1_audio()
+    return {"offset": offset, "bytes": len(audio), "sha256": expected["sha256"],
+            "data": base64.b64encode(audio[offset:offset + AUDIO_CHUNK_BYTES]).decode("ascii")}

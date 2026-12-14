@@ -228,3 +228,24 @@ test('comparison requests distinct revisions of one season independently',async(
  assert.ok(requests.every(req=>req.name==='Christmas_2026'));
  adapter.clear();
 });
+
+test('comparison reports saved assignments, count and reversed order without inferring physical orientation',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(src,ctx);
+ const compare=ctx.SymphonyComparisonAdapter.compare;
+ const side=(points,roleBindings)=>({points,roleBindings,leaves:[
+   {key:"one",count:2},{key:"two",count:points.length-2}
+ ]});
+ const first={fixture:"one",leaves:["one"]};
+ const second={fixture:"two",leaves:["two"]};
+ const a=side([[0,0],[1,1],[2,2],[3,3]],{kick:first,snare:second,baton:first});
+ const b=side([[1,1],[0,0],[2,2],[3,3],[4,4]],{
+   kick:first,snare:{fixture:"combined",leaves:["one","two"]},chime:second});
+ assert.equal(compare(a,a).length,0);
+ const text=compare(a,b).join("\n");
+ assert.match(text,/kick: .*coordinate order reversed/);
+ assert.match(text,/snare: two \(2 LEDs\).*combined \(5 LEDs\).*membership.*LED count changed/);
+ assert.match(text,/baton: .*unassigned in comparison/);
+ assert.match(text,/chime: .*new assignment in comparison/);
+ assert.equal(compare(a,{}),null);
+});

@@ -8,7 +8,8 @@ from homeassistant.helpers.storage import Store
 from .symphony_preview import compile_preview, preview_chunk
 from .symphony import draft_score
 from .symphony_revision import current_revision, revision_status, require_current_revision
-from .symphony_history import archived_renderer_status, historical_renderer
+from .symphony_history import archived_renderer_status, historical_renderer, has_bundled_audio
+from .symphony_output import approval_id, approved_output, validate_output
 
 MAX_HISTORICAL_REVISIONS = 100
 
@@ -71,6 +72,7 @@ def profile_summary(profile):
     """Keep coordinates out of profile listings and ordinary mutation replies."""
     return {**{key: value for key, value in profile.items() if key != "preview_geometry"},
             "archive_available": profile.get("preview_geometry") is not None,
+            "bundled_audio": has_bundled_audio(profile),
             "revision_status": revision_status(profile),
             "preview_status": archived_renderer_status(profile)}
 
@@ -90,6 +92,12 @@ def render_archived_preview(profile, start_frame, count, brightness):
     if fingerprint(prepared) != profile["fingerprint"]:
         raise ValueError("Archived geometry failed its fingerprint check")
     result = renderer(geometry, roles, start_frame, count, brightness)
+    # Keep membership separate from the renderer. The browser can compare
+    # assignments and ordered maps using the points it already has.
+    result["role_bindings"] = {
+        role: {"fixture": key, "leaves": [key] if key in geometry["maps"]
+               else geometry["aliases"][key]} for role, key in roles.items()
+    }
     result["revision_status"] = revision_status(profile)
     result["preview_status"] = status
     result["fidelity"] = {
@@ -130,6 +138,8 @@ class SeasonLibrary:
 
     async def archived_profile(self, name, revision):
         self.validate_name(name)
+        if type(revision) is not int or revision < 1:
+            raise ValueError("A positive saved revision number is required")
         async with self.lock:
             data = await self._load()
             profile = data["profiles"].get(name)
@@ -190,11 +200,17 @@ class SeasonLibrary:
             if not profile["reviewed"]:
                 return {**result, "status": "needs_review",
                         "message": "Mapping matches the draft; confirm visual review"}
+            try:
+                result["output_profile"] = approved_output(name, profile)
+            except ValueError as exc:
+                return {**result, "status": "blocked", "message": str(exc)}
             return {**result, "status": "matches_reviewed",
                     "message": "Saved mapping matches; physical orientation still needs observation"}
 
-    async def save(self,name,roles,geometry,expected_revision=None):
+    async def save(self,name,roles,geometry,expected_revision=None,output_profile=None):
         self.validate_name(name)
+        if output_profile is not None:
+            output_profile = validate_output(output_profile)
         prepared,points=compile_preview(geometry,roles)
         digest=fingerprint(prepared)
         snapshot=snapshot_geometry(geometry,roles,points)
@@ -212,6 +228,8 @@ class SeasonLibrary:
                      "revision":(revision or 0)+1,"reviewed":False,
                      "show_revision": current_revision(),
                      "preview_geometry":snapshot}
+            if output_profile is not None:
+                profile["output_profile"] = output_profile
             if old is not None:
                 history = data.setdefault("history", {})
                 if sum(len(revisions) for revisions in history.values()) >= MAX_HISTORICAL_REVISIONS:
@@ -238,7 +256,7 @@ class SeasonLibrary:
         if not profile.get("physical_fingerprint") or self._physical(prepared)!=profile["physical_fingerprint"]:
             raise ValueError("Physical mapping changed or is missing; save a new draft")
 
-    async def review(self,name,geometry,revision):
+    async def review(self,name,geometry,revision,output_profile=None):
         """Explicit confirmation of the displayed geometry; no hardware assertion."""
         async with self.lock:
             data=await self._load()
@@ -250,6 +268,12 @@ class SeasonLibrary:
             if fingerprint(prepared)!=profile["fingerprint"]:
                 raise ValueError("Geometry changed; save a new draft before reviewing")
             self._check_physical(profile,prepared)
+            if output_profile is not None:
+                output_profile = validate_output(output_profile)
+            if output_profile != profile.get("output_profile"):
+                raise ValueError("Confirm the exact saved rehearsal settings before review")
+            if output_profile is not None:
+                profile["output_approval"] = approval_id(name, profile)
             profile["reviewed"]=True
             await self.store.async_save(data)
             return profile_summary(profile)
@@ -261,6 +285,7 @@ class SeasonLibrary:
             if not profile or profile["revision"]!=revision or not profile["reviewed"]:
                 raise ValueError("Review current profile before activation")
             require_current_revision(profile)
+            approved_output(name, profile)
             prepared,_=compile_preview(geometry,profile["roles"])
             if fingerprint(prepared)!=profile["fingerprint"]:
                 raise ValueError("Geometry changed; review a new draft")
