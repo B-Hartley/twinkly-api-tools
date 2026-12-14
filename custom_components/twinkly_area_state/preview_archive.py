@@ -289,7 +289,7 @@ def instrument_maps(record, archive, required_targets):
             aliases[key] = [leaf for p in parts for leaf in aliases[p]]
     targets = {t for t in required_targets if t.startswith("light.twinkly_")}
     if (targets and sum(m["count"] for m in maps.values()) == total
-            and all(t in maps or aliases.get(t) for t in targets)):
+            and all(t == GROUP_KEY or t in maps or aliases.get(t) for t in targets)):
         aliases[GROUP_KEY] = list(maps)
     return {"maps": maps, "aliases": aliases}
 
