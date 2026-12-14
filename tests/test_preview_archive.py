@@ -85,6 +85,61 @@ class OfflinePreviewTests(unittest.TestCase):
         self.assertNotIn("00abcdef", raw)
         self.assertNotIn("192.0.2.", raw)
 
+    def test_instrument_audition_does_not_require_unrelated_maps(self):
+        a = fixture()
+        members = a["_area_manager"]["groups"]["front"]["members"]
+        for member in members:
+            if member["name"] != "Bar":
+                member["layout"] = {}
+        instruments = mod.archived_instrument_fixtures(a, required())
+        self.assertEqual(set(instruments), {"light.twinkly_bar"} |
+                         {"light.twinkly_bar_pane_" + str(i) for i in range(1, 5)})
+        self.assertEqual(len(instruments["light.twinkly_bar"]["points"]), 210)
+        pane = instruments["light.twinkly_bar_pane_2"]
+        self.assertEqual(len(pane["points"]), 63)
+        self.assertEqual(pane["points"], [[p["x"], p["y"]]
+                         for p in members[3]["layout"]["coordinates"][42:105]])
+        from _offline_preview_tests.orchestra_preview import audition
+        output = audition(pane["points"], "kick", count=2)
+        self.assertEqual(len(base64.b64decode(output["frames"][0])), 63*3)
+        raw = json.dumps(instruments)
+        self.assertNotIn("00abcdef", raw)
+        self.assertNotIn("192.0.2.", raw)
+        # The full Christmas show still requires complete mapping.
+        del a["_area_manager"]["maps_3d"]
+        with self.assertRaises(ValueError):
+            mod.archive_preview(a, required())
+
+    def test_instrument_aliases_require_complete_parts_and_unambiguous_captures(self):
+        a = fixture()
+        groups = a["_area_manager"]["groups"]
+        valid = mod.archived_instrument_fixtures(a, required())
+        self.assertEqual(len(valid[mod.GROUP_KEY]["points"]), 4900)
+        self.assertEqual(len(valid["light.twinkly_front_left_bush"]["points"]), 800)
+        groups["front"]["members"][4]["layout"] = {}
+        partial = mod.archived_instrument_fixtures(a, required())
+        self.assertNotIn(mod.GROUP_KEY, partial)
+        self.assertNotIn("light.twinkly_front_left_bush", partial)
+        self.assertIn("light.twinkly_front_left_top", partial)
+        groups["duplicate"] = groups["front"]
+        self.assertEqual(mod.archived_instrument_fixtures(a, required()), {})
+        del groups["duplicate"]
+        groups["front"]["members"].pop()
+        self.assertEqual(mod.archived_instrument_fixtures(a, required()), {})
+
+    def test_instrument_discovery_accepts_a_separate_saved_group(self):
+        a = fixture()
+        group = a["_area_manager"]["groups"]["front"]
+        group["members"] = group["members"][:2]
+        group["led_count"] = 800
+        for i, member in enumerate(group["members"]):
+            member.update(name=("Tree", "Presents")[i], size=800)
+        # Presents has the wrong LED count for its verified pane definition;
+        # this does not prevent using the independent Tree fixture.
+        instruments = mod.archived_instrument_fixtures(a, required())
+        self.assertEqual(set(instruments), {"light.twinkly_tree"})
+        self.assertEqual(len(instruments["light.twinkly_tree"]["points"]), 400)
+
     def test_missing_or_ambiguous_archive_fails(self):
         a = fixture()
         records = a["_area_manager"]["groups"]

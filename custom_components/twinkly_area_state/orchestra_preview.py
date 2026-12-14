@@ -1,8 +1,35 @@
 """Preview data from the same pure renderer used by the score compiler."""
 import base64
+from math import isfinite
 from dataclasses import asdict
 from .orchestra import PRESETS, Note, render, frame_time
 from .orchestra_instruments import INSTRUMENTS, LIBRARY_VERSION
+
+
+def instrument_fixtures(data):
+    """Resolve complete, bounded 2D fixtures; never expose private metadata."""
+    maps, aliases = data["maps"], data["aliases"]
+    fixtures = {}
+    for key in set(maps) | set(aliases):
+        leaves = [key] if key in maps else aliases[key]
+        if not leaves or len(leaves) != len(set(leaves)):
+            continue
+        selected = [maps.get(leaf, {}) for leaf in leaves]
+        if any(m.get("source") != "2d" or not m.get("points")
+               or len(m["points"]) != m.get("count") for m in selected):
+            continue
+        count = sum(len(m["points"]) for m in selected)
+        if not 2 <= count <= 6000:
+            continue
+        coords = [p for m in selected for p in m["points"]]
+        if any(not isinstance(p, (list, tuple)) or len(p) != 2
+               or any(type(v) not in (int, float) or not isfinite(v) for v in p)
+               for p in coords):
+            continue
+        if len({tuple(p) for p in coords}) < 2:
+            continue
+        fixtures[key] = {"leaves": list(leaves), "points": coords}
+    return fixtures
 
 
 def audition_notes(preset, bpm=120):
