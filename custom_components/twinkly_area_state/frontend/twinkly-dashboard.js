@@ -1642,6 +1642,40 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
           ?"Automatic scheduling suspended: saved settings are invalid. Review and save this display's settings to repair them."
           :"";
     }
+    const recovery=this.shadowRoot.querySelector(".recovery-status");
+    if(recovery){
+      // Entry-wide policy, not a per-group controller heartbeat.
+      const r=this.entryStatus?.recovery;
+      const gates={
+        closed:"recovery closed",
+        reload_in_progress:"reload in progress",
+        scheduler_suspended:"scheduler suspended",
+        manual_hold_storage:"manual Off storage needs attention",
+        show_or_house_activity:"show or house activity",
+        soak_activity:"network soak active",
+        visitor_activity:"visitor activity",
+        maintenance:"maintenance in progress",
+        controller_io:"controller communication in progress",
+        stream_or_group_error:"active stream or group error",
+        display_transition_or_override:"pending display transition or override",
+        invalid_cooldown:"invalid reload cooldown",
+        reload_cooldown:"reload cooldown"
+      };
+      const lines=[];
+      if(r&&Object.hasOwn(r,"reload_blocker")){
+        const blocker=r.reload_blocker;
+        lines.push(blocker===null?"No reload safety gate active":
+          "Reload deferred: "+(Object.hasOwn(gates,blocker)?gates[blocker]:"unrecognised safety gate"));
+        if(r.transport_failure_threshold_met===true)lines.push("Transport failure threshold reached");
+        else if(r.transport_failure_threshold_met===false)lines.push("Transport failure threshold not reached");
+        if(Number.isFinite(r.cooldown_remaining_seconds)&&r.cooldown_remaining_seconds>0)
+          lines.push("Cooldown: "+Math.ceil(r.cooldown_remaining_seconds/60)+" min");
+        if(Number.isInteger(r.discovery_probe_candidates)&&r.discovery_probe_candidates>=0)
+          lines.push("Rediscovery candidates: "+r.discovery_probe_candidates);
+      }
+      if(r?.storage_error===true)lines.push("Recovery storage needs attention");
+      recovery.textContent=lines.length?"Integration recovery: "+lines.join(" · "):"";
+    }
     this.updateResumeButton();
     const health=this.shadowRoot.querySelector(".controller-health");
     if(health){
@@ -1812,7 +1846,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
       .live-status { white-space:pre-line; padding:10px 0; line-height:1.6; }
       .message { margin-top:10px; font-size:13px; }
       .hint { color:var(--secondary-text-color); font-size:12px; }
-    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-policy" role="status"></div><div class="startup-status hint"></div><div class="startup-warning" style="color:var(--warning-color,var(--error-color));font-weight:500" role="status"></div><div class="schedule-status hint"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
+    </style><ha-card><h3></h3><div class="live-status"></div><div class="playback-status hint"></div><div class="profile-warning" style="color:var(--error-color)" role="status"></div><div class="brightness-override hint"></div><div class="startup-policy" role="status"></div><div class="startup-status hint"></div><div class="startup-warning" style="color:var(--warning-color,var(--error-color));font-weight:500" role="status"></div><div class="schedule-status hint"></div><div class="recovery-status hint" role="status"></div><button type="button" class="resume-brightness">Resume automatic brightness</button><div class="brightness-message hint" role="status" aria-live="polite"></div><details class="controller-health"><summary>Controller health</summary><div class="health-rows" style="font-size:12px;line-height:1.7"></div></details><div class="flourish-hours hint"></div><form></form><div class="preview"></div><div class="message" role="status" aria-live="polite"></div></ha-card>`;
     root.querySelector("h3").textContent = this.config.title || "Display configuration";
     root.querySelector(".resume-brightness").onclick=()=>this.resumeBrightness();
     const form = root.querySelector("form");
