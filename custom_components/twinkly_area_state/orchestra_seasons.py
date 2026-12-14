@@ -9,6 +9,8 @@ from .symphony_preview import compile_preview, preview_chunk
 from .symphony import draft_score
 from .symphony_revision import current_revision, revision_status, require_current_revision
 
+MAX_HISTORICAL_REVISIONS = 100
+
 def fingerprint(prepared):
     """Changes when selected geometry, LED ordering or role binding changes."""
     season=prepared.season
@@ -107,8 +109,16 @@ class SeasonLibrary:
     async def list(self):
         async with self.lock:
             data = await self._load()
-            return {**data, "profiles": {name: profile_summary(profile)
-                                        for name, profile in data["profiles"].items()}}
+            # History contains private coordinates just like current profiles.
+            # Expose summaries only, including revision identity and compatibility.
+            return {**{key: value for key, value in data.items()
+                       if key not in ("profiles", "history")},
+                    "profiles": {name: profile_summary(profile)
+                                 for name, profile in data["profiles"].items()},
+                    "history": {name: [profile_summary(profile) for profile in
+                                       sorted(revisions.values(),
+                                              key=lambda p: p["revision"], reverse=True)]
+                                for name, revisions in data.get("history", {}).items()}}
 
     async def archived_profile(self, name, revision):
         self.validate_name(name)
@@ -116,7 +126,9 @@ class SeasonLibrary:
             data = await self._load()
             profile = data["profiles"].get(name)
             if not profile or profile["revision"] != revision:
-                raise ValueError("Profile changed; reload the archived preview")
+                profile = data.get("history", {}).get(name, {}).get(str(revision))
+            if not profile or profile["revision"] != revision:
+                raise ValueError("Profile changed or revision unavailable; reload the archived preview")
             if profile.get("preview_geometry") is None:
                 raise ValueError("No saved geometry; archive the matching season before remapping")
             return profile
@@ -191,6 +203,16 @@ class SeasonLibrary:
                      "revision":(revision or 0)+1,"reviewed":False,
                      "show_revision": current_revision(),
                      "preview_geometry":snapshot}
+            if old is not None:
+                history = data.setdefault("history", {})
+                if sum(len(revisions) for revisions in history.values()) >= MAX_HISTORICAL_REVISIONS:
+                    raise ValueError("Season revision history limit reached; no saved revision was removed")
+                revisions = history.setdefault(name, {})
+                if str(revision) in revisions:
+                    raise ValueError("Season revision already archived; restore consistent storage before saving")
+                # Preserve the exact previous record, including unpinned legacy
+                # revisions and any review approval, in the same storage write.
+                revisions[str(revision)] = old
             data["profiles"][name]=profile
             if data["active"]==name:
                 data["active"]=None

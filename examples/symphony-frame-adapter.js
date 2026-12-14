@@ -109,7 +109,7 @@
   }
   class SymphonyComparisonAdapter {
     constructor(hass, first, second, brightness=1){
-      if(!first?.name||!second?.name||first.name===second.name||
+      if(!first?.name||!second?.name||(first.name===second.name&&first.revision===second.revision)||
          !Number.isInteger(first.revision)||first.revision<1||
          !Number.isInteger(second.revision)||second.revision<1)
         throw Error("Select two different saved seasons");
