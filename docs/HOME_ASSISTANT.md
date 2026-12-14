@@ -292,6 +292,21 @@ authentication or group-configuration problems. It waits while native
 playback, a show, maintenance or outstanding display transitions are active.
 The last discovery probe is reported in Display status.
 
+The sensor's `recovery` attributes also report the current first safety gate
+(`reload_blocker`), the remaining persisted cooldown in seconds
+(`cooldown_remaining_seconds`), whether a native-playback transport failure
+has reached the reload threshold (`transport_failure_threshold_met`), and the
+number of eligible missing controllers (`discovery_probe_candidates`).
+A null blocker alone does not mean a reload is needed. For example,
+`display_transition_or_override` means an outstanding playback transition
+must finish first; `controller_io` means the shared controller lock is busy;
+`reload_cooldown` means the persisted cooldown has not elapsed. Other gates
+include suspended scheduling, unsaved manual holds, show or house activity,
+soak/visitor activity, maintenance and active streams or group errors.
+These are read-only policy snapshots, not live probes. A discovery candidate
+count does not override the probe interval, and may change as playback or
+controller identity changes.
+
 For a manual rediscovery, stop active shows and virtual playback first,
 then use Developer Tools → Actions → `twinkly_area_state.rescan_controllers`.
 This reloads the integration. Do not deliberately interrupt working playback

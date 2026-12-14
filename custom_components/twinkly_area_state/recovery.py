@@ -1,10 +1,13 @@
 """Last-resort recovery; never replay a performance."""
 import asyncio
 import logging
-from math import isfinite
+from math import ceil, isfinite
 from time import time, monotonic
 from .const import DOMAIN
-from .recovery_policy import eligible, discovery_candidates, DISCOVERY_PROBE_INTERVAL
+from .recovery_policy import (
+    eligible, discovery_candidates, reload_blocker, transport_failure_threshold_met,
+    DISCOVERY_PROBE_INTERVAL, RELOAD_COOLDOWN,
+)
 from .realtime import standalone_member
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +61,21 @@ class Recovery:
             self.ctx, self.scheduler, monotonic(), time(), self.last_attempt,
             own_wire_lock=own_wire_lock)
             if row["ip"] not in self.identity_mismatches]
+
+    def diagnostics(self):
+        """Read-only snapshot of recovery policy, not a controller heartbeat."""
+        clock, wall = monotonic(), time()
+        blocker = ("closed" if self.closed else reload_blocker(
+            self.ctx, self.scheduler, clock, wall, self.last_attempt))
+        cooldown = (0 if self.last_attempt is None else
+                    max(0, ceil(RELOAD_COOLDOWN - (wall - self.last_attempt)))
+                    if isfinite(self.last_attempt) else None)
+        return {"last_attempt": self.last_attempt, "outcome": self.outcome,
+                "storage_error": self.storage_error, "last_discovery_probe": self.last_probe,
+                "reload_blocker": blocker, "cooldown_remaining_seconds": cooldown,
+                "transport_failure_threshold_met": transport_failure_threshold_met(
+                    self.scheduler, clock),
+                "discovery_probe_candidates": len(self.candidates()) if blocker is None else 0}
 
     def consider(self):
         if self.closed or (self.task is not None and not self.task.done()):

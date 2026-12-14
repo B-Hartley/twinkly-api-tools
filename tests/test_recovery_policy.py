@@ -10,7 +10,7 @@ PACKAGE = "_recovery_test"
 package = types.ModuleType(PACKAGE)
 package.__path__ = [str(ROOT)]
 sys.modules[PACKAGE] = package
-from _recovery_test.recovery_policy import eligible
+from _recovery_test.recovery_policy import eligible, reload_blocker, safe_to_reload
 from _recovery_test.recovery import Recovery
 from _recovery_test.const import DOMAIN
 
@@ -30,6 +30,77 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     def check(self, clock=700, wall=10000, last=None):
         return eligible(self.ctx,self.scheduler,clock,wall,last)
+
+    def test_diagnostic_blocker_matches_reload_safety_gate(self):
+        cases = (
+            (self.ctx, "recovery_reloading", True, "reload_in_progress"),
+            (self.scheduler, "manual_holds_dirty", True, "manual_hold_storage"),
+            (self.scheduler, "hold_storage_status", "save_failed", "manual_hold_storage"),
+            (self.show, "status", "ready", "show_or_house_activity"),
+            (self.ctx["maintenance"], "draining", True, "maintenance"),
+            (self.group, "active", True, "stream_or_group_error"),
+            (self.state, "daylight_shutdown_generation", 0, "display_transition_or_override"),
+            (self.state, "window_shutdown_generation", 0, "display_transition_or_override"),
+            (self.state, "override", 701, "display_transition_or_override"),
+        )
+        missing = object()
+        for target, key, value, reason in cases:
+            with self.subTest(reason=reason, key=key):
+                if isinstance(target, dict):
+                    old = target.get(key, missing)
+                    target[key] = value
+                else:
+                    old = getattr(target, key, missing)
+                    setattr(target, key, value)
+                try:
+                    self.assertEqual(reload_blocker(self.ctx, self.scheduler, 700, 10000, None),
+                                     reason)
+                    self.assertFalse(safe_to_reload(self.ctx, self.scheduler, 700, 10000, None))
+                    self.assertFalse(self.check())
+                finally:
+                    if isinstance(target, dict):
+                        if old is missing:
+                            target.pop(key)
+                        else:
+                            target[key] = old
+                    elif old is missing:
+                        delattr(target, key)
+                    else:
+                        setattr(target, key, old)
+        self.assertIsNone(reload_blocker(self.ctx, self.scheduler, 700, 10000, None))
+        self.assertTrue(self.check())
+        self.assertEqual(reload_blocker(self.ctx, self.scheduler, 700, 10000, float("nan")),
+                         "invalid_cooldown")
+
+    async def test_recovery_diagnostics_are_read_only_and_separate_threshold_from_safety(self):
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), \
+                patch(PACKAGE+".recovery.time", return_value=10000):
+            result = self.recovery.diagnostics()
+            self.assertIsNone(result["reload_blocker"])
+            self.assertTrue(result["transport_failure_threshold_met"])
+            self.assertEqual(result["cooldown_remaining_seconds"], 0)
+            self.assertEqual(result["discovery_probe_candidates"], 0)
+            self.recovery.last_attempt = 9999.25
+            result = self.recovery.diagnostics()
+            self.assertEqual(result["reload_blocker"], "reload_cooldown")
+            self.assertEqual(result["cooldown_remaining_seconds"], 3600)
+            self.assertTrue(result["transport_failure_threshold_met"])
+            self.recovery.last_attempt = 6400
+            self.assertIsNone(self.recovery.diagnostics()["reload_blocker"])
+            self.state.pop("transport_failure_since")
+            self.assertFalse(self.recovery.diagnostics()["transport_failure_threshold_met"])
+            self.recovery.closed = True
+            self.assertEqual(self.recovery.diagnostics()["reload_blocker"], "closed")
+        self.store.async_save.assert_not_awaited()
+        self.hass.config_entries.async_reload.assert_not_awaited()
+        self.scheduler.notify.assert_not_called()
+
+    async def test_wire_lock_diagnostics_respect_probe_lock_ownership(self):
+        async with self.ctx["lock"]:
+            self.assertEqual(reload_blocker(self.ctx, self.scheduler, 700, 10000, None),
+                             "controller_io")
+            self.assertIsNone(reload_blocker(self.ctx, self.scheduler, 700, 10000, None,
+                                             own_wire_lock=True))
 
     def test_pending_window_shutdown_blocks_reload_even_for_generation_zero(self):
         self.state["window_shutdown_generation"]=0
@@ -207,6 +278,23 @@ class StartupDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.update(devices=[{"name": "Lounge", "ip": self.row["ip"]}],
                         discovery={"status": "complete", "controllers": [self.row]},
                         discovery_retry_since=600, soak_session=self.session)
+
+    def test_discovery_diagnostics_exclude_blocked_or_mismatched_controllers(self):
+        with patch(PACKAGE+".recovery.monotonic", return_value=700), \
+                patch(PACKAGE+".recovery.time", return_value=10000):
+            result = self.recovery.diagnostics()
+            self.assertEqual(result["discovery_probe_candidates"], 1)
+            self.assertFalse(result["transport_failure_threshold_met"])
+            self.group.native_effect = "Movie: A"
+            self.assertEqual(self.recovery.diagnostics()["discovery_probe_candidates"], 0)
+            self.group.native_effect = None
+            self.recovery.identity_mismatches.add(self.row["ip"])
+            self.assertEqual(self.recovery.diagnostics()["discovery_probe_candidates"], 0)
+            self.recovery.identity_mismatches.clear()
+            self.show.status = "running"
+            self.assertEqual(self.recovery.diagnostics()["discovery_probe_candidates"], 0)
+        self.query.assert_not_awaited()
+        self.store.async_save.assert_not_awaited()
 
     async def test_startup_retry_reloads_only_after_valid_status_response(self):
         with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):

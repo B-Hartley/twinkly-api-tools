@@ -7,37 +7,45 @@ DISCOVERY_GRACE = 60
 DISCOVERY_PROBE_INTERVAL = 60
 
 
-def safe_to_reload(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=False):
-    if (not scheduler.idle() or ctx.get("recovery_reloading")
-            or getattr(scheduler, "manual_holds_dirty", False)
+def reload_blocker(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=False):
+    """Return the first safety gate preventing reload, or None.
+
+    Diagnostics and the decision itself share this policy. An absent blocker
+    is not a request to reload; a separate failure threshold must be met.
+    """
+    if ctx.get("recovery_reloading"):
+        return "reload_in_progress"
+    if not scheduler.idle():
+        return "scheduler_suspended"
+    if (getattr(scheduler, "manual_holds_dirty", False)
             or getattr(scheduler, "hold_storage_status", None) == "save_failed"):
-        return False
+        return "manual_hold_storage"
     show = ctx["show"]
     if (show.status != "idle" or getattr(show, "prepared", None) is not None
             or getattr(show, "_pending_audio_cleanup", None) is not None
             or getattr(show, "lights", None) is not None
             or getattr(show, "house_lights", None) is not None
             or scheduler.house_task is not None or scheduler.house_controller is not None):
-        return False
+        return "show_or_house_activity"
     for name in ("soak", "visitor"):
         task = getattr(ctx.get(name), "task", None)
         if task is not None and not task.done():
-            return False
+            return name + "_activity"
     maintenance = ctx["maintenance"]
     transition = getattr(maintenance, "transition", None)
     if (getattr(maintenance, "enabled", False) or getattr(maintenance, "draining", False)
             or (transition is not None and transition.locked())):
-        return False
+        return "maintenance"
     lock = ctx.get("lock")
     if lock is not None and lock.locked() and not own_wire_lock:
-        return False
+        return "controller_io"
     # Reload would discard scheduler-owned, in-memory transition intent.
     # Never abandon a pending restoration, shutdown or daylight resume, even
     # if the persistent failure belongs to a different physical group.
     if any(g.active or g.error or getattr(g, "_flourish_recovery", None)
            or getattr(g, "flourish_render", None)
            for g in ctx.get("virtual_groups", [])):
-        return False
+        return "stream_or_group_error"
     groups = list(scheduler.groups())
     for key, group in groups:
         state = scheduler.state(key)
@@ -47,16 +55,27 @@ def safe_to_reload(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=F
                 or state.get("custom") is not None
                 or state.get("until", 0) > clock
                 or state.get("override", 0) > clock):
-            return False
+            return "display_transition_or_override"
     if last_attempt is not None:
-        if not isfinite(last_attempt) or wall - last_attempt < RELOAD_COOLDOWN:
-            return False
-    return True
+        if not isfinite(last_attempt):
+            return "invalid_cooldown"
+        if wall - last_attempt < RELOAD_COOLDOWN:
+            return "reload_cooldown"
+    return None
+
+
+def safe_to_reload(ctx, scheduler, clock, wall, last_attempt, *, own_wire_lock=False):
+    return reload_blocker(ctx, scheduler, clock, wall, last_attempt,
+                          own_wire_lock=own_wire_lock) is None
 
 
 def eligible(ctx, scheduler, clock, wall, last_attempt):
-    if not safe_to_reload(ctx, scheduler, clock, wall, last_attempt):
-        return False
+    return (safe_to_reload(ctx, scheduler, clock, wall, last_attempt)
+            and transport_failure_threshold_met(scheduler, clock))
+
+
+def transport_failure_threshold_met(scheduler, clock):
+    """A sustained native-playback transport failure, regardless of safety gates."""
     return any(
         scheduler.profile(key).enabled and group.native_effect
         and not scheduler.state(key).get("daylight_block", False)

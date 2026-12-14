@@ -137,9 +137,7 @@ class DisplayStatus(SensorEntity):
                 "startup_configuration": scheduler.startup_configuration(),
                 "unloading": bool(scheduler.ctx.get("unloading")),
                 "unload_errors": list(scheduler.ctx.get("unload_errors", [])),
-                "recovery": {"last_attempt": recovery.last_attempt, "outcome": recovery.outcome,
-                             "storage_error": recovery.storage_error,
-                             "last_discovery_probe": recovery.last_probe} if recovery else {}, "displays": {
+                "recovery": recovery.diagnostics() if recovery else {}, "displays": {
             key: {
                 "mode": scheduler.state(key)["mode"],
                 "movie": group.native_effect,
