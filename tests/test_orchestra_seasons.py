@@ -464,9 +464,12 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_frozen_historical_renderer_preserves_frames_when_current_release_changes(self):
         profile = await self.library.archived_profile("season", 1)
         expected = render_archived_preview(profile, 2850, 2, 0.5)
-        future = current_revision()
-        future["score_version"] = "future"
-        with patch("_orchestra_season_tests.symphony_revision.current_revision", return_value=future):
+        from _orchestra_season_tests.symphony_history import archived_renderer_status
+        # Change the actual release constant rather than replacing a function
+        # imported into several test modules.
+        with patch.dict(current_revision.__globals__, {"SCORE_VERSION": "future"}):
+            self.assertNotEqual(profile["show_revision"], current_revision())
+            self.assertEqual(archived_renderer_status(profile), "historical")
             with patch("_orchestra_season_tests.orchestra_seasons.compile_preview",
                        side_effect=AssertionError("Historical preview used current compiler")), \
                     patch("_orchestra_season_tests.orchestra_seasons.preview_chunk",
