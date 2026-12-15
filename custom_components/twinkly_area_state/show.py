@@ -282,10 +282,8 @@ class Show:
         from .orchestra_live import compile_live
         from .orchestra_seasons import SeasonLibrary
         from .symphony_output import approved_output
-        from .const import DOMAIN
         if "orchestra_seasons" not in self.ctx:
-            entry_id = next((key for key,ctx in self.hass.data.get(DOMAIN,{}).items()
-                             if ctx is self.ctx),None)
+            entry_id = self.ctx.get("entry_id")
             if entry_id is None:
                 raise HomeAssistantError("Area Manager entry unavailable")
             self.ctx["orchestra_seasons"] = SeasonLibrary(self.hass,entry_id,self.ctx)

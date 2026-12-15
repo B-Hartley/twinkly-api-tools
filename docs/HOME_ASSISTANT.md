@@ -1,41 +1,56 @@
-# Twinkly Area Manager for Home Assistant (experimental)
+# Twinkly Area Manager for Home Assistant
 
-Home Assistant custom integration in `custom_components/twinkly_area_state/`.
-Controls Twinkly lights directly and works **without** the built-in Twinkly
-integration. Area Manager owns its controller inventory and device registrations,
-and streams grouped designs directly to each controller over UDP.
+Control local Twinkly lights, schedule movies and brightness, and keep private
+copies of LED layouts. Area Manager creates a light for each verified controller
+and aggregate lights for complete physical groups. It can stream effects to
+individual controllers. The built-in Twinkly integration is optional.
+
+[Download the latest release](https://github.com/B-Hartley/twinkly-api-tools/releases/latest) · [Action reference](ACTIONS.md) · [Bronze checklist](../custom_components/twinkly_area_state/quality_scale.yaml)
+
+## Before you install
+
+- Use an administrator account on a current Home Assistant installation. The v0.4.0 release was tested with Home Assistant 2026.10.4 and 2026.12.2 using simulated devices.
+- Connect RGB or RGBW Twinkly controllers to your network using the Twinkly app. Reserve their addresses in DHCP. Power on every selected controller, including every member of a physical group.
+- Allow Home Assistant to reach controllers over local HTTP (TCP 80) and UDP 7777 for realtime effects. Use trusted networks with private IPv4 addresses in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. Keep controller ports private.
+- The integration checks only the addresses you supply or select. You can use local lights without a cloud account, MQTT broker, speaker or camera. Some optional shows and visitor features expect specific maps, media, entity names and AI or speech services. Review [the action reference](ACTIONS.md) before using them.
 
 ## Install through Home Assistant Marketplace / HACS
 
-1. In Home Assistant, open **Settings → Marketplace** (or HACS, depending on your installation).
-2. Open **Custom repositories** and add `https://github.com/B-Hartley/twinkly-api-tools` as an **Integration**.
-3. Install **Twinkly Area Manager** and restart Home Assistant.
+1. Open **HACS → ⋮ → Custom repositories** in Home Assistant. If you use the Marketplace interface, open **Settings → Marketplace → Custom repositories**.
+2. Add `https://github.com/B-Hartley/twinkly-api-tools` with type **Integration**.
+3. Download **Twinkly Area Manager** and choose the latest release. Restart Home Assistant.
 4. Open **Settings → Devices & services → Add integration → Twinkly Area Manager**.
-5. If Home Assistant already has Twinkly controllers configured, a **multi-select list** of their names and IPs appears. Select the physical controllers to include, or choose **Enter IP addresses manually instead**.
-6. If no known Twinkly controllers are available, or you select manual setup, enter a JSON list, for example:
+5. If the built-in Twinkly integration has controllers, select the ones you want or choose **Enter IP addresses manually instead**. The imported addresses are saved separately from the native entries.
+6. In manual setup, enter **Controller name** and **IPv4 address** for one controller. For several controllers, leave those fields blank and paste a list like this into **Controller list (JSON)**.
 
 ```json
 [
-  {"name":"Office Left","ip":"192.168.21.90"},
-  {"name":"Office Right","ip":"192.168.21.93"}
+  {"name":"Garden","ip":"192.168.1.50"},
+  {"name":"Porch","ip":"192.168.1.51"}
 ]
 ```
 
-Only private IPv4 addresses are accepted. Assign static DHCP leases. The integration does not scan the LAN. Importing controllers from native Twinkly config entries is optional; imported controllers are saved in Area Manager's own configuration during setup, so later operation does not require those native entries.
+7. Submit the form. Each name, address and controller MAC must be unique. Setup reads the controller identity, LED count and pixel format without changing playback. If a check fails, correct the address or restore connectivity and resubmit.
+8. Open the integration and check **Display status** for discovered controllers. All controllers share one Area Manager entry. To add more, go to **Configure → Manage controllers** and edit the complete list. Use **Test connectivity only** to check without saving. Saving verifies the whole list and reloads the entry after changes, so stop any shows first.
 
-Include **every physical controller** in each Twinkly group, including its master. If native entries were already deleted before their controllers were saved in Area Manager, missing inventory cannot be recovered automatically. Existing saved controller addresses and mapping archives remain available; a partial controller list is insufficient to create that group's light entities.
+For a manual install, extract the attached `twinkly-area-manager-0.4.0.zip` from the [v0.4.0 release](https://github.com/B-Hartley/twinkly-api-tools/releases/tag/v0.4.0) into your Home Assistant configuration folder. Check that `custom_components/twinkly_area_state/manifest.json` sits directly under that folder. Restart and follow steps 4–8. The ZIP includes the integration and bundled dashboard code. Standalone CLI scripts, example configurations and external audio are separate.
 
-**This is a custom-repository install**, not a claim of listing in the public Marketplace catalogue. All installed Python files live inside `custom_components/twinkly_area_state/`. Home Assistant runs it on HAOS/Linux; Windows-only DPAPI CLI credentials are **not** imported.
+**Optional cloud login** is under **Configure → Twinkly cloud login**. Enter the email and password for your Twinkly account to enable cloud checks over HTTPS. Home Assistant stores access and refresh tokens privately and discards the password. Select **Forget saved cloud session** to erase the tokens. Windows CLI credentials are separate.
 
 ## Update an existing installation
 
-This repository currently supplies updates from `main`, without tagged releases.
+1. Make a private Home Assistant backup. Stop shows, live effects and network tests.
+2. In HACS, open **Twinkly Area Manager → Redownload** and choose **v0.4.0** or a later stable release. If you previously followed `main`, switch to the tagged release. For a manual install, replace the component directory with the one from the release ZIP.
+3. Restart Home Assistant. Your existing entry, controller list, entity IDs and mapping archives are retained. Review **Display status** after restart. Legacy entries can still import native controllers until you save an explicit list.
+4. If every controller is unreachable, Home Assistant retries automatically. Check power, DHCP addresses and firewall rules. You can still browse saved previews during retry. A persistent identity or list error needs correction in **Configure → Manage controllers**. A previously enabled maintenance lock prevents startup probes and controller edits until you turn it off.
 
-1. Open **Twinkly Area Manager** in HACS and download or redownload the latest `main` version.
-2. Allow Home Assistant to reach the Twinkly controller addresses over **HTTP (TCP 80)** and **UDP 7777**. Disable any temporary HA-to-Twinkly isolation rule before restarting; that rule also blocks Area Manager's controller checks at startup.
-3. Restart Home Assistant to load the updated integration. If you already restarted while the controllers were blocked, reload Area Manager after restoring connectivity.
+## Remove the integration
 
-Area Manager retains its saved configuration and mapping archives across this update. The native Twinkly integration is not required for playback.
+1. Stop shows, scheduled playback and network tests. Turn off **Maintenance mode** so Area Manager can restore native Twinkly entries that it disabled. Check those entries before continuing.
+2. Make a backup if you want to keep your maps, profiles or season history. Remove any Area Manager automations, cards and dashboard resources you added.
+3. Open **Settings → Devices & services → Twinkly Area Manager → ⋮ → Delete** on the entry. This removes its entities and saved cloud tokens. Controller firmware, device mappings and Twinkly cloud groups are unchanged.
+4. Remove the integration in HACS, or remove only the manually installed `custom_components/twinkly_area_state` folder. Restart Home Assistant.
+5. Local map archives, entry-specific history, diagnostics, imported files and soak reports can remain in the configuration directory. Keep backups private. A new entry has a new ID and will not automatically reconnect to entry-specific profiles and seasons.
 
 ## Return a display to automatic brightness
 
@@ -256,13 +271,15 @@ for observing the actual LEDs and speaker.
 
 ## Home Assistant UI / actions
 
-A **Twinkly Area Manager** device contains three buttons, also available as actions in
-Developer Tools → Actions:
+The [action reference](ACTIONS.md) lists all 30 actions, their inputs and effects.
+Five of them also appear as buttons on the **Twinkly Area Manager** device.
 
 | Button | Action | What it does |
 | --- | --- | --- |
+| Capture layout diagnostics | `twinkly_area_state.capture_layout_diagnostics` | Collect private raw layout responses for troubleshooting |
 | Capture groups | `twinkly_area_state.capture_groups` | Save discovered local master/slave grouped 2D coordinates and installed movie/playlist metadata; optional `group_uid` selects one group, omit for all |
 | Capture 3D maps | `twinkly_area_state.capture_3d_maps` | Save original 3D maps only when controllers are truly standalone and currently using 3D |
+| Import 3D map archives | `twinkly_area_state.import_3d_maps` | Import verified CLI map references from the local configuration folder |
 | Verify maps and groups | `twinkly_area_state.verify_archives` | Check the applicable saved layouts against current local controller data |
 
 They operate through the Twinkly **local REST API only**, without modifying light, grouping, cloud or movie settings. The local login/verify handshake uses POST as required by the Twinkly API. Captured mappings and metadata are stored privately in HA's `.storage/twinkly_area_state.states` and belong in your HA backup.
@@ -296,7 +313,7 @@ last discovery, not a continuous connectivity heartbeat.
   path if discovery fails. A changed MAC, incomplete group or conflicting
   inventory requires investigation, not repeated automatic playback attempts.
 
-Automatic startup recovery is deliberately conservative. After a 60-second
+When no controllers respond at startup, Home Assistant handles retries for the whole entry. When at least one valid controller responds, Area Manager loads and handles partial discovery failures. After a 60-second
 startup grace period it may issue one read-only controller status probe per
 minute, rotating between eligible transient failures. A valid response can
 trigger an integration reload, subject to the persisted one-hour reload
@@ -354,11 +371,9 @@ The action never changes any light settings.
 
 ## Branding
 
-A scalable `brand.svg` icon is included in the custom integration directory.
-Home Assistant's core integration-icon registry is managed separately by the
-Home Assistant Brands project; placing an SVG in a HACS integration does not
-automatically replace the generic icon in the Devices & Services integration
-catalogue. A formal brand contribution is needed for automatic display there.
+Since Home Assistant 2026.3, custom integrations can [ship their own brand images](https://github.com/home-assistant/brands#readme). Area Manager includes normal and high-resolution icons in `brand/`. Home Assistant also uses these as fallback logos.
+
+The [Bronze checklist](../custom_components/twinkly_area_state/quality_scale.yaml) is a project self-assessment against the Home Assistant developer rules. This HACS custom integration has no official Home Assistant Core quality-scale rating.
 
 ## Group and Ungroup (companion Windows CLI)
 

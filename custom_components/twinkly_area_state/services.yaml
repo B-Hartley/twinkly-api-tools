@@ -1,3 +1,6 @@
+capture_layout_diagnostics:
+  name: Capture layout diagnostics
+  description: Save private raw controller layout replies and status under /config/twinkly_area_diagnostics. Review files before sharing them.
 capture_groups:
   name: Capture live group(s)
   description: Save local 2D group geometry and uploaded movie metadata. Requires full master/slave group and does not write to lights. Cloud Area is verified only by the separate CLI.
@@ -60,7 +63,7 @@ office_window_plan:
 
 resume_movie:
   name: Resume native movie
-  description: Stop Office virtual streaming and return control to the native Twinkly movie.
+  description: Stop managed streaming on all loaded groups and return each to native movie playback.
 
 import_3d_maps:
   name: Import 3D map archives
@@ -90,8 +93,8 @@ verify_cloud_session:
   description: Read cloud installations, automatically renewing the cached cloud token if needed. Does not change light sets or groups.
 
 rescan_controllers:
-  name: Rescan native Twinkly controllers
-  description: Reload Area Manager to refresh controller inventory and virtual lights. Stops any active show.
+  name: Rescan configured controllers
+  description: Reload the saved controller inventory and rebuild lights. Stops any active show. No LAN scan is performed.
 
 prepare_christmas_show:
   name: Prepare Christmas show

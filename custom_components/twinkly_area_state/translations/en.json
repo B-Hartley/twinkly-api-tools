@@ -1,34 +1,43 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "Twinkly Area Manager",
-        "description": "Use devices already configured by Home Assistant's Twinkly integration (automatically prefilled where available), or enter controller names and private LAN IPs as JSON. Capture and verification are read-only; cloud group changes are performed by the separate guarded CLI.",
-        "data": {
-          "devices_json": "Controller names and IP addresses (JSON)"
-        }
-      },
       "native": {
         "title": "Choose Twinkly controllers",
-        "description": "Choose which physical Twinkly controllers this Area Manager should monitor. These come from the built-in Twinkly integration; no additional network scan is performed.",
+        "description": "Select the controllers to manage. Power them on before continuing. Home Assistant will check their identities on the local network. {controller}",
         "data": {
           "selected_ips": "Controllers to manage",
           "manual_setup": "Enter IP addresses manually instead"
+        },
+        "data_description": {
+          "selected_ips": "Choose every member of a physical group, including its master.",
+          "manual_setup": "Open manual setup to use different controller addresses."
         }
       },
       "manual": {
-        "title": "Enter Twinkly controller IP addresses",
-        "description": "Enter a JSON array of controller names and private LAN IPv4 addresses. Use Home Assistant's native Twinkly integration first if automatic discovery is available.",
+        "title": "Add Twinkly controllers",
+        "description": "For one controller, enter its name and address. For multiple controllers, fill in only the list. Power on all selected controllers before continuing. {controller}",
         "data": {
+          "name": "Controller name",
+          "ip": "IPv4 address",
           "devices_json": "Controller list (JSON)"
+        },
+        "data_description": {
+          "name": "Choose a unique name such as Garden.",
+          "ip": "Use a fixed private address such as 192.168.1.50.",
+          "devices_json": "Enter an array of name and ip pairs, for example [{\"name\":\"Garden\",\"ip\":\"192.168.1.50\"},{\"name\":\"Porch\",\"ip\":\"192.168.1.51\"}]."
         }
       }
     },
     "error": {
-      "invalid_devices": "Provide a nonempty JSON array with unique names and private IPv4 addresses."
+      "invalid_devices": "Enter one name and address or a nonempty JSON list with unique names and private IPv4 addresses.",
+      "cannot_connect": "Could not read the controller shown above. Check its power, address and local HTTP access, then retry.",
+      "invalid_controller": "The device did not report a valid Twinkly MAC, LED count and RGB or RGBW pixel format.",
+      "duplicate_controller": "Two addresses point to the same controller. Keep only one address per physical controller."
     },
     "abort": {
-      "single_instance_allowed": "Already configured"
+      "single_instance_allowed": "Already configured",
+      "already_configured": "Twinkly Area Manager is already configured. Use its settings to update controllers.",
+      "already_in_progress": "Finish the setup already in progress."
     }
   },
   "options": {
@@ -42,11 +51,16 @@
       },
       "controllers": {
         "title": "Manage controllers",
-        "description": "Edit the complete controller list. Test connectivity without saving, or save to make this list authoritative. Confirm removals and IP address changes explicitly. {results}",
+        "description": "Manage the full inventory. Saving checks all controllers and reloads the integration if the inventory changes. {results}",
         "data": {
           "devices_json": "Controller list (JSON)",
           "test_only": "Test connectivity only (do not save)",
           "confirm_removal": "Confirm removing controllers or replacing their IP addresses"
+        },
+        "data_description": {
+          "devices_json": "Use one object per controller, each with a unique name and private IPv4 address.",
+          "test_only": "Check identity and LED count without saving changes.",
+          "confirm_removal": "Required if a saved address is missing from the new list. This can remove lights from your dashboard."
         }
       },
       "cloud": {
@@ -56,13 +70,22 @@
           "username": "Twinkly account email",
           "password": "Twinkly password",
           "forget": "Forget saved cloud session"
+        },
+        "data_description": {
+          "username": "Use the email address for your Twinkly account.",
+          "password": "Used only to request tokens. Home Assistant stores the tokens privately.",
+          "forget": "Delete saved tokens without signing in. Leave the other fields empty."
         }
       }
     },
     "error": {
-      "cloud_auth_failed": "Cloud login failed. Check your credentials and network connection.",
       "invalid_devices": "Enter a nonempty JSON list with unique names and private IPv4 addresses.",
-      "confirm_removal": "One or more configured controller IP addresses would be removed. Tick the confirmation box to proceed."
+      "cannot_connect": "Could not read the controller shown above. Check its power, address and local HTTP access, then retry.",
+      "invalid_controller": "The device did not report a valid Twinkly MAC, LED count and RGB or RGBW pixel format.",
+      "duplicate_controller": "Two addresses point to the same controller. Keep only one address per physical controller.",
+      "cloud_auth_failed": "Cloud login failed. Check your credentials and network connection.",
+      "confirm_removal": "One or more configured controller IP addresses would be removed. Tick the confirmation box to proceed.",
+      "maintenance": "Turn off maintenance mode before testing or changing controllers."
     }
   }
 }

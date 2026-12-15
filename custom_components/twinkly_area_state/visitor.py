@@ -251,7 +251,11 @@ class VisitorColours:
         self.generation = 0
         self.task = None
         self.last_press = float("-inf")
-        self.unsubscribe = async_track_state_change_event(hass, [BUTTON], self.button_event)
+        self.unsubscribe = None
+
+    def start(self):
+        """Subscribe only once all entry resources and platforms are available."""
+        self.unsubscribe = async_track_state_change_event(self.hass, [BUTTON], self.button_event)
 
     def set_enabled(self, enabled):
         self.enabled = enabled

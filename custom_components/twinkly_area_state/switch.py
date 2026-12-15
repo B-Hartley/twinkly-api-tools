@@ -5,7 +5,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .const import DOMAIN
 
 async def async_setup_entry(hass,entry,async_add_entities):
-    ctx = hass.data[DOMAIN][entry.entry_id]
+    ctx = entry.runtime_data
     async_add_entities([MaintenanceSwitch(entry.entry_id, ctx["maintenance"]),
                         VisitorSwitch(entry.entry_id, ctx["visitor"]),
                         VisitorFallbackSwitch(entry.entry_id, ctx["visitor"]),

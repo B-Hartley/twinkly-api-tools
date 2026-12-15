@@ -1,0 +1,31 @@
+# Project self-assessment for this HACS integration, not a Home Assistant Core rating.
+# https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/
+rules:
+  action-setup: done  # async_setup registers services once. Unloaded calls fail validation.
+  appropriate-polling: done  # Local scheduling every 5 s, recovery at most one probe per minute.
+  brands: done  # Custom integrations ship brand/icon.png and icon@2x.png since HA 2026.3.
+  common-modules:
+    status: exempt
+    comment: No shared entity superclass or DataUpdateCoordinator.
+  config-flow: done  # Native selection, manual input, bulk and optional cloud settings.
+  config-flow-test-coverage: done  # tests/ha and a 100 percent branch coverage gate.
+  dependency-transparency:
+    status: exempt
+    comment: No additional runtime packages beyond Home Assistant and the standard library.
+  docs-actions: done  # docs/ACTIONS.md
+  docs-conditions:
+    status: exempt
+    comment: No custom automation conditions.
+  docs-high-level-description: done  # docs/HOME_ASSISTANT.md
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: No custom automation triggers.
+  entity-event-setup: done  # Sensor listeners follow entity lifetime.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done  # ConfigEntry[RuntimeData] in runtime.py
+  test-before-configure: done  # Read-only identity probes with duplicate MAC rejection.
+  test-before-setup: done  # Retry outages, allow partial fleets, honour maintenance isolation.
+  unique-config-entry: done  # One configuration manages the full inventory.

@@ -1,8 +1,8 @@
 {
   "domain": "twinkly_area_state",
   "name": "Twinkly Area Manager",
-  "version": "0.3.104",
-  "documentation": "https://github.com/B-Hartley/twinkly-api-tools",
+  "version": "0.4.0",
+  "documentation": "https://github.com/B-Hartley/twinkly-api-tools/blob/main/docs/HOME_ASSISTANT.md",
   "issue_tracker": "https://github.com/B-Hartley/twinkly-api-tools/issues",
   "codeowners": [
     "@B-Hartley"
@@ -12,6 +12,9 @@
   "requirements": [],
   "integration_type": "service",
   "dependencies": [
-    "http"
-  ]
+    "http",
+    "persistent_notification",
+    "websocket_api"
+  ],
+  "single_config_entry": true
 }

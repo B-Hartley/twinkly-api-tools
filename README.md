@@ -1,5 +1,9 @@
 # Twinkly Area Manager + Home Assistant integration
 
+[Install or upgrade](docs/HOME_ASSISTANT.md) · [Latest release](https://github.com/B-Hartley/twinkly-api-tools/releases/latest) · [All 30 Home Assistant actions](docs/ACTIONS.md) · [Bronze self-assessment](custom_components/twinkly_area_state/quality_scale.yaml)
+
+Twinkly Area Manager controls local Twinkly lights, saves LED maps and schedules displays. It is a community Home Assistant integration available as a HACS custom repository. The separate command-line tools support experimental group operations.
+
 Christmas show controls: [V1 / V2 / V3 and Countdown](docs/CHRISTMAS_SHOW_V3.md)
 provides the separate elf-and-fairy-lights chase, shared programme selection,
 audio-only rehearsal and preparation at the current Sonos volume.
@@ -15,11 +19,9 @@ Experimental tools to capture, verify, group and ungroup Twinkly Area groups, pr
 
 ## Install Home Assistant integration (HACS / Marketplace custom repo)
 
-The existing `custom_components/twinkly_area_state` integration now provides a **Twinkly Area Manager** device with three dashboard buttons:
-
-- **Capture groups**: immutable local group mappings and movie metadata
-- **Capture 3D maps**: original 3D mappings from standalone controllers
-- **Verify maps and groups**: read-only checks against saved references
+The **Twinkly Area Manager** device provides five buttons to capture groups,
+capture original 3D maps, import 3D archives, verify saved references and
+collect private layout diagnostics.
 
 Area Manager controls the lights directly and works without Home Assistant's built-in **Twinkly** integration. Setup can optionally import existing native controller entries and saves them in Area Manager's own inventory, or you can enter controller IPs manually. No MQTT broker required.
 

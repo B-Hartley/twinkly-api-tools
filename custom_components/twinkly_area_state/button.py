@@ -18,7 +18,7 @@ ACTIONS = (
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    actions = hass.data[DOMAIN][entry.entry_id]["actions"]
+    actions = entry.runtime_data["actions"]
     async_add_entities([
         TwinklyAreaButton(entry.entry_id, name, title, icon, actions[name])
         for name, title, icon in ACTIONS
