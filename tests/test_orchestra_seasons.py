@@ -64,10 +64,11 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.library.activate("season", self.geometry, 1)
 
         self.hass = types.SimpleNamespace(
-            data={"twinkly_area_state": {"entry": self.ctx}},
             async_add_executor_job=AsyncMock(side_effect=lambda func, *args: func(*args)))
         self.connection = types.SimpleNamespace(send_result=Mock(), send_error=Mock())
+        self.ctx["entry_id"] = "entry"
         namespace = {
+            "preview_context": lambda hass: self.ctx,
             "DOMAIN": "twinkly_area_state", "SeasonLibrary": SeasonLibrary,
             "render_archived_preview": render_archived_preview,
             "soundtrack_chunk": soundtrack_chunk,

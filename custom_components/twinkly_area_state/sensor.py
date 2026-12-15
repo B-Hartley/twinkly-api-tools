@@ -6,7 +6,7 @@ from .const import DOMAIN
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    ctx = hass.data[DOMAIN][entry.entry_id]
+    ctx = entry.runtime_data
     entities = [ChristmasShowStatus(entry.entry_id, ctx["show"])]
     if "soak" in ctx:
         entities.append(NetworkSoakStatus(entry.entry_id, ctx["soak"]))

@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import aiohttp
 import hashlib
-import ipaddress
 import json
 import logging
 import math
@@ -17,18 +16,22 @@ import re
 from pathlib import Path
 from datetime import datetime, timezone
 
-import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.components.persistent_notification import async_create
 
 from .const import DOMAIN, CONF_DEVICES_JSON, CONF_INVENTORY_EXPLICIT
-from .config_flow import validate_devices, configured_twinkly_devices
-from .inventory import effective_controller_inventory
+from .inventory import configured_twinkly_devices, effective_controller_inventory, validate_devices
 from .parallel import ControllerBatch, communication_error
 from .controller_auth import authenticate_query
+from .runtime import TwinklyConfigEntry, RuntimeData
+from .connectivity import probe_controllers
+from .services import async_setup_services
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(__name__)
 ENDPOINTS = {
@@ -44,7 +47,6 @@ ENDPOINTS = {
     "current_movie": "/xled/v1/movies/current",
 }
 SENSITIVE = {"authentication_token", "challenge", "challenge-response", "password", "token", "secret"}
-STATE_NAME = vol.All(str, vol.Match(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
 MAX_RESPONSE = 8 * 1024 * 1024
 
 
@@ -550,6 +552,7 @@ def _verify_archives(state, archives):
 
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
+    async_setup_services(hass)
     from homeassistant.components import websocket_api
     from .show_preview import websocket_preview, websocket_orchestra_audition, websocket_symphony_preview, websocket_orchestra_seasons, websocket_symphony_preflight
     from .show_preview import websocket_flourish_preview, websocket_orchestra_fixtures
@@ -565,25 +568,45 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Register capture, audit, and explicitly non-destructive restore-plan actions."""
-    devices = validate_devices(entry.data[CONF_DEVICES_JSON])
+async def async_setup_entry(hass: HomeAssistant, entry: TwinklyConfigEntry) -> bool:
+    """Check the configured LAN inventory before setting up platforms."""
+    from .maintenance import Maintenance
+
+    try:
+        saved_devices = validate_devices(entry.data[CONF_DEVICES_JSON])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ConfigEntryError("Invalid controller list. Repair it in integration options.") from exc
     native = configured_twinkly_devices(hass.config_entries.async_entries("twinkly"))
-    devices = effective_controller_inventory(devices, native,
-        explicit=entry.data.get(CONF_INVENTORY_EXPLICIT, False))
-    # Persist migrated inventory before native config entries can be removed.
-    import json
-    saved_devices = validate_devices(entry.data[CONF_DEVICES_JSON])
-    if devices != saved_devices:
-        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_DEVICES_JSON: json.dumps(devices)})
+    devices = effective_controller_inventory(
+        saved_devices, native, explicit=entry.data.get(CONF_INVENTORY_EXPLICIT, False)
+    )
     store = Store(hass, 1, f"{DOMAIN}.states")
     lock = asyncio.Lock()
     session = async_get_clientsession(hass)
     controller_batch = ControllerBatch()
+    ctx: RuntimeData = {
+        "entry_id": entry.entry_id, "devices": devices, "store": store,
+        "lock": lock, "controller_batch": controller_batch, "soak_session": session,
+    }
+    maintenance = ctx["maintenance"] = Maintenance(hass, entry, ctx)
+    await maintenance.load()
+    # A persisted maintenance lock must suppress *all* controller contact.
+    if not maintenance.enabled:
+        probes = await probe_controllers(hass, devices)
+        if not any(probe.valid for probe in probes.values()):
+            if any(probe.error == "cannot_connect" for probe in probes.values()):
+                raise ConfigEntryNotReady("No Twinkly controllers reachable. Check LAN access and power.")
+            raise ConfigEntryError("No supported controller identities. Check addresses in integration options.")
+        ctx["startup_probes"] = probes
+
+    if devices != saved_devices or entry.unique_id is None:
+        hass.config_entries.async_update_entry(
+            entry, unique_id=entry.unique_id or DOMAIN,
+            data={**entry.data, CONF_DEVICES_JSON: json.dumps(devices)},
+        )
 
     def require_idle_capture():
         maintenance.guard()
-        ctx = hass.data[DOMAIN][entry.entry_id]
         show_task = getattr(ctx.get("show"), "task", None)
         if (show_task is not None and not show_task.done()) or any(g.active for g in ctx.get("virtual_groups", [])):
             from homeassistant.exceptions import HomeAssistantError
@@ -604,7 +627,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         finally:
             # Capture establishes fresh device sessions. Old playback tokens
             # may no longer be valid even if the capture failed midway.
-            for group in hass.data[DOMAIN][entry.entry_id].get("virtual_groups", []):
+            for group in ctx.get("virtual_groups", []):
                 group.tokens.clear()
                 group.expiry.clear()
         return [p[0] for p in pairs], [p[1] for p in pairs]
@@ -664,7 +687,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             archives = data.setdefault("_area_manager", {"maps_3d": {}, "groups": {}})
             recapture_reference(archives, records, uid, overwrite, datetime.now(timezone.utc).isoformat())
             await store.async_save(data)
-            ctx = hass.data[DOMAIN][entry.entry_id]
             for group in ctx.get("virtual_groups", []):
                 group.load_maps(data)
             for bush in ctx.get("combined_bushes", []):
@@ -673,7 +695,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 group.notify()
             async_create(hass, f"Captured {len(records)} group(s), with LED layouts and movie "
                          "catalogues, from the local controllers. Cloud Area identity is "
-                         "NOT verified by this HA action. Existing captures were not overwritten.",
+                         "unverified. " + ("Replaced references are backed up." if overwrite else
+                                         "Existing captures were preserved."),
                          title="Twinkly groups captured",
                          notification_id=f"{DOMAIN}_capture_group")
 
@@ -685,7 +708,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise HomeAssistantError("Type REPLACE GROUP REFERENCE to confirm")
         async with lock:
             try:
-                ctx = hass.data[DOMAIN][entry.entry_id]
                 if ctx["show"].task and not ctx["show"].task.done():
                     raise ValueError("Stop the running show first")
                 if any(g.active or g.native_effect for g in ctx.get("virtual_groups", [])):
@@ -728,7 +750,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     raise ValueError("Different 3D reference already saved for " + mac[-4:])
                 saved.setdefault(mac, record)
             await store.async_save(data)
-            ctx = hass.data[DOMAIN][entry.entry_id]
             for group in ctx.get("virtual_groups", []):
                 group.load_maps(data)
             for bush in ctx.get("combined_bushes", []):
@@ -777,7 +798,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                               if mac not in identities and mac in merged and merged[mac] == record]
                 archives["maps_3d"] = merged
                 await store.async_save(data)
-                ctx = hass.data[DOMAIN][entry.entry_id]
                 for group in ctx.get("virtual_groups", []):
                     group.load_maps(data)
                 for bush in ctx.get("combined_bushes", []):
@@ -862,28 +882,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                          title="Twinkly office window test plan",
                          notification_id=f"{DOMAIN}_office")
 
-    hass.services.async_register(DOMAIN, "capture_layout_diagnostics", capture_layout_diagnostics)
-    hass.services.async_register(DOMAIN, "capture_groups", capture_groups,
-                                 schema=vol.Schema({vol.Optional("group_uid"): str,
-                                                    vol.Optional("overwrite", default=False): bool}))
-    hass.services.async_register(DOMAIN, "replace_group_reference", replace_group_reference,
-        schema=vol.Schema({vol.Required("confirmation"): str}))
-    hass.services.async_register(DOMAIN, "capture_3d_maps", capture_3d_maps)
-    hass.services.async_register(DOMAIN, "import_3d_maps", import_3d_maps,
-        schema=vol.Schema({vol.Optional("overwrite", default=False): bool,
-                           vol.Optional("allow_unverified", default=False): bool,
-                           vol.Optional("confirmation", default=""): str}))
-    hass.services.async_register(DOMAIN, "verify_archives", verify_archives)
-    hass.services.async_register(DOMAIN, "save_state", save_state,
-        schema=vol.Schema({vol.Required("name"): STATE_NAME}))
-    hass.services.async_register(DOMAIN, "restore_state", restore_state,
-        schema=vol.Schema({vol.Required("name"): STATE_NAME}))
-    hass.services.async_register(DOMAIN, "office_window_plan", office_plan,
-        schema=vol.Schema({vol.Required("name"): STATE_NAME,
-                           vol.Required("left"): str, vol.Required("right"): str}))
     async def resume_movie(call: ServiceCall):
         maintenance.guard()
-        for group in hass.data[DOMAIN][entry.entry_id].get("virtual_groups", []):
+        for group in ctx.get("virtual_groups", []):
             await group.stop(movie=True)
 
     from .cloud_session import CloudSession
@@ -901,7 +902,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not await hass.config_entries.async_reload(entry.entry_id):
             from homeassistant.exceptions import HomeAssistantError
             raise HomeAssistantError("Twinkly Area Manager reload failed")
-        current = hass.data[DOMAIN][entry.entry_id]["devices"]
+        current = entry.runtime_data["devices"]
         async_create(hass, f"Controller inventory: {len(current)} — " +
                      ", ".join(d["name"] for d in current),
                      title="Twinkly controller rescan",
@@ -915,7 +916,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise HomeAssistantError("Stop or cancel the programme before refreshing movies")
             async with lock:
                 maintenance.guard()
-                groups = hass.data[DOMAIN][entry.entry_id].get("virtual_groups", [])
+                groups = ctx.get("virtual_groups", [])
                 if not groups:
                     raise HomeAssistantError("No discovered Twinkly groups")
                 if any(group.active for group in groups):
@@ -927,24 +928,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     reports.append(f"{len(group.members)} controllers: " + (", ".join(sorted(group.movies)) or "no shared movies"))
                 async_create(hass, "\n\n".join(reports), title="Twinkly movie refresh", notification_id=f"{DOMAIN}_movies")
 
-    hass.services.async_register(DOMAIN, "refresh_movies", refresh_movies)
-    hass.services.async_register(DOMAIN, "rescan_controllers", rescan_controllers)
-    hass.services.async_register(DOMAIN, "verify_cloud_session", verify_cloud_session)
-    hass.services.async_register(DOMAIN, "resume_movie", resume_movie)
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
-        "devices": devices,
-        "cloud": cloud,
-        "lock": lock,
-        "controller_batch": controller_batch,
-        "store": store,
-        "actions": {"capture_layout_diagnostics": capture_layout_diagnostics,
-                    "capture_groups": capture_groups,
-                    "capture_3d_maps": capture_3d_maps,
-                    "import_3d_maps": import_3d_maps,
-                    "verify_archives": verify_archives},
-    }
-    from .show import Show, SHOW_VARIANTS
-    ctx=hass.data[DOMAIN][entry.entry_id]
+    ctx["cloud"] = cloud
+    from .show import Show
     show=Show(hass,ctx)
     ctx["show"]=show
     from .rehearsal_history import RehearsalHistory
@@ -953,17 +938,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if history.reports:
         show.rehearsal_report = dict(history.reports[0])
     from .soak import NetworkSoak
-    ctx["soak_session"] = session
     soak = ctx["soak"] = NetworkSoak(hass, ctx, query)
-    hass.services.async_register(DOMAIN, "start_network_soak", soak.start, schema=vol.Schema({
-        vol.Optional("duration_minutes", default=60): vol.All(vol.Coerce(int), vol.In([15, 30, 60, 120])),
-        vol.Optional("interval_seconds", default=5): vol.All(vol.Coerce(int), vol.Range(min=2, max=60)),
-    }))
-    hass.services.async_register(DOMAIN, "stop_network_soak", soak.stop, schema=vol.Schema({}))
-    from .maintenance import Maintenance
-    maintenance = Maintenance(hass, entry, ctx)
-    ctx["maintenance"] = maintenance
-    await maintenance.load()
     from .visitor import VisitorColours
     visitor = VisitorColours(hass, ctx, Store(hass, 1, f"{DOMAIN}.visitor.{entry.entry_id}"))
     await visitor.load()
@@ -978,48 +953,60 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     recovery = ctx["recovery"] = Recovery(hass, ctx, scheduler,
         Store(hass, 1, f"{DOMAIN}.recovery.{entry.entry_id}"), entry.entry_id, query=query)
     await recovery.load()
-    hass.services.async_register(DOMAIN, "configure_display", scheduler.configure, schema=vol.Schema({vol.Required("entity_id"): str, vol.Required("profile"): dict}))
-    hass.services.async_register(DOMAIN, "clear_brightness_override", scheduler.clear_brightness_override, schema=vol.Schema({vol.Required("entity_id"): str}))
-    hass.services.async_register(DOMAIN, "display_flourish", scheduler.flourish, schema=vol.Schema({vol.Optional("entity_id"): str, vol.Optional("flourish"): str}))
-    hass.services.async_register(DOMAIN, "stop_display_flourish", scheduler.stop_flourish, schema=vol.Schema({vol.Optional("entity_id"): str}))
-    hass.services.async_register(DOMAIN, "match_visitor_colours", visitor.run, schema=vol.Schema({}))
-    hass.services.async_register(DOMAIN, "test_visitor_speaker", visitor.test_speaker, schema=vol.Schema({}))
-    hass.services.async_register(DOMAIN, "visitor_button", visitor.dispatch, schema=vol.Schema({}))
-    show_schema=vol.Schema({
-        # Omitted Start fields must inherit the prepared session, not schema defaults.
-        vol.Optional("variant"): vol.In((*SHOW_VARIANTS, "symphony")),
-        vol.Optional("audio"): bool,
-        vol.Optional("audio_base"): str,
-        vol.Optional("brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
-        vol.Optional("symphony_house"): bool,
-        vol.Optional("symphony_car"): bool,
-        vol.Optional("guest_advance_ms"): vol.All(int, vol.Range(min=0,max=3000)),
-        vol.Optional("farewell_advance_ms"): vol.All(int, vol.Range(min=0,max=3000)),
-        vol.Optional("house_brightness_pct"): vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
-        vol.Optional("volume"): vol.All(vol.Coerce(float),vol.Range(min=0,max=1)),
-        vol.Optional("offset_ms"): vol.All(vol.Coerce(int),vol.Range(min=-2000,max=2000)),
-    })
-    hass.services.async_register(DOMAIN,"prepare_christmas_show",show.prepare,schema=show_schema)
-    hass.services.async_register(DOMAIN,"prepare_countdown",show.prepare_countdown,schema=show_schema)
-    hass.services.async_register(DOMAIN,"start_prepared_show",show.start_prepared,schema=vol.Schema({}))
-    hass.services.async_register(DOMAIN,"start_christmas_show",show.start,schema=show_schema)
-    hass.services.async_register(DOMAIN,"start_countdown",show.start_countdown,schema=show_schema)
-    hass.services.async_register(DOMAIN,"start_countdown_test",show.start_countdown,schema=show_schema)
-    hass.services.async_register(DOMAIN,"stop_countdown_test",show.stop)
-    hass.services.async_register(DOMAIN,"stop_christmas_show",show.stop)
+    ctx["actions"] = {
+        "capture_layout_diagnostics": capture_layout_diagnostics,
+        "capture_groups": capture_groups,
+        "replace_group_reference": replace_group_reference,
+        "capture_3d_maps": capture_3d_maps,
+        "import_3d_maps": import_3d_maps,
+        "verify_archives": verify_archives,
+        "save_state": save_state,
+        "restore_state": restore_state,
+        "office_window_plan": office_plan,
+        "refresh_movies": refresh_movies,
+        "rescan_controllers": rescan_controllers,
+        "verify_cloud_session": verify_cloud_session,
+        "resume_movie": resume_movie,
+        "start_network_soak": soak.start,
+        "stop_network_soak": soak.stop,
+        "configure_display": scheduler.configure,
+        "clear_brightness_override": scheduler.clear_brightness_override,
+        "display_flourish": scheduler.flourish,
+        "stop_display_flourish": scheduler.stop_flourish,
+        "match_visitor_colours": visitor.run,
+        "test_visitor_speaker": visitor.test_speaker,
+        "visitor_button": visitor.dispatch,
+        "prepare_christmas_show": show.prepare,
+        "prepare_countdown": show.prepare_countdown,
+        "start_prepared_show": show.start_prepared,
+        "start_christmas_show": show.start,
+        "start_countdown": show.start_countdown,
+        "start_countdown_test": show.start_countdown,
+        "stop_countdown_test": show.stop,
+        "stop_christmas_show": show.stop,
+    }
+    entry.runtime_data = ctx
     platforms = ["button", "sensor", "switch", "select"]
     if not maintenance.enabled:
         platforms.append("light")
     await hass.config_entries.async_forward_entry_setups(entry, platforms)
     maintenance.light_loaded = not maintenance.enabled
+    visitor.start()
     scheduler.start()
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_remove_entry(hass: HomeAssistant, entry: TwinklyConfigEntry) -> None:
+    """Remove private credentials when the user deletes the entry, keeping maps."""
+    from .cloud_session import CloudSession
+
+    await CloudSession(hass, entry.entry_id).forget()
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: TwinklyConfigEntry) -> bool:
     from .lifecycle import drain_entry, publish_unload_state
 
-    ctx = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    ctx = getattr(entry, "runtime_data", None)
     if ctx is None:
         return True
     if not await drain_entry(ctx):
@@ -1036,11 +1023,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ctx["unload_errors"] = ["Platform unload incomplete"]
         publish_unload_state(ctx)
         return False
-    for service in ("start_network_soak", "stop_network_soak", "save_state", "restore_state", "office_window_plan",
-                    "capture_groups", "replace_group_reference", "capture_3d_maps", "verify_archives",
-                    "capture_layout_diagnostics", "resume_movie", "import_3d_maps", "verify_cloud_session",
-                    "prepare_christmas_show", "prepare_countdown", "start_prepared_show", "start_countdown",
-                    "start_christmas_show", "stop_christmas_show", "start_countdown_test", "stop_countdown_test", "rescan_controllers", "refresh_movies", "match_visitor_colours", "test_visitor_speaker", "visitor_button", "configure_display", "clear_brightness_override", "display_flourish", "stop_display_flourish"):
-        hass.services.async_remove(DOMAIN, service)
-    hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True

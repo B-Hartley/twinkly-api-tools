@@ -12,7 +12,6 @@ package.__path__ = [str(ROOT)]
 sys.modules[PACKAGE] = package
 from _recovery_test.recovery_policy import eligible, reload_blocker, safe_to_reload
 from _recovery_test.recovery import Recovery
-from _recovery_test.const import DOMAIN
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -25,7 +24,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             profile=lambda key:types.SimpleNamespace(enabled=True),
             state=lambda key:self.state, groups=lambda:[("front",self.group)], notify=Mock())
         self.store = types.SimpleNamespace(async_load=AsyncMock(return_value={}), async_save=AsyncMock())
-        self.hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_reload=AsyncMock(return_value=True)), data={})
+        self.hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_reload=AsyncMock(return_value=True), async_get_entry=Mock(return_value=None)))
         self.recovery = Recovery(self.hass,self.ctx,self.scheduler,self.store,"entry")
 
     def check(self, clock=700, wall=10000, last=None):
@@ -160,7 +159,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.show._lifecycle_lock.locked())
             self.assertTrue(self.ctx["recovery_reloading"])
             self.store.async_save.assert_awaited_once_with({"last_attempt":10000,"outcome":"attempted"})
-            self.hass.data={DOMAIN:{"entry":{"recovery":new}}}
+            self.hass.config_entries.async_get_entry.return_value = types.SimpleNamespace(runtime_data={"recovery": new})
             return True
         self.hass.config_entries.async_reload.side_effect=reload
         with patch(PACKAGE+".recovery.monotonic",return_value=700),patch(PACKAGE+".recovery.time",return_value=10000):
@@ -235,7 +234,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         new = Recovery(self.hass, self.ctx, self.scheduler, self.store, "entry")
         self.store.async_save.side_effect = [None, OSError("disk unavailable")]
         async def reload(entry):
-            self.hass.data = {DOMAIN: {"entry": {"recovery": new}}}
+            self.hass.config_entries.async_get_entry.return_value = types.SimpleNamespace(runtime_data={"recovery": new})
             return True
         self.hass.config_entries.async_reload.side_effect = reload
         with patch(PACKAGE+".recovery.monotonic", return_value=700), patch(PACKAGE+".recovery.time", return_value=10000):

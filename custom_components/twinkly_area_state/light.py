@@ -1841,13 +1841,14 @@ class PhysicalGroupLight(LightEntity):
 async def async_setup_entry(hass,entry,async_add_entities):
     from . import query
     from .realtime import basic_group_members
-    ctx=hass.data[DOMAIN][entry.entry_id]
+    ctx=entry.runtime_data
     from .realtime import standalone_member
     from .discovery import (identity_record, read_identity_cache, duplicate_live_ips,
                             select_identities, report, observed_group_uid, group_record,
                             read_group_cache, select_group_records, group_report,
                             COMBINED_BUSHES, resolve_combined_bush)
     from homeassistant.helpers.storage import Store
+    startup_probes = ctx.pop("startup_probes", {})
     selected=list(ctx["devices"])
     session=async_get_clientsession(hass)
     async def read(m,path,**kw):
@@ -1881,7 +1882,15 @@ async def async_setup_entry(hass,entry,async_add_entities):
             ip=m["ip"]
             stage="gestalt"
             try:
-                gestalt=await read(m,"/xled/v1/gestalt")
+                probe = startup_probes.get(ip)
+                if probe is None:
+                    gestalt = await read(m, "/xled/v1/gestalt")
+                elif not probe.valid:
+                    if probe.error == "invalid_controller":
+                        stage = "identity"
+                    raise ValueError(probe.reason)
+                else:
+                    gestalt = probe.gestalt
                 stage="identity"
                 # The standalone helper validates hardware fields without
                 # accepting any claim about actual group membership.

@@ -108,6 +108,7 @@ class PreflightReadinessTests(unittest.IsolatedAsyncioTestCase):
         self.audio = Mock(return_value={"status": "verified", "reason": None})
         namespace = {"DOMAIN": "twinkly_area_state", "HomeAssistantError": RuntimeError,
                      "build_timeline": lambda plan: ([], 240),
+                     "preview_context": lambda hass, **kw: {"show": self.show},
                      "installed_audio_diagnostics": self.audio}
         exec(compile(ast.Module(body=[node], type_ignores=[]),
                      str(source), "exec"), namespace)
@@ -122,7 +123,6 @@ class PreflightReadinessTests(unittest.IsolatedAsyncioTestCase):
                                     task=None, _symphony_plan=AsyncMock(return_value=self.plan))
         self.speaker = SimpleNamespace(state="idle", attributes={})
         self.hass = SimpleNamespace(
-            data={"twinkly_area_state": {"entry": {"show": self.show}}},
             states={"media_player.test": self.speaker},
             config=SimpleNamespace(path=lambda name: "/config/" + name),
             async_add_executor_job=AsyncMock(side_effect=lambda fn, *args: fn(*args)))

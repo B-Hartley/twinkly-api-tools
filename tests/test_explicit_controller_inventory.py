@@ -1,7 +1,5 @@
 """Regression tests for authoritative controller lists and native discovery."""
-import ast
 import importlib.util
-import ipaddress
 import json
 from pathlib import Path
 import types
@@ -12,14 +10,8 @@ spec = importlib.util.spec_from_file_location("inventory_under_test", ROOT / "in
 inventory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inventory)
 
-# Test the pure validators without importing Home Assistant or voluptuous.
-tree = ast.parse((ROOT / "config_flow.py").read_text(encoding="utf-8"))
-functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-             and node.name in ("validate_devices", "configured_twinkly_devices")]
-ns = {"json": json, "ipaddress": ipaddress}
-exec(compile(ast.Module(body=functions, type_ignores=[]), "config_flow.py", "exec"), ns)
-validate = ns["validate_devices"]
-native_devices = ns["configured_twinkly_devices"]
+validate = inventory.validate_devices
+native_devices = inventory.configured_twinkly_devices
 
 
 def device(name, ip):
@@ -31,6 +23,16 @@ class InventoryTests(unittest.TestCase):
         self.a = device("Front", "192.168.1.10")
         self.b = device("Conservatory", "192.168.1.11")
         self.c = device("Office", "192.168.1.12")
+
+    def test_manual_and_native_addresses_must_be_private_lan(self):
+        for ip in ("127.0.0.1", "169.254.1.1", "0.0.0.1", "8.8.8.8", "224.0.0.1",
+                   "255.255.255.255", "192.0.2.1", "fd00::1", "garden.invalid"):
+            with self.subTest(ip=ip):
+                with self.assertRaises(ValueError):
+                    validate(json.dumps([device("Garden", ip)]))
+                self.assertEqual(native_devices([types.SimpleNamespace(data={"host": ip})]), [])
+        for ip in ("10.5.1.1", "172.31.255.5", "192.168.1.1"):
+            self.assertEqual(validate(json.dumps([device("Garden", ip)])), [device("Garden", ip)])
 
     def test_legacy_inventory_still_merges_native_devices(self):
         result = inventory.effective_controller_inventory([self.a], [self.a, self.b])

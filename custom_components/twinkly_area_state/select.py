@@ -7,7 +7,7 @@ from .visitor import DEFAULT_SPEAKER, SPEAKERS, DEFAULT_COOLDOWN, DEFAULT_START,
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    ctx = hass.data[DOMAIN][entry.entry_id]
+    ctx = entry.runtime_data
     visitor = ctx["visitor"]
     times = [f"{h:02d}:{m:02d}" for h in range(24) for m in range(0, 60, 15)]
     async_add_entities([VisitorSpeaker(entry.entry_id, visitor),

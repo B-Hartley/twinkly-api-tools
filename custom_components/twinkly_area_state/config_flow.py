@@ -1,219 +1,258 @@
-"""Initial setup: explicit, private LAN controller list as JSON."""
+"""Configure one Area Manager with an explicit local controller inventory."""
+
+from __future__ import annotations
+
 import json
-import ipaddress
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
+from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, CONF_DEVICES_JSON, CONF_INVENTORY_EXPLICIT
-from .inventory import removed_controller_ips
+from .cloud_session import CloudSession
+from .connectivity import probe_controllers
+from .const import CONF_DEVICES_JSON, CONF_INVENTORY_EXPLICIT, DOMAIN
+from .inventory import (
+    configured_twinkly_devices,
+    removed_controller_ips,
+    validate_devices,
+)
+from .runtime import TwinklyConfigEntry
 
-
-def validate_devices(raw: str) -> list[dict[str, str]]:
-    data = json.loads(raw)
-    if not isinstance(data, list) or not data:
-        raise ValueError("Expected a nonempty JSON list")
-    names = set()
-    ips = set()
-    result = []
-    for row in data:
-        if not isinstance(row, dict):
-            raise ValueError("Each controller must be an object")
-        name, ip = row.get("name"), row.get("ip")
-        if not isinstance(name, str) or not name.strip() or not isinstance(ip, str):
-            raise ValueError("Each controller must have a name and IP")
-        address = ipaddress.ip_address(ip)
-        if address.version != 4 or not address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified:
-            raise ValueError("Only private LAN IPv4 addresses are accepted")
-        name = name.strip()
-        if name.casefold() in names or str(address) in ips:
-            raise ValueError("Names and IP addresses must be unique")
-        names.add(name.casefold())
-        ips.add(str(address))
-        result.append({"name": name, "ip": str(address)})
-    return result
+MULTILINE = selector.TextSelector(selector.TextSelectorConfig(multiline=True))
+BOOLEAN = selector.BooleanSelector()
 
 
-def configured_twinkly_devices(entries):
-    """Reuse HA's native Twinkly discovery/config entries; never scan LAN."""
-    devices = []
+async def _check(
+    hass: HomeAssistant, devices: list[dict[str, str]]
+) -> tuple[str | None, str]:
+    """Reject duplicate identities even if their configured IP addresses differ."""
+    probes = await probe_controllers(hass, devices)
     seen = set()
-    names = set()
-    for entry in entries:
-        data = getattr(entry, "data", {}) or {}
-        ip = data.get("host") or data.get("ip_address") or data.get("ip")
-        if not isinstance(ip, str):
-            continue
-        try:
-            address = ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        if (address.version != 4 or not address.is_private
-                or address.is_loopback or address.is_link_local
-                or address.is_multicast or address.is_unspecified):
-            continue
-        ip = str(address)
-        if ip in seen:
-            continue
-        name = str(getattr(entry, "title", "") or "").strip() or f"Twinkly {ip}"
-        # Even titles that already contain an IP must remain unique.
-        base = name
-        suffix = 1
-        while name.casefold() in names:
-            name = f"{base} {ip}" if suffix == 1 else f"{base} {ip} ({suffix})"
-            suffix += 1
-        devices.append({"name": name, "ip": ip})
-        names.add(name.casefold())
-        seen.add(ip)
-    return devices
+    results = []
+    for device in devices:
+        probe = probes[device["ip"]]
+        if probe.error:
+            return probe.error, device["name"]
+        if probe.mac in seen:
+            return "duplicate_controller", device["name"]
+        seen.add(probe.mac)
+        results.append(f"{device['name']} ({probe.gestalt['number_of_led']} LEDs)")
+    return None, ", ".join(results)
 
 
 class TwinklyAreaStateConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Select existing native Twinkly controllers or configure LAN IPs manually."""
+    """Select native Twinkly controllers or enter private LAN addresses."""
+
     VERSION = 1
 
     @staticmethod
-    def async_get_options_flow(config_entry):
+    @callback
+    def async_get_options_flow(config_entry: TwinklyConfigEntry):
         return TwinklyCloudOptionsFlow()
 
     async def async_step_user(self, user_input=None):
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
-        devices = configured_twinkly_devices(
-            self.hass.config_entries.async_entries("twinkly"))
-        if devices:
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        self._native = configured_twinkly_devices(
+            self.hass.config_entries.async_entries("twinkly")
+        )
+        if self._native:
             return await self.async_step_native(user_input)
         return await self.async_step_manual(user_input)
 
+    def _create(self, devices):
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title="Twinkly Area Manager",
+            data={
+                CONF_DEVICES_JSON: json.dumps(devices),
+                CONF_INVENTORY_EXPLICIT: True,
+            },
+        )
+
     async def async_step_native(self, user_input=None):
-        devices = configured_twinkly_devices(
-            self.hass.config_entries.async_entries("twinkly"))
-        if not devices:
-            return await self.async_step_manual()
         errors = {}
+        detail = ""
+        selected = [d["ip"] for d in self._native]
         if user_input is not None:
-            if user_input.get("manual_setup"):
+            if user_input["manual_setup"]:
                 return await self.async_step_manual()
-            selected = user_input.get("selected_ips", [])
-            if isinstance(selected, list) and selected and all(isinstance(ip, str) for ip in selected):
-                picked = [d for d in devices if d["ip"] in selected]
-                if picked and len(picked) == len(selected) == len(set(selected)):
-                    return self.async_create_entry(
-                        title="Twinkly Area Manager",
-                        data={CONF_DEVICES_JSON: json.dumps(picked), CONF_INVENTORY_EXPLICIT: True})
-            errors["base"] = "invalid_devices"
-        options = [{"label": d["name"] + " (" + d["ip"] + ")",
-                    "value": d["ip"]} for d in devices]
+            selected = user_input["selected_ips"]
+            picked = [d for d in self._native if d["ip"] in selected]
+            if not picked or len(picked) != len(selected):
+                errors["base"] = "invalid_devices"
+            else:
+                error, detail = await _check(self.hass, picked)
+                if not error:
+                    return self._create(picked)
+                errors["base"] = error
+        options = [
+            {"label": f"{d['name']} ({d['ip']})", "value": d["ip"]}
+            for d in self._native
+        ]
         return self.async_show_form(
             step_id="native",
-            data_schema=vol.Schema({
-                vol.Required("selected_ips", default=[d["ip"] for d in devices]):
-                    selector.SelectSelector(selector.SelectSelectorConfig(
-                        options=options, multiple=True,
-                        mode=selector.SelectSelectorMode.LIST)),
-                vol.Optional("manual_setup", default=False): bool,
-            }),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "selected_ips", default=selected
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options,
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    ),
+                    vol.Optional("manual_setup", default=False): BOOLEAN,
+                }
+            ),
+            description_placeholders={"controller": detail},
             errors=errors,
         )
 
     async def async_step_manual(self, user_input=None):
         errors = {}
+        detail = ""
         if user_input is not None:
             try:
-                devices = validate_devices(user_input[CONF_DEVICES_JSON])
-            except (ValueError, TypeError, KeyError):
+                raw = user_input.get(CONF_DEVICES_JSON)
+                if raw and (user_input.get("name") or user_input.get("ip")):
+                    raise ValueError
+                devices = validate_devices(raw or json.dumps([user_input]))
+            except (TypeError, ValueError):
                 errors["base"] = "invalid_devices"
             else:
-                return self.async_create_entry(
-                    title="Twinkly Area Manager",
-                    data={CONF_DEVICES_JSON: json.dumps(devices), CONF_INVENTORY_EXPLICIT: True})
-        example = '[{"name":"Office Left","ip":"192.168.21.90"},{"name":"Office Right","ip":"192.168.21.93"}]'
+                error, detail = await _check(self.hass, devices)
+                if not error:
+                    return self._create(devices)
+                errors["base"] = error
+        schema = vol.Schema(
+            {
+                vol.Optional("name"): selector.TextSelector(),
+                vol.Optional("ip"): selector.TextSelector(),
+                vol.Optional(CONF_DEVICES_JSON): MULTILINE,
+            }
+        )
         return self.async_show_form(
             step_id="manual",
-            data_schema=vol.Schema({
-                vol.Required(CONF_DEVICES_JSON, default=example): str,
-            }),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            description_placeholders={"controller": detail},
             errors=errors,
         )
 
 
 class TwinklyCloudOptionsFlow(config_entries.OptionsFlow):
-    """Optional cloud authentication without storing the account password."""
-    async def async_step_init(self,user_input=None):
-        return self.async_show_menu(step_id="init", menu_options=["controllers","cloud"])
+    """Edit the inventory or manage the independent, optional cloud session."""
 
-    async def async_step_controllers(self,user_input=None):
-        from homeassistant.helpers.aiohttp_client import async_get_clientsession
-        from . import query
-        from .parallel import ControllerBatch
-        errors={}
-        raw=self.config_entry.data[CONF_DEVICES_JSON]
+    async def async_step_init(self, user_input=None):
+        return self.async_show_menu(
+            step_id="init", menu_options=["controllers", "cloud"]
+        )
+
+    async def async_step_controllers(self, user_input=None):
+        entry = self.config_entry
+        errors = {}
+        detail = ""
+        raw = entry.data.get(CONF_DEVICES_JSON, "")
+        try:
+            current = validate_devices(raw)
+            raw = json.dumps(current, indent=2)
+        except (ValueError, TypeError):
+            current = []
+            raw = ""
         if user_input is not None:
-            raw=user_input.get(CONF_DEVICES_JSON,"")
+            raw = user_input[CONF_DEVICES_JSON]
             try:
-                devices=validate_devices(raw)
-            except (ValueError,TypeError,KeyError):
-                errors["base"]="invalid_devices"
+                devices = validate_devices(raw)
+            except (ValueError, TypeError):
+                errors["base"] = "invalid_devices"
             else:
-                if user_input.get("test_only"):
-                    session=async_get_clientsession(self.hass)
-                    async def check(device):
-                        try:
-                            result=await query(session,device["ip"],"/xled/v1/gestalt")
-                            if result["ok"]:
-                                return f'{device["name"]}: {result["data"].get("number_of_led","?")} LEDs'
-                        except Exception:
-                            pass
-                        return f'{device["name"]}: unreachable'
-                    results=await ControllerBatch().run(devices,check,
-                        failed_result=lambda result: result.endswith(': unreachable'))
-                    return self.async_show_form(step_id="controllers",data_schema=self.controller_schema(raw),
-                        description_placeholders={"results":"; ".join(results)})
-                current = validate_devices(self.config_entry.data[CONF_DEVICES_JSON])
-                if removed_controller_ips(current, devices) and not user_input.get("confirm_removal"):
+                # The lock also applies to options opened while the entry is unloaded.
+                maintenance = getattr(entry, "runtime_data", {}).get("maintenance")
+                if maintenance is None:
+                    saved = await Store(
+                        self.hass, 1, f"{DOMAIN}.maintenance.{entry.entry_id}"
+                    ).async_load()
+                    locked = (saved or {}).get("enabled")
+                else:
+                    locked = maintenance.enabled
+                if locked:
+                    errors["base"] = "maintenance"
+                elif (
+                    not user_input["test_only"]
+                    and removed_controller_ips(current, devices)
+                    and not user_input["confirm_removal"]
+                ):
                     errors["base"] = "confirm_removal"
                 else:
-                    self.hass.config_entries.async_update_entry(self.config_entry,data={
-                        **self.config_entry.data, CONF_DEVICES_JSON: json.dumps(devices),
-                        CONF_INVENTORY_EXPLICIT: True})
-                    if current != devices:
-                        self.hass.async_create_task(self.hass.config_entries.async_reload(self.config_entry.entry_id))
-                    return self.async_create_entry(title="",data=dict(self.config_entry.options))
-        return self.async_show_form(step_id="controllers",data_schema=self.controller_schema(raw),
-            errors=errors,description_placeholders={"results":""})
+                    error, detail = await _check(self.hass, devices)
+                    if error:
+                        errors["base"] = error
+                    elif not user_input["test_only"]:
+                        changed = self.hass.config_entries.async_update_entry(
+                            entry,
+                            data={
+                                **entry.data,
+                                CONF_DEVICES_JSON: json.dumps(devices),
+                                CONF_INVENTORY_EXPLICIT: True,
+                            },
+                        )
+                        if changed:
+                            self.hass.config_entries.async_schedule_reload(
+                                entry.entry_id
+                            )
+                        return self.async_create_entry(
+                            title="", data=dict(entry.options)
+                        )
+        return self.async_show_form(
+            step_id="controllers",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_DEVICES_JSON, default=raw): MULTILINE,
+                    vol.Optional("test_only", default=False): BOOLEAN,
+                    vol.Optional("confirm_removal", default=False): BOOLEAN,
+                }
+            ),
+            errors=errors,
+            description_placeholders={"results": detail},
+        )
 
-    @staticmethod
-    def controller_schema(raw):
-        try:
-            raw=json.dumps(json.loads(raw),indent=2)
-        except (ValueError,TypeError):
-            pass
-        return vol.Schema({
-            vol.Required(CONF_DEVICES_JSON,default=raw):selector.TextSelector(
-                selector.TextSelectorConfig(multiline=True)),
-            vol.Optional("test_only",default=False):bool,
-            vol.Optional("confirm_removal",default=False):bool,
-        })
-
-    async def async_step_cloud(self,user_input=None):
-        from .cloud_session import CloudSession
-        from homeassistant.exceptions import HomeAssistantError
-        cloud=self.hass.data.get(DOMAIN,{}).get(self.config_entry.entry_id,{}).get("cloud") or CloudSession(self.hass,self.config_entry.entry_id)
-        errors={}
+    async def async_step_cloud(self, user_input=None):
+        errors = {}
         if user_input is not None:
+            entry = self.config_entry
+            cloud = getattr(entry, "runtime_data", {}).get("cloud") or CloudSession(
+                self.hass, entry.entry_id
+            )
             try:
-                if user_input.get("forget"):
+                if user_input["forget"]:
                     await cloud.forget()
                 else:
                     if not user_input.get("username") or not user_input.get("password"):
                         raise HomeAssistantError("Both email and password are required")
-                    await cloud.login(user_input["username"],user_input["password"])
-                return self.async_create_entry(title="",data=dict(self.config_entry.options))
-            except (HomeAssistantError,KeyError):
-                errors["base"]="cloud_auth_failed"
-        return self.async_show_form(step_id="cloud",data_schema=vol.Schema({
-            vol.Optional("username"):str,
-            vol.Optional("password"):selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
-            vol.Optional("forget",default=False):bool,
-        }),errors=errors)
+                    await cloud.login(user_input["username"], user_input["password"])
+                return self.async_create_entry(title="", data=dict(entry.options))
+            except HomeAssistantError:
+                errors["base"] = "cloud_auth_failed"
+        return self.async_show_form(
+            step_id="cloud",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("username"): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.EMAIL
+                        )
+                    ),
+                    vol.Optional("password"): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.PASSWORD
+                        )
+                    ),
+                    vol.Optional("forget", default=False): BOOLEAN,
+                }
+            ),
+            errors=errors,
+        )

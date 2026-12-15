@@ -8,6 +8,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 
 from .const import DOMAIN
+from .runtime import preview_context
 from .show import SHOW_VARIANTS, build_timeline
 from .preview_archive import archive_preview, archived_instrument_fixtures, GROUP_KEY
 
@@ -160,12 +161,10 @@ def offline_preview_data(archive, required):
 })
 @websocket_api.async_response
 async def websocket_preview(hass, connection, msg):
-    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
-               if isinstance(ctx, dict) and "store" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
-    ctx = entries[0]
     try:
         plan = await hass.async_add_executor_job(load_preview_plan, msg["variant"])
         archive = await ctx["store"].async_load() or {}
@@ -199,13 +198,11 @@ async def available_instrument_fixtures(hass, ctx, archive):
 })
 @websocket_api.async_response
 async def websocket_orchestra_fixtures(hass, connection, msg):
-    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
-               if isinstance(ctx, dict) and "store" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
     try:
-        ctx = entries[0]
         archive = await ctx["store"].async_load() or {}
         fixtures = await available_instrument_fixtures(hass, ctx, archive)
         connection.send_result(msg["id"], {"fixtures": [
@@ -227,12 +224,10 @@ async def websocket_orchestra_fixtures(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_orchestra_audition(hass, connection, msg):
     from .orchestra_preview import audition
-    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
-               if isinstance(ctx, dict) and "store" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
-    ctx = entries[0]
     try:
         archive = await ctx["store"].async_load() or {}
         fixtures = await available_instrument_fixtures(hass, ctx, archive)
@@ -261,12 +256,10 @@ async def websocket_orchestra_audition(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_symphony_preview(hass, connection, msg):
     from .symphony_preview import preview_chunk
-    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
-               if isinstance(ctx, dict) and "store" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
-    ctx = entries[0]
     try:
         archive = await ctx["store"].async_load() or {}
         required = await hass.async_add_executor_job(preview_targets)
@@ -299,12 +292,11 @@ async def websocket_orchestra_seasons(hass, connection, msg):
     from homeassistant.exceptions import HomeAssistantError
     from .orchestra_seasons import SeasonLibrary, render_archived_preview
     from .symphony_history import soundtrack_chunk
-    entries = [(key,ctx) for key,ctx in hass.data.get(DOMAIN, {}).items()
-               if isinstance(ctx, dict) and "store" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
-    key,ctx = entries[0]
+    key = ctx["entry_id"]
     if "orchestra_seasons" not in ctx:
         ctx["orchestra_seasons"] = SeasonLibrary(hass,key,ctx)
     library = ctx["orchestra_seasons"]
@@ -377,12 +369,11 @@ async def websocket_orchestra_seasons(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_symphony_preflight(hass, connection, msg):
     from homeassistant.exceptions import HomeAssistantError
-    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
-               if isinstance(ctx, dict) and "show" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass, allow_offline=False)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
-    show = entries[0]["show"]
+    show = ctx["show"]
     try:
         async with show._lifecycle_lock:
             show.guard()
@@ -462,12 +453,10 @@ async def websocket_symphony_preflight(hass, connection, msg):
 async def websocket_flourish_preview(hass, connection, msg):
     from types import SimpleNamespace
     from .flourish_preview import preview_chunk, preview_house_frames
-    entries = [ctx for ctx in hass.data.get(DOMAIN, {}).values()
-               if isinstance(ctx, dict) and "display_scheduler" in ctx]
-    if len(entries) != 1:
+    ctx = preview_context(hass, allow_offline=False)
+    if ctx is None:
         connection.send_error(msg["id"], "not_available", "Exactly one Area Manager installation is required")
         return
-    ctx = entries[0]
     try:
         group = dict(ctx["display_scheduler"].groups()).get(msg["entity_id"])
         if group is None:

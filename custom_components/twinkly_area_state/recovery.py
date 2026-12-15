@@ -3,7 +3,6 @@ import asyncio
 import logging
 from math import ceil, isfinite
 from time import time, monotonic
-from .const import DOMAIN
 from .recovery_policy import (
     eligible, discovery_candidates, reload_blocker, transport_failure_threshold_met,
     DISCOVERY_PROBE_INTERVAL, RELOAD_COOLDOWN,
@@ -145,7 +144,8 @@ class Recovery:
     def publish(self):
         # A successful reload replaces the recovery instance. Its persisted
         # pre-reload stamp remains valid even if the final outcome write fails.
-        current = self.hass.data.get(DOMAIN, {}).get(self.entry_id, {})
+        entry = self.hass.config_entries.async_get_entry(self.entry_id)
+        current = getattr(entry, "runtime_data", {})
         recovery = current.get("recovery", self)
         recovery.last_attempt = self.last_attempt
         recovery.outcome = self.outcome
