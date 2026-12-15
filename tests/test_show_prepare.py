@@ -188,6 +188,62 @@ class PrepareTests(unittest.IsolatedAsyncioTestCase):
         self.lights.finish.assert_awaited_once_with(keep_movie=True)
         self.assertEqual(self.states[SPEAKER].attributes["volume_level"], .27)
 
+    def symphony(self):
+        output = dict(audio=True, brightness_pct=2, volume=0.05, offset_ms=0, symphony_house=False)
+        current = dict(plan(), variant="symphony", _season_identity=("season", 1, "maps", "wire"),
+                       _show_revision={"score_version": "1"}, _physical_groups=(1,),
+                       _output_profile=output)
+        self.show._symphony_plan = AsyncMock(side_effect=lambda **kw: copy.deepcopy(current))
+        self.show._verify_symphony_audio = AsyncMock()
+        return current
+
+    async def test_reviewed_output_is_checked_before_any_side_effect(self):
+        self.symphony()
+        for action in (self.show.prepare, self.show.start):
+            for change in (dict(volume=.12), dict(brightness_pct=4), dict(audio=False),
+                           dict(offset_ms=50), dict(symphony_house=True, house_brightness_pct=10)):
+                with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "Season requires"):
+                    await action(self.call(variant="symphony", audio_base=BASE, **change))
+        self.assertFalse(self.calls)
+        self.lights.prepare.assert_not_awaited()
+        self.show._verify_symphony_audio.assert_not_awaited()
+
+    async def test_ready_symphony_revalidates_installed_audio_before_go(self):
+        self.symphony()
+        await self.prepare(variant="symphony")
+        self.assertEqual(self.show._verify_symphony_audio.await_count, 2)
+        self.show._verify_symphony_audio.side_effect = RuntimeError("Soundtrack changed")
+        with self.assertRaisesRegex(RuntimeError, "Soundtrack changed"):
+            await self.show.start_prepared(self.call())
+        self.assertNotIn("media_play", self.actions())
+        self.assertIn("media_stop", self.actions())
+        self.assertEqual(self.states[SPEAKER].attributes["volume_level"], .27)
+        self.lights.stop.assert_awaited_once()
+        self.assertEqual(self.show.status, "error")
+        self.assertIsNone(self.show.prepared)
+
+    async def test_ready_symphony_rejects_changed_profile_and_releases_session(self):
+        current = self.symphony()
+        await self.prepare(variant="symphony")
+        current["_output_profile"]["brightness_pct"] = 4
+        with self.assertRaisesRegex(RuntimeError, "output"):
+            await self.show.start_prepared(self.call())
+        self.assertNotIn("media_play", self.actions())
+        self.assertIsNone(self.show.prepared)
+        self.lights.stop.assert_awaited_once()
+
+    async def test_locked_symphony_will_not_resume_at_a_changed_speaker_volume(self):
+        self.symphony()
+        await self.prepare(variant="symphony")
+        self.states[SPEAKER].attributes["volume_level"] = .4
+        with self.assertRaisesRegex(RuntimeError, "volume changed"):
+            await self.show.start_prepared(self.call())
+        await self.tick_watch()
+        self.assertNotIn("media_play", self.actions())
+        self.assertIn("media_stop", self.actions())
+        self.assertEqual(self.states[SPEAKER].attributes["volume_level"], .4)
+        self.assertIsNone(self.show.prepared)
+
     async def test_house_variant_can_start_without_repeating_variant_or_options(self):
         await self.prepare(variant="house_chase", house_brightness_pct=100)
         self.assertEqual(self.show.prepared["variant"], "house_chase")

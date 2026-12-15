@@ -283,7 +283,9 @@ async def websocket_symphony_preview(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/orchestra_seasons",
-    vol.Required("action"): vol.In(("list","save","review","activate","assess","archive","preview")),
+    vol.Required("action"): vol.In(("list","save","review","activate","assess","archive","preview","soundtrack")),
+    vol.Optional("offset"): vol.All(int, vol.Range(min=0)),
+    vol.Optional("output_profile"): dict,
     vol.Optional("name"): str,
     vol.Optional("roles"): dict,
     vol.Optional("revision"): vol.Any(None,vol.All(int,vol.Range(min=1))),
@@ -296,6 +298,7 @@ async def websocket_symphony_preview(hass, connection, msg):
 async def websocket_orchestra_seasons(hass, connection, msg):
     from homeassistant.exceptions import HomeAssistantError
     from .orchestra_seasons import SeasonLibrary, render_archived_preview
+    from .symphony_history import soundtrack_chunk
     entries = [(key,ctx) for key,ctx in hass.data.get(DOMAIN, {}).items()
                if isinstance(ctx, dict) and "store" in ctx]
     if len(entries) != 1:
@@ -309,13 +312,16 @@ async def websocket_orchestra_seasons(hass, connection, msg):
         action=msg["action"]
         if action=="list":
             result=await library.list()
-        elif action=="preview":
+        elif action in ("preview", "soundtrack"):
             # Archived simulation never depends on live discovery or devices.
             name, revision = msg["name"], msg["revision"]
             profile = await library.archived_profile(name, revision)
-            result = await hass.async_add_executor_job(
-                render_archived_preview, profile, msg["start_frame"],
-                msg.get("count", 15), msg.get("brightness", 0.5))
+            if action == "soundtrack":
+                result = await hass.async_add_executor_job(soundtrack_chunk, profile, msg["offset"])
+            else:
+                result = await hass.async_add_executor_job(
+                    render_archived_preview, profile, msg["start_frame"],
+                    msg.get("count", 15), msg.get("brightness", 0.5))
             result.update(season_name=name, season_revision=revision)
         else:
             show=ctx.get("show")
@@ -350,9 +356,10 @@ async def websocket_orchestra_seasons(hass, connection, msg):
                     if geometry is None:
                         geometry=await hass.async_add_executor_job(offline_preview_data,archive,required)
                     if action=="save":
-                        result=await library.save(name,msg["roles"],geometry,msg.get("revision"))
+                        result=await library.save(name,msg["roles"],geometry,msg.get("revision"),
+                                                  msg.get("output_profile"))
                     elif action=="review":
-                        result=await library.review(name,geometry,msg["revision"])
+                        result=await library.review(name,geometry,msg["revision"],msg.get("output_profile"))
                     else:
                         result=await library.activate(name,geometry,msg["revision"])
         connection.send_result(msg["id"],result)
@@ -407,11 +414,15 @@ async def websocket_symphony_preflight(hass, connection, msg):
                 installed_audio_diagnostics, hass.config.path("www"), msg.get("audio_base", ""))
         score = plan["_prepared_orchestra"]
         season_name, season_revision, *_ = plan["_season_identity"]
+        output = plan.get("_output_profile")
+        eligible = not include_car and (output is None or output["symphony_house"] == include_house)
         connection.send_result(msg["id"], {
             "mapping_valid": True,
             "live_released": False,
-            "silent_rehearsal_available": not include_car,
-            "audible_rehearsal_available": (not include_car and speaker_ready
+            "output_profile": output,
+            "score_version": plan.get("_show_revision", {}).get("score_version"),
+            "silent_rehearsal_available": eligible and (output is None or not output["audio"]),
+            "audible_rehearsal_available": (eligible and (output is None or output["audio"]) and speaker_ready
                                             and plan["soundtrack"]["available"]
                                             and audio_install["status"] == "verified"),
             "active_season": season_name,

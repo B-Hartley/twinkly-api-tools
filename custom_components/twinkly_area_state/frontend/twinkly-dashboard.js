@@ -70,6 +70,7 @@
          !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
       if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
       this.houseTimeline=data.house_timeline;
+      this.roleBindings=data.role_bindings;
       this.points=data.points;this.acts=data.acts;this.countdown=data.countdown_markers;this.fidelity=data.fidelity;this.leaves=data.leaves;
       const names=new Set();let total=0;
       for(const leaf of data.leaves){
@@ -119,11 +120,49 @@
       this.left=new SymphonyFrameAdapter(hass,{},brightness,first);
       this.right=new SymphonyFrameAdapter(hass,{},brightness,second);
       this.generation=0;
-      this.fidelity="Synchronized saved seasonal geometry; current score";
+      this.fidelity="Synchronized saved seasonal geometry; house cues from primary";
     }
     clear(){
       this.generation++;
       this.left.clear();this.right.clear();
+      this.changes=null;
+    }
+    static compare(left,right){
+      if(!left.roleBindings||!right.roleBindings)return null;
+      const assignments=side=>{
+        const leaves=new Map();
+        let offset=0;
+        for(const {key,count} of side.leaves){
+          leaves.set(key,side.points.slice(offset,offset+count));
+          offset+=count;
+        }
+        const roles=new Map();
+        for(const [role,{fixture,leaves:parts}] of Object.entries(side.roleBindings)){
+          if(!parts.length||parts.some(key=>!leaves.has(key)))throw Error("Missing saved fixture map");
+          roles.set(role,{fixture,parts,points:parts.flatMap(key=>leaves.get(key))});
+        }
+        return roles;
+      };
+      const a=assignments(left),b=assignments(right),changes=[];
+      const same=([x,y],point)=>x===point[0]&&y===point[1];
+      for(const role of new Set([...a.keys(),...b.keys()])){
+        const first=a.get(role),second=b.get(role),reasons=[];
+        if(!first||!second)reasons.push(first?"unassigned in comparison":"new assignment in comparison");
+        else{
+          if(first.fixture!==second.fixture)reasons.push("fixture changed");
+          if(first.parts.length!==second.parts.length||first.parts.some((key,i)=>key!==second.parts[i]))
+            reasons.push("membership or part order changed");
+          if(first.points.length!==second.points.length)reasons.push("LED count changed");
+          else if(!first.points.every((point,i)=>same(point,second.points[i])))
+            reasons.push(first.points.every((point,i)=>same(point,second.points[second.points.length-i-1]))
+              ?"coordinate order reversed":"coordinates or order changed");
+        }
+        if(reasons.length){
+          const label=item=>item?item.fixture+" ("+item.points.length+" LEDs)":"unassigned";
+          changes.push(role.replaceAll("_"," ")+": "+label(first)+" → "+label(second)+" · "+reasons.join(", "));
+        }
+      }
+      return changes;
     }
     async prime(seconds){
       await Promise.all([this.left.prime(seconds),this.right.prime(seconds)]);
@@ -150,6 +189,9 @@
                    ...this.right.leaves.map(leaf=>({...leaf,key:"right:"+leaf.key}))];
       this.acts=this.left.acts;this.countdown=this.left.countdown;
       this.houseTimeline=this.left.houseTimeline;
+      this.changes??=SymphonyComparisonAdapter.compare(this.left,this.right);
+      this.fidelity="Primary: "+(this.left.fidelity||"not reported")+" · Comparison: "+
+        (this.right.fidelity||"not reported")+" · House cues from primary";
       return this.combine(left,right);
     }
   }
@@ -968,12 +1010,13 @@ class SymphonyPreviewCard extends HTMLElement {
   setConfig(config){this.config=config||{};}
   set hass(hass){this._hass=hass;if(!this.shadowRoot)this.build();}
   getCardSize(){return 9;}
-  disconnectedCallback(){this.pause();if(this.audioUrl){URL.revokeObjectURL(this.audioUrl);this.audioUrl=null;this.$("soundtrack").removeAttribute("src");}}
+  disconnectedCallback(){this.pause();if(this.audioUrl)this.setAudio(null);}
   build(){
     const root=this.attachShadow({mode:"open"});
     root.innerHTML=`<ha-card header="The Great Christmas Symphony — draft rehearsal">
     <style>
-    .body{padding:16px;display:grid;gap:12px}.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.roles[hidden]{display:none}
+    .body{padding:16px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}[hidden]{display:none!important}
+    details{border:1px solid var(--divider-color);border-radius:8px;padding:10px}summary{cursor:pointer}details .roles{margin-top:10px}label{min-width:0}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}
     label{display:grid;gap:3px}select,button,input{font:inherit;min-width:0;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);padding:6px;border-radius:5px}
     canvas{width:100%;height:auto;background:#080c13;border-radius:8px}.comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.comparison[hidden]{display:none}.comparison-view[hidden]{display:none}
     @media(max-width:600px){.comparison{grid-template-columns:1fr}}.row{display:flex;gap:8px;flex-wrap:wrap}.muted{font-size:13px;color:var(--secondary-text-color)}
@@ -985,17 +1028,54 @@ class SymphonyPreviewCard extends HTMLElement {
     <div class="muted">List profiles to see retained revisions. Revision fields apply only to preview and comparison; editing always uses the latest draft. To keep an active season running, copy it under a new name before editing.</div>
     <div class="row"><label>Compare with saved season<input id="compareSeason" placeholder="Christmas_2026"></label><label>Comparison revision (optional)<input id="compareRevision" type="number" min="1" step="1" placeholder="Latest"></label><button id="compareProfiles">Compare saved maps</button></div>
     <div id="previewSource" class="muted">Preview source: current maps and assignments</div>
+    <details id="mapChanges" hidden><summary id="changeCount">Map comparison</summary>
+      <p id="changeList" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+      <div class="muted">Primary → comparison. Check physical orientation separately, even when the saved coordinates match.</div>
+    </details>
     <div id="seasonAssessment" class="muted" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
     <div class="roles" id="roles"></div>
+    <details id="outputEditor">
+      <summary>Rehearsal settings for this draft</summary>
+      <p class="muted">Lock the exact settings used by Prepare and Start. Leave unlocked to choose settings at each rehearsal. The car and full power remain disabled.</p>
+      <label><span><input id="lockOutput" type="checkbox"> Lock settings when saving a draft</span></label>
+      <div class="roles" id="outputFields" hidden>
+        <label>Twinkly brightness (%)<input id="outputLevel" type="number" min="1" max="10" value="2"></label>
+        <label><span><input id="outputHouse" type="checkbox"> Include house lights</span></label>
+        <label id="houseLevelField" hidden>House brightness (%)<input id="houseLevel" type="number" min="1" max="25" value="10"></label>
+        <label><span><input id="outputAudio" type="checkbox"> Include soundtrack</span></label>
+        <label id="volumeField" hidden>Speaker volume (%)<input id="outputVolume" type="number" min="0" max="100" value="5"></label>
+        <label id="offsetField" hidden>Lighting offset (ms)<input id="outputOffset" type="number" min="-2000" max="2000" value="0"></label>
+      </div>
+    </details>
+    <div id="outputSummary" class="muted"></div>
     <div class="row"><button id="load">Load current maps</button><button id="save">Save assignments</button><button id="forget">Clear saved assignments</button><button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button></div>
-    <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio><label>Brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
+    <div class="row"><button id="bundledAudio" hidden>Load saved version’s soundtrack</button><button id="clearAudio" hidden>Use silent preview</button></div>
+    <label><span>Soundtrack (optional local audio file)</span><input id="audioFile" type="file" accept="audio/*"></label><audio id="soundtrack" preload="auto"></audio>
+    <div id="audioSource" role="status" class="muted">Silent preview</div>
+    <div class="row">
+      <label>Preview brightness (%)<input id="brightness" type="number" min="0" max="100" value="50"></label>
+      <label>House preview (%)<input id="housePreviewLevel" type="number" min="0" max="100" value="100"></label>
+      <button id="matchLevels" hidden>Use saved lighting levels</button>
+    </div>
+    <div id="status" class="muted" role="status"></div>
+    <label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
+    <div class="row">
+      <button id="backFrame">Previous frame</button><button id="nextFrame">Next frame</button>
+      <label>Speed<select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option></select></label>
+      <label>Jump to scene<select id="acts"></select></label>
+    </div>
+    <div class="row">
+      <label><span><input type="checkbox" id="loop"> Repeat range</span></label>
+      <label>From (s)<input id="loopStart" type="number" min="0" max="239" value="185"></label>
+      <label>Until (s)<input id="loopEnd" type="number" min="1" max="240" value="190"></label>
+    </div>
+    <div id="scene"></div>
     <div id="previewCanvases" class="comparison" style="grid-template-columns:1fr">
       <div><div id="primaryCaption" class="muted">Mapped Symphony LEDs</div><canvas width="900" height="480" aria-label="Mapped Symphony LEDs"></canvas></div>
       <div id="comparisonView" class="comparison-view" hidden><div id="comparisonCaption" class="muted"></div><canvas id="comparisonCanvas" width="900" height="480" aria-label="Comparison season LEDs"></canvas></div>
     </div>
-    <div class="row"><label><span><input id="houseEnabled" type="checkbox" checked> Simulate house lights</span></label><label><span><input id="guestEnabled" type="checkbox"> Simulate Jyggy</span></label></div><div id="doorPreview" aria-label="Layered front door preview" style="display:grid;gap:6px"><div class="muted">Front door glazing · kitchen behind hall · approximate visible glow</div><div style="position:relative;height:100px;border:5px solid #444;border-radius:4px;background:#10131a;overflow:hidden"><div id="kitchenGlow" style="position:absolute;inset:0"></div><div id="hallGlow" style="position:absolute;inset:0"></div><div style="position:absolute;inset:0;display:grid;place-items:center;color:white;text-shadow:0 1px 3px black">Front door glazing</div></div><div id="doorExterior" class="muted"></div></div><div id="housePreview" class="roles" aria-label="Simulated house and car lights"></div><label>Timeline<input id="seek" type="range" min="0" max="3599" value="0"></label>
-    <label>Jump to scene<select id="acts"></select></label>
-    <div id="scene"></div><div id="status" class="muted" role="status"></div>
+    <div class="row"><label><span><input id="houseEnabled" type="checkbox" checked> Simulate house lights</span></label><label><span><input id="guestEnabled" type="checkbox"> Simulate Jyggy</span></label></div><div id="doorPreview" aria-label="Layered front door preview" style="display:grid;gap:6px"><div class="muted">Front door glazing · kitchen behind hall · approximate visible glow</div><div style="position:relative;height:100px;border:5px solid #444;border-radius:4px;background:#10131a;overflow:hidden"><div id="kitchenGlow" style="position:absolute;inset:0"></div><div id="hallGlow" style="position:absolute;inset:0"></div><div style="position:absolute;inset:0;display:grid;place-items:center;color:white;text-shadow:0 1px 3px black">Front door glazing</div></div><div id="doorExterior" class="muted"></div></div><div id="housePreview" class="roles" aria-label="Simulated house and car lights"></div>
+
     </div></ha-card>`;
     this.$=id=>root.getElementById(id);
     this.selects={};this.generation=0;this.position=0;this.cache=new Map();
@@ -1005,8 +1085,15 @@ class SymphonyPreviewCard extends HTMLElement {
       const select=document.createElement("select");select.add(new Option("Unassigned",""));
       select.onchange=()=>this.reset();label.append(select);this.$("roles").append(label);this.selects[role]=select;
     }
-    this.$("audioFile").onchange=()=>{this.reset();const audio=this.$("soundtrack");if(this.audioUrl)URL.revokeObjectURL(this.audioUrl);const file=this.$("audioFile").files[0];this.audioUrl=file?URL.createObjectURL(file):null;if(this.audioUrl)audio.src=this.audioUrl;else audio.removeAttribute("src");audio.load();};
-    this.$("soundtrack").onended=()=>this.finish(this.$("soundtrack").currentTime);
+    for(const id of ["lockOutput","outputHouse","outputAudio"])this.$(id).onchange=()=>this.updateOutputFields();
+    this.$("audioFile").onchange=()=>{this.reset();this.setAudio(this.$("audioFile").files[0]);};
+    this.$("bundledAudio").onclick=()=>this.loadBundledAudio();
+    this.$("clearAudio").onclick=()=>{this.reset();this.setAudio(null);};
+    this.$("soundtrack").onended=()=>{
+      const time=this.$("soundtrack").currentTime;
+      if(this.running&&this.repeat&&time>=239.85)this.restartRange();
+      else this.finish(time);
+    };
     this.$("houseEnabled").onchange=()=>this.drawHouse(this.position/15);
     this.$("guestEnabled").onchange=()=>this.drawHouse(this.position/15);
     this.drawHouse(0);
@@ -1021,12 +1108,118 @@ class SymphonyPreviewCard extends HTMLElement {
     this.$("pause").onclick=()=>this.pause();
     this.$("stop").onclick=()=>this.reset();
     this.$("brightness").onchange=()=>this.reset();
+    this.$("housePreviewLevel").onchange=()=>this.drawHouse(this.position/15);
+    this.$("matchLevels").onclick=()=>{
+      const output=this.selectedOutput;
+      if(!output)return;
+      this.$("brightness").value=output.brightness_pct;
+      this.$("houseEnabled").checked=output.symphony_house;
+      this.$("housePreviewLevel").value=output.house_brightness_pct??100;
+      this.$("guestEnabled").checked=false;
+      this.seek(this.position);
+    };
     this.$("seek").oninput=()=>this.seek(Number(this.$("seek").value));
+    this.$("backFrame").onclick=()=>this.seek(Math.max(0,this.position-1));
+    this.$("nextFrame").onclick=()=>this.seek(Math.min(3599,this.position+1));
+    for(const id of ["loop","loopStart","loopEnd","speed"])this.$(id).onchange=()=>{
+      const resume=this.running;
+      this.pause(true);
+      if(resume)this.play();
+    };
     this.$("acts").onchange=()=>this.seek(Math.floor(Number(this.$("acts").value)*15/1000));
     this.load();
   }
   status(s){this.$("status").textContent=s;}
-  pause(){this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;this.adapter?.clear();this.adapter=null;this.cache.clear();cancelAnimationFrame(this.raf);}
+  setAudio(blob,release=false){
+    const audio=this.$("soundtrack");
+    if(this.audioUrl)URL.revokeObjectURL(this.audioUrl);
+    if(!blob||release)this.$("audioFile").value="";
+    this.audioUrl=blob?URL.createObjectURL(blob):null;
+    this.releaseAudio=release;
+    if(blob)audio.src=this.audioUrl;
+    else audio.removeAttribute("src");
+    audio.load();
+    this.$("clearAudio").hidden=!blob;
+    this.$("audioSource").textContent=release?"Verified soundtrack for "+this.archivePreview.name+" revision "+this.archivePreview.revision+
+      (this.comparisonPreview?" · primary season supplies the clock":""):
+      blob?"Local file · release checksum unverified":"Silent preview";
+  }
+  async loadBundledAudio(){
+    const archive=this.archivePreview,expected=this.audioManifest;
+    if(!archive||!expected||this.profileBusy||this.audioBusy)return;
+    this.reset();
+    this.setAudio(null);
+    const generation=this.generation,button=this.$("bundledAudio");
+    this.audioBusy=button.disabled=true;
+    try{
+      if(!Number.isSafeInteger(expected.bytes)||expected.bytes<1||expected.bytes>16*1024*1024||
+         !/^[a-f0-9]{64}$/.test(expected.sha256))throw Error("Invalid release soundtrack metadata");
+      const chunks=[];
+      for(let offset=0;offset<expected.bytes;){
+        this.$("audioSource").textContent="Loading soundtrack · "+Math.floor(offset*100/expected.bytes)+"%";
+        const part=await this._hass.callWS({type:"twinkly_area_state/orchestra_seasons",
+          action:"soundtrack",name:archive.name,revision:archive.revision,offset});
+        if(this.generation!==generation||archive!==this.archivePreview)return;
+        if(part.season_name!==archive.name||part.season_revision!==archive.revision||
+           part.sha256!==expected.sha256||part.bytes!==expected.bytes||part.offset!==offset)
+          throw Error("Soundtrack does not match the selected revision");
+        const bytes=Uint8Array.from(atob(part.data),c=>c.charCodeAt(0));
+        if(bytes.length!==Math.min(384*1024,expected.bytes-offset))throw Error("Incomplete soundtrack chunk");
+        chunks.push(bytes);offset+=bytes.length;
+      }
+      this.setAudio(new Blob(chunks,{type:"audio/mpeg"}),true);
+    }catch(e){
+      if(generation===this.generation)this.$("audioSource").textContent="Silent preview · "+(e.message||String(e));
+    }finally{
+      this.audioBusy=button.disabled=false;
+      if(generation!==this.generation&&!this.audioUrl)this.$("audioSource").textContent="Silent preview";
+    }
+  }
+  updateOutputFields(){
+    this.$("outputFields").hidden=!this.$("lockOutput").checked;
+    this.$("houseLevelField").hidden=!this.$("outputHouse").checked;
+    this.$("offsetField").hidden=this.$("volumeField").hidden=!this.$("outputAudio").checked;
+  }
+  readOutput(){
+    if(!this.$("lockOutput")?.checked)return null;
+    const number=id=>{
+      const field=this.$(id);
+      if(!field.value||!field.checkValidity())throw Error("Check the rehearsal settings and permitted ranges");
+      return Number(field.value);
+    };
+    const output={brightness_pct:number("outputLevel"),audio:this.$("outputAudio").checked,
+      symphony_house:this.$("outputHouse").checked};
+    if(output.symphony_house)output.house_brightness_pct=number("houseLevel");
+    if(output.audio){output.volume=number("outputVolume")/100;output.offset_ms=number("outputOffset");}
+    return output;
+  }
+  describeOutput(p){
+    return p?"Twinkly "+p.brightness_pct+"% · "+(p.symphony_house?"house "+p.house_brightness_pct+"%":"house off")+
+      " · "+(p.audio?"soundtrack at "+Math.round(p.volume*100)+"% volume, offset "+p.offset_ms+" ms":"silent"):
+      "Flexible settings within rehearsal limits";
+  }
+  showOutput(profile,edit=false){
+    const panel=this.$("outputSummary"),p=profile?.output_profile;
+    this.selectedOutput=p;
+    if(this.$("matchLevels"))this.$("matchLevels").hidden=!p;
+    if(!panel)return;
+    panel.textContent=profile?(profile.reviewed?"Reviewed":"Draft")+" · "+
+      (profile.show_revision?.score_version||"Unpinned score")+" · "+this.describeOutput(p):"";
+    if(!edit)return;
+    this.$("lockOutput").checked=!!p;
+    this.$("outputLevel").value=p?.brightness_pct??2;
+    this.$("outputHouse").checked=!!p?.symphony_house;
+    this.$("houseLevel").value=p?.house_brightness_pct??10;
+    this.$("outputAudio").checked=!!p?.audio;
+    this.$("outputVolume").value=p?.audio?Math.round(p.volume*100):5;
+    this.$("outputOffset").value=p?.offset_ms??0;
+    this.updateOutputFields();
+  }
+  pause(keepAdapter=false){
+    this.$("soundtrack")?.pause();this.running=false;this.loading=false;this.generation++;
+    if(!keepAdapter){this.adapter?.clear();this.adapter=null;}
+    this.cache.clear();cancelAnimationFrame(this.raf);
+  }
   clearCanvases(){
     const main=this.shadowRoot.querySelector("canvas"),second=this.$("comparisonCanvas");
     for(const canvas of [main,second])if(canvas)canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);
@@ -1067,7 +1260,14 @@ class SymphonyPreviewCard extends HTMLElement {
     }catch(e){this.status("Preflight failed: "+(e.message||String(e)));}
     finally{this.profileBusy=false;}
   }
-  setArchiveMode(archive,comparison=null){
+  setArchiveMode(archive,comparison=null,profile=null){
+    if(this.releaseAudio)this.setAudio(null);
+    this.audioManifest=archive&&profile?.bundled_audio?profile.show_revision?.soundtrack:null;
+    if(this.$("bundledAudio"))this.$("bundledAudio").hidden=!this.audioManifest;
+    if(this.$("outputEditor"))this.$("outputEditor").hidden=!!archive;
+    if(this.$("mapChanges"))this.$("mapChanges").hidden=true;
+    if(this.$("acts"))this.$("acts").replaceChildren();
+    this.showOutput(profile);
     this.archivePreview=archive;
     this.comparisonPreview=comparison;
     this.comparisonSplit=null;
@@ -1100,7 +1300,8 @@ class SymphonyPreviewCard extends HTMLElement {
       report.name+" · revision "+report.revision+(report.active?" · active":" · inactive"),
       names[report.status]||"Assessment incomplete",
       "Geometry: "+comparison(report.geometry_matches)+" · Physical binding: "+comparison(report.physical_matches),
-      ...(report.revision_status?["Show revision: "+(report.revision_status==="current"?"matches pinned release":report.revision_status==="unpinned"?"unpinned; save and review a new draft":"changed; matching release required")]:[]),
+      ...(report.revision_status?["Show revision: "+(report.revision_status==="current"?"matches pinned release":report.revision_status==="unpinned"?"unpinned; save and review a new draft":"changed; new draft required for live use")]:[]),
+      ...(report.preview_status==="historical"?["Archived preview: matching historical renderer available"]:report.preview_status==="unavailable"?["Archived preview: no matching bundled renderer"]:[]),
       ...(Number.isFinite(report.mapped_leds)?["Unique mapped LEDs: "+report.mapped_leds]:[]),
       ...(report.message?[report.message]:[]),
       ...(report.roles||[]).map(r=>r.role.replaceAll("_"," ")+": "+(r.fixture||"unassigned")+
@@ -1135,13 +1336,15 @@ class SymphonyPreviewCard extends HTMLElement {
         (this.$("previewRevision")?.value?.trim()||"")===previewRevision;
       this.$("seasonAssessment").textContent="";
       const data=await this._hass.callWS({type,action:"list"});
-      const existing=data.profiles[name];
+      const existing=Object.hasOwn(data.profiles,name)?data.profiles[name]:null;
       if(action==="list"){
+        const releaseLabel=p=>p.preview_status==="historical"?", historical renderer available":
+          p.revision_status==="changed"?", show changed":p.revision_status==="unpinned"?", show unpinned":"";
         const retained=Object.entries(data.history||{}).flatMap(([key,items])=>items.map(p=>
           key+" rev "+p.revision+" ("+(p.reviewed?"reviewed":"draft")+
           (p.archive_available?", maps archived":", no saved maps")+
-          (p.revision_status==="changed"?", show changed":p.revision_status==="unpinned"?", show unpinned":"")+")"));
-        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+(p.revision_status==="unpinned"?", show unpinned":p.revision_status==="changed"?", show changed":"")+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none")+(retained.length?" · Earlier revisions: "+retained.join(", "):""));return;
+          releaseLabel(p)+")"));
+        this.status((Object.entries(data.profiles).map(([key,p])=>key+" (rev "+p.revision+", "+(p.reviewed?"reviewed":"draft")+(p.archive_available?", maps archived":"")+releaseLabel(p)+")").join(", ")||"No saved profiles")+" · Active: "+(data.active||"none")+(retained.length?" · Earlier revisions: "+retained.join(", "):""));return;
       }
       if(!name)throw Error("Enter a season profile name");
       if(action==="archive"){
@@ -1158,19 +1361,23 @@ class SymphonyPreviewCard extends HTMLElement {
           throw Error("Select two different saved seasons or revisions");
         if(!selected?.archive_available||!other?.archive_available)
           throw Error("Archive both saved seasons before comparing");
+        if(selected.preview_status==="unavailable"||other.preview_status==="unavailable")
+          throw Error("A selected revision has no matching bundled renderer");
         if(!previewSelectionUnchanged()||this.$("compareSeason").value.trim()!==compareName||
           (this.$("compareRevision")?.value?.trim()||"")!==compareRevision)return;
         this.reset();
-        this.setArchiveMode({name,revision:selected.revision},{name:compareName,revision:other.revision});
+        this.setArchiveMode({name,revision:selected.revision},{name:compareName,revision:other.revision},selected);
+        if(this.$("outputSummary"))this.$("outputSummary").textContent+=" · Comparison — "+this.describeOutput(other.output_profile);
         this.status("Saved revisions selected. Play or seek to compare both on the same timeline.");
         return;
       }
       if(action==="preview"){
         const selected=this.archiveSelection(data,name,previewRevision);
         if(!selected?.archive_available)throw Error("Archive the matching saved maps before previewing");
+        if(selected.preview_status==="unavailable")throw Error("No matching bundled renderer for this revision");
         if(!previewSelectionUnchanged())return;
         this.reset();
-        this.setArchiveMode({name,revision:selected.revision});
+        this.setArchiveMode({name,revision:selected.revision},null,selected);
         this.status("Saved maps selected. Press Play or seek to rehearse; no physical output.");
         return;
       }
@@ -1187,6 +1394,7 @@ class SymphonyPreviewCard extends HTMLElement {
         if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; load again");
         this.reset();
         this.setArchiveMode(null);
+        this.showOutput(existing,true);
         const missing=[];
         for(const role of roles){
           const value=existing.roles[role]||"";
@@ -1203,18 +1411,31 @@ class SymphonyPreviewCard extends HTMLElement {
         throw Error("Load current profile first to avoid overwriting a newer revision");
       const bindings={};
       for(const role of roles)if(this.selects[role].value)bindings[role]=this.selects[role].value;
+      const output=this.readOutput();
       if(action!=="save"){
         if(!existing)throw Error("Save a draft first");
         if(roles.some(role=>(bindings[role]||"")!==(existing.roles[role]||"")))
           throw Error("Save changed assignments before review or activation");
-        if(!window.confirm(action==="review"?"Confirm you have checked the saved map, orientation and fixture assignments.":"Activate this reviewed profile for future orchestral playback?"))return;
+        const saved=existing.output_profile||null;
+        if(!!output!==!!saved||output&&([...Object.keys(output),...Object.keys(saved)].some(k=>output[k]!==saved[k])))
+          throw Error("Save changed rehearsal settings as a new draft before review or activation");
+        if(existing.revision_status==="changed"||existing.revision_status==="unpinned")
+          throw Error("Save a new draft with the current release before review or activation");
+        const release=existing.show_revision;
+        const details=name+" revision "+existing.revision+" · "+(release?.score_version||"")+"\n"+
+          (release?.soundtrack?.sha256?"Soundtrack SHA-256 "+release.soundtrack.sha256+"\n":"")+
+          this.describeOutput(output)+"\n";
+        if(!window.confirm(details+(action==="review"?"Confirm you have reviewed this release, the map, orientation, assignments and rehearsal settings.":"Activate this reviewed profile for future orchestral playback?")))return;
       }
       if(this.$("season").value.trim()!==name)throw Error("Profile selection changed; try again");
       if(action==="save"&&data.active===name&&!window.confirm("Saving this active season will deactivate it until it is reviewed and activated again. Its previous revision will be retained for preview. Use a new name to keep the working season active. Continue?"))return;
       if(action==="save"&&data.active!==name&&existing?.archive_available&&!window.confirm("Saving creates a new draft; the previous revision will be retained for preview only. Continue?"))return;
       const msg={type,action,name,revision:existing?.revision??null};
       if(action==="save")msg.roles=bindings;
+      if(output&&(action==="save"||action==="review"))msg.output_profile=output;
       const result=await this._hass.callWS(msg);
+      if(this.$("season").value.trim()!==name){this.status("Updated "+name+". Load your selected profile to continue.");return;}
+      this.showOutput(result);
       this.loadedProfile={name,revision:result.revision};
       this.status(name+" revision "+result.revision+" · "+(action==="activate"?"active":result.reviewed?"reviewed":"draft"));
     }catch(e){this.status(e.message||String(e));}
@@ -1278,6 +1499,11 @@ class SymphonyPreviewCard extends HTMLElement {
     this.houseTimeline=adapter.houseTimeline;
     this.points=adapter.points;this.acts=adapter.acts||[];this.countdown=adapter.countdown||[];
     this.comparisonSplit=adapter.split??null;
+    if(this.comparisonPreview&&adapter.changes&&this.$("mapChanges")?.hidden){
+      this.$("mapChanges").hidden=false;
+      this.$("changeCount").textContent="Changed role assignments or maps · "+adapter.changes.length;
+      this.$("changeList").textContent=adapter.changes.join("\n")||"All saved assignments and ordered coordinates match.";
+    }
     this.cacheFrame(index,frame,adapter);
     if(!this.$("acts").options.length)for(const [at,name] of this.acts)this.$("acts").add(new Option(name,at));
     const count=this.comparisonSplit===null?this.points.length+" LEDs":
@@ -1292,6 +1518,11 @@ class SymphonyPreviewCard extends HTMLElement {
     const host=this.$("housePreview");
     if(!host)return;
     const scene=globalThis.SymphonyFrameAdapter.houseScene(this.houseTimeline||[],seconds);
+    const level=Math.max(0,Math.min(100,Number(this.$("housePreviewLevel")?.value??100)));
+    for(const key of Object.keys(scene))if(scene[key]){
+      scene[key][3]=Math.round(scene[key][3]*level/100);
+      if(!scene[key][3])scene[key]=null;
+    }
     const house=this.$("houseEnabled").checked;
     const guest=this.$("guestEnabled").checked;
     const flash=guest&&guestFlashes.some(at=>seconds>=at&&seconds<at+0.35);
@@ -1347,35 +1578,61 @@ class SymphonyPreviewCard extends HTMLElement {
     const t=index*1000/15;
     this.drawHouse(t/1000);
     const act=[...this.acts].reverse().find(([at])=>at<=t);
+    if(act)this.$("acts").value=String(act[0]);
     const digit=this.countdown.find(([at])=>at<=t&&t<at+1000);
-    this.$("scene").textContent=(t/1000).toFixed(1)+" s · "+(act?.[1]||"")+(digit?" · Countdown: "+digit[1]:"");
+    this.$("scene").textContent=(t/1000).toFixed(2)+" s · Frame "+index+" · "+(act?.[1]||"")+(digit?" · Countdown: "+digit[1]:"");
     this.$("seek").value=index;
   }
   async seek(index){
     if(this.profileBusy)return;
-    this.pause();const generation=this.generation;
+    this.pause(true);this.position=index;const generation=this.generation;
     try{await this.fetchFrame(index,generation);if(generation===this.generation){this.position=index;if(this.audioUrl)this.$("soundtrack").currentTime=index/15;this.draw(index);}}
     catch(e){if(generation===this.generation)this.status(e.message||String(e));}
   }
+  range(){
+    if(!this.$("loop")?.checked)return null;
+    const start=this.$("loopStart").valueAsNumber,end=this.$("loopEnd").valueAsNumber;
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end>240||start>=end)
+      throw Error("Choose a repeat range in whole seconds from 0 to 240, with the end after the start.");
+    return {start:start*15,end:end*15};
+  }
+  restartRange(){
+    this.pause(true);
+    this.position=this.repeat.start;
+    return this.play();
+  }
   async play(){
-    if(this.running||this.loading||this.profileBusy)return;
-    if(this.position>=3599)this.position=0;
+    if(this.running||this.loading||this.profileBusy||this.audioBusy)return;
     const generation=this.generation;this.loading=true;
     try{
+      this.repeat=this.range();
+      this.rate=Number(this.$("speed")?.value||1);
+      if(this.repeat){
+        if(this.position<this.repeat.start||this.position>=this.repeat.end)this.position=this.repeat.start;
+      }else if(this.position>=3599)this.position=0;
       await this.getAdapter().prime(this.position/15);
       if(generation!==this.generation)return;
       await this.fetchFrame(this.position,generation);
       if(generation!==this.generation)return;
-      if(this.audioUrl){const audio=this.$("soundtrack");if(!Number.isFinite(audio.duration)||Math.abs(audio.duration-240)>0.15)throw Error("Select the complete four-minute Symphony soundtrack");audio.currentTime=this.position/15;await audio.play();if(generation!==this.generation){audio.pause();return;}}
-      this.running=true;this.epoch=performance.now()-this.position*1000/15;
+      if(this.audioUrl){
+        const audio=this.$("soundtrack");
+        if(!Number.isFinite(audio.duration)||Math.abs(audio.duration-240)>0.15)
+          throw Error("Select the complete four-minute Symphony soundtrack");
+        audio.playbackRate=this.rate;
+        audio.currentTime=this.position/15;
+        await audio.play();
+        if(generation!==this.generation)return;
+      }
+      this.running=true;this.epoch=performance.now()-this.position*1000/(15*this.rate);
       this.tick(generation);
     }catch(e){if(generation===this.generation)this.status(e.message||String(e));}
     finally{if(generation===this.generation)this.loading=false;}
   }
   async tick(generation){
     if(!this.running||generation!==this.generation)return;
-    const playhead=()=>Math.floor((this.audioUrl?this.$("soundtrack").currentTime:(performance.now()-this.epoch)/1000)*15+1e-9);
+    const playhead=()=>Math.floor((this.audioUrl?this.$("soundtrack").currentTime:(performance.now()-this.epoch)*(this.rate||1)/1000)*15+1e-9);
     let i=playhead();
+    if(this.repeat&&i>=this.repeat.end)return this.restartRange();
     if(i>=3600){this.finish();return;}
     this.drawHouse(i/15);
     try{
@@ -1383,6 +1640,7 @@ class SymphonyPreviewCard extends HTMLElement {
         await this.fetchFrame(i,generation);
         if(!this.running||generation!==this.generation)return;
         const now=playhead();
+        if(this.repeat&&now>=this.repeat.end)return this.restartRange();
         if(now>=3600){this.finish();return;}
         // Render the current buffered frame when loading spans several audio frames.
         // If it is not buffered yet, show completed work and catch up next tick.
@@ -1443,6 +1701,8 @@ class SymphonyReadinessCard extends HTMLElement {
     const n = v => Number.isFinite(v) ? String(v) : "Not reported";
     const lines = r ? [
       "Outcome: " + (r.outcome || "Unknown") + " · " + date(r.ended_at || r.started_at),
+      ...(r.season ? [r.season+" · revision "+r.season_revision+" · "+(r.score_version||"Unknown score")+
+        (r.output_profile?" · locked settings":" · flexible settings")] : []),
       (r.audio ? "Audible" : "Silent") + " · Twinkly " + n(r.brightness_pct) + "% · House " + (r.house_enabled ? "included" : "not included"),
       "Frames transmitted: " + n(r.frames_sent) + " / " + n(r.expected_frames),
       "Frames skipped between transmissions: " + n(r.frames_skipped) + (r.frame_counts_partial ? " (partial run)" : ""),
@@ -1479,6 +1739,13 @@ class SymphonyReadinessCard extends HTMLElement {
       const rooms = Object.entries(r.house_rooms || {});
       const warnings = Array.isArray(r.house_warnings) ? r.house_warnings : [];
       const skipped = Array.isArray(r.optional_skipped) ? r.optional_skipped : [];
+      const output = r.output_profile;
+      const settings = output ? [
+        "Reviewed settings required for Prepare",
+        "Twinkly "+output.brightness_pct+"% · "+(output.symphony_house?"house "+output.house_brightness_pct+"%":"house off")+
+        " · "+(output.audio?"speaker volume "+Math.round(output.volume*100)+"% · offset "+output.offset_ms+" ms":"silent"),
+        ...(house!==output.symphony_house ? ["Match the reviewed house selection and check again."] : [])
+      ] : [];
       const installed = r.installed_audio;
       const audioCheck = installed?.status === "verified" ? "Verified local MP3 size and checksum"
         : installed?.status === "invalid" ? "NOT READY — "+(installed.reason || "Installed soundtrack invalid")
@@ -1492,9 +1759,11 @@ class SymphonyReadinessCard extends HTMLElement {
       result.textContent = [
         "Checked: " + new Date().toLocaleString(),
         "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — full power and car not released"),
-        "Silent rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
+        "Silent rehearsal: " + (r.silent_rehearsal_available === true ? "Available at "+(output?output.brightness_pct:"1–"+r.silent_rehearsal_max_brightness_pct)+"% brightness" : "Not available with these options"),
         "Season mapping: " + status(r.mapping_valid),
         "Active season: " + (r.active_season || "Not reported") + (r.season_revision != null ? " · revision "+r.season_revision : ""),
+        ...(r.score_version ? ["Release: "+r.score_version] : []),
+        ...settings,
         "Controllers: " + (r.controllers ?? "Unknown") + " · LEDs: " + (r.leds ?? "Unknown") + " · Groups: " + (r.groups ?? "Unknown"),
         "Audible rehearsal: " + audible,
         "Installed soundtrack: " + audioCheck,

@@ -42,6 +42,8 @@ class SymphonyReadinessCard extends HTMLElement {
     const n = v => Number.isFinite(v) ? String(v) : "Not reported";
     const lines = r ? [
       "Outcome: " + (r.outcome || "Unknown") + " · " + date(r.ended_at || r.started_at),
+      ...(r.season ? [r.season+" · revision "+r.season_revision+" · "+(r.score_version||"Unknown score")+
+        (r.output_profile?" · locked settings":" · flexible settings")] : []),
       (r.audio ? "Audible" : "Silent") + " · Twinkly " + n(r.brightness_pct) + "% · House " + (r.house_enabled ? "included" : "not included"),
       "Frames transmitted: " + n(r.frames_sent) + " / " + n(r.expected_frames),
       "Frames skipped between transmissions: " + n(r.frames_skipped) + (r.frame_counts_partial ? " (partial run)" : ""),
@@ -78,6 +80,13 @@ class SymphonyReadinessCard extends HTMLElement {
       const rooms = Object.entries(r.house_rooms || {});
       const warnings = Array.isArray(r.house_warnings) ? r.house_warnings : [];
       const skipped = Array.isArray(r.optional_skipped) ? r.optional_skipped : [];
+      const output = r.output_profile;
+      const settings = output ? [
+        "Reviewed settings required for Prepare",
+        "Twinkly "+output.brightness_pct+"% · "+(output.symphony_house?"house "+output.house_brightness_pct+"%":"house off")+
+        " · "+(output.audio?"speaker volume "+Math.round(output.volume*100)+"% · offset "+output.offset_ms+" ms":"silent"),
+        ...(house!==output.symphony_house ? ["Match the reviewed house selection and check again."] : [])
+      ] : [];
       const installed = r.installed_audio;
       const audioCheck = installed?.status === "verified" ? "Verified local MP3 size and checksum"
         : installed?.status === "invalid" ? "NOT READY — "+(installed.reason || "Installed soundtrack invalid")
@@ -91,9 +100,11 @@ class SymphonyReadinessCard extends HTMLElement {
       result.textContent = [
         "Checked: " + new Date().toLocaleString(),
         "Full live release: " + (r.live_released === true ? "Enabled by server (not a rehearsal certificate)" : "BLOCKED — full power and car not released"),
-        "Silent rehearsal: " + (r.silent_rehearsal_available === true ? "Available at 1–"+r.silent_rehearsal_max_brightness_pct+"% brightness" : "Not available with these options"),
+        "Silent rehearsal: " + (r.silent_rehearsal_available === true ? "Available at "+(output?output.brightness_pct:"1–"+r.silent_rehearsal_max_brightness_pct)+"% brightness" : "Not available with these options"),
         "Season mapping: " + status(r.mapping_valid),
         "Active season: " + (r.active_season || "Not reported") + (r.season_revision != null ? " · revision "+r.season_revision : ""),
+        ...(r.score_version ? ["Release: "+r.score_version] : []),
+        ...settings,
         "Controllers: " + (r.controllers ?? "Unknown") + " · LEDs: " + (r.leds ?? "Unknown") + " · Groups: " + (r.groups ?? "Unknown"),
         "Audible rehearsal: " + audible,
         "Installed soundtrack: " + audioCheck,

@@ -124,7 +124,8 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
   const confirmations=[], calls=[];
   const context=vm.createContext({
     HTMLElement:class{},customElements:{get:()=>undefined,define:(n,c)=>{Card=c}},
-    window:{confirm:message=>{confirmations.push(message);return confirm;}}
+    window:{confirm:message=>{confirmations.push(message);return confirm;}},
+    Blob,atob,URL
   });
   vm.runInContext(fs.readFileSync('examples/symphony-preview-card.js','utf8'),context);
   const card=new Card();
@@ -151,8 +152,73 @@ function seasonFixture({name="Christmas_2026", confirm=false, available=["fixtur
     if(msg.action==="archive")return {revision:2,archive_available:true};
     return {revision:1,reviewed:false};
   }};
-  return {card,elements,confirmations,calls,report};
+  return {card,elements,confirmations,calls,report,profiles};
 }
+
+test('review confirms the saved release and exact active settings, and rejects unsaved changes',async()=>{
+  const f=seasonFixture({confirm:true,available:["fixture","missing"]});
+  const saved=f.profiles.Christmas_2026;
+  saved.show_revision={score_version:"test-release"};
+  saved.output_profile={brightness_pct:4,audio:true,volume:0.1,offset_ms:150,symphony_house:false};
+  for(const id of ["lockOutput","outputFields","outputHouse","houseLevelField","houseLevel","volumeField",
+      "offsetField","outputAudio","outputLevel","outputVolume","outputOffset","outputSummary"])
+    f.elements[id]={checkValidity:()=>true};
+  await f.card.profileAction("load");
+  assert.equal(f.elements.lockOutput.checked,true);
+  assert.equal(f.elements.outputVolume.value,10);
+  assert.equal(f.elements.houseLevelField.hidden,true);
+  f.elements.outputLevel.value="5";
+  await f.card.profileAction("review");
+  assert.match(f.elements.status.textContent,/Save changed rehearsal settings/);
+  assert.equal(f.confirmations.length,0);
+  f.elements.outputLevel.value="4";
+  await f.card.profileAction("review");
+  assert.match(f.confirmations[0],/test-release.*\nTwinkly 4%.*10% volume/);
+  assert.equal(f.calls.at(-1).action,"review");
+  assert.deepEqual({...f.calls.at(-1).output_profile},saved.output_profile);
+});
+
+function soundtrackFixture(){
+  const f=seasonFixture({archived:true});
+  const release={sha256:"a".repeat(64),bytes:3};
+  Object.assign(f.elements,{bundledAudio:{},clearAudio:{},audioFile:{},audioSource:{},
+    soundtrack:{load(){},removeAttribute(){}}});
+  f.card.generation=1;
+  f.card.setArchiveMode({name:"saved",revision:2},null,{bundled_audio:true,show_revision:{soundtrack:release}});
+  f.part={season_name:"saved",season_revision:2,offset:0,...release,data:"AQID"};
+  f.card._hass.callWS=async msg=>{f.calls.push(msg);return f.part;};
+  return f;
+}
+
+test('bundled audio loads only on request and clears on changing the archived selection',async()=>{
+  const f=soundtrackFixture();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.elements.bundledAudio.hidden,false);
+  await f.card.loadBundledAudio();
+  assert.deepEqual({...f.calls[0]},{type:"twinkly_area_state/orchestra_seasons",
+    action:"soundtrack",name:"saved",revision:2,offset:0});
+  assert.match(f.elements.audioSource.textContent,/Verified soundtrack for saved revision 2/);
+  assert.ok(f.card.audioUrl);
+  f.card.setArchiveMode(null);
+  assert.equal(f.card.audioUrl,null);
+  assert.equal(f.elements.bundledAudio.hidden,true);
+});
+
+test('wrong revisions, identities, missing bytes and late audio responses cannot replace the clock',async()=>{
+  for(const change of [{season_revision:3},{sha256:"b".repeat(64)},{offset:12},{data:"AQI="}]){
+    const f=soundtrackFixture();
+    Object.assign(f.part,change);
+    await f.card.loadBundledAudio();
+    assert.equal(f.card.audioUrl,null);
+    assert.match(f.elements.audioSource.textContent,/Silent preview/);
+  }
+  const f=soundtrackFixture();
+  const pending=f.card.loadBundledAudio();
+  f.card.generation++;
+  await pending;
+  assert.equal(f.card.audioUrl,null);
+  assert.equal(f.elements.bundledAudio.disabled,false);
+});
 
 test('season assessment reads saved revision without modifying assignments',async()=>{
   const f=seasonFixture();
@@ -325,4 +391,35 @@ test('listing identifies retained revisions and unavailable choices fail explici
   f.elements.previewRevision.value="1";
   await f.card.profileAction("load");
   assert.equal(f.card.loadedProfile.revision,2);
+});
+
+test('slower silent rehearsal uses canonical time and audio playback speed is not applied twice',async()=>{
+  for(const audible of [false,true]){
+    const f=fixture(audible);
+    f.card.rate=0.5;
+    f.advance(0.8);
+    const pending=f.card.tick(0);
+    f.resolve(0);await pending;
+    assert.equal(f.painted[0].index,audible?12:6);
+  }
+});
+
+test('range repeats at the exclusive end, including after a delayed chunk',async()=>{
+  const f=fixture();
+  Object.assign(f.elements,{loop:{checked:true},loopStart:{valueAsNumber:1},loopEnd:{valueAsNumber:2}});
+  f.card.repeat=f.card.range();
+  assert.deepEqual({...f.card.repeat},{start:15,end:30});
+  let playedAt;
+  f.card.play=()=>{playedAt=f.card.position;};
+  f.advance(1.9);
+  const pending=f.card.tick(0);
+  f.advance(2.1);f.resolve(15);
+  await pending;
+  assert.equal(playedAt,15);
+  assert.deepEqual(f.painted,[]);
+  assert.equal(f.rafs.size,0);
+  for(const end of [1,0,2.4,241,NaN]){
+    f.elements.loopEnd.valueAsNumber=end;
+    assert.throws(()=>f.card.range(),/repeat range/);
+  }
 });

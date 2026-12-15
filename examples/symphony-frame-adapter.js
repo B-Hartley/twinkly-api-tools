@@ -67,6 +67,7 @@
          !Array.isArray(data.leaves)||data.frames?.length!==15)throw Error("Invalid Symphony frame response");
       if(!Array.isArray(data.house_timeline))throw Error("Missing Symphony house timeline");
       this.houseTimeline=data.house_timeline;
+      this.roleBindings=data.role_bindings;
       this.points=data.points;this.acts=data.acts;this.countdown=data.countdown_markers;this.fidelity=data.fidelity;this.leaves=data.leaves;
       const names=new Set();let total=0;
       for(const leaf of data.leaves){
@@ -116,11 +117,49 @@
       this.left=new SymphonyFrameAdapter(hass,{},brightness,first);
       this.right=new SymphonyFrameAdapter(hass,{},brightness,second);
       this.generation=0;
-      this.fidelity="Synchronized saved seasonal geometry; current score";
+      this.fidelity="Synchronized saved seasonal geometry; house cues from primary";
     }
     clear(){
       this.generation++;
       this.left.clear();this.right.clear();
+      this.changes=null;
+    }
+    static compare(left,right){
+      if(!left.roleBindings||!right.roleBindings)return null;
+      const assignments=side=>{
+        const leaves=new Map();
+        let offset=0;
+        for(const {key,count} of side.leaves){
+          leaves.set(key,side.points.slice(offset,offset+count));
+          offset+=count;
+        }
+        const roles=new Map();
+        for(const [role,{fixture,leaves:parts}] of Object.entries(side.roleBindings)){
+          if(!parts.length||parts.some(key=>!leaves.has(key)))throw Error("Missing saved fixture map");
+          roles.set(role,{fixture,parts,points:parts.flatMap(key=>leaves.get(key))});
+        }
+        return roles;
+      };
+      const a=assignments(left),b=assignments(right),changes=[];
+      const same=([x,y],point)=>x===point[0]&&y===point[1];
+      for(const role of new Set([...a.keys(),...b.keys()])){
+        const first=a.get(role),second=b.get(role),reasons=[];
+        if(!first||!second)reasons.push(first?"unassigned in comparison":"new assignment in comparison");
+        else{
+          if(first.fixture!==second.fixture)reasons.push("fixture changed");
+          if(first.parts.length!==second.parts.length||first.parts.some((key,i)=>key!==second.parts[i]))
+            reasons.push("membership or part order changed");
+          if(first.points.length!==second.points.length)reasons.push("LED count changed");
+          else if(!first.points.every((point,i)=>same(point,second.points[i])))
+            reasons.push(first.points.every((point,i)=>same(point,second.points[second.points.length-i-1]))
+              ?"coordinate order reversed":"coordinates or order changed");
+        }
+        if(reasons.length){
+          const label=item=>item?item.fixture+" ("+item.points.length+" LEDs)":"unassigned";
+          changes.push(role.replaceAll("_"," ")+": "+label(first)+" → "+label(second)+" · "+reasons.join(", "));
+        }
+      }
+      return changes;
     }
     async prime(seconds){
       await Promise.all([this.left.prime(seconds),this.right.prime(seconds)]);
@@ -147,6 +186,9 @@
                    ...this.right.leaves.map(leaf=>({...leaf,key:"right:"+leaf.key}))];
       this.acts=this.left.acts;this.countdown=this.left.countdown;
       this.houseTimeline=this.left.houseTimeline;
+      this.changes??=SymphonyComparisonAdapter.compare(this.left,this.right);
+      this.fidelity="Primary: "+(this.left.fidelity||"not reported")+" · Comparison: "+
+        (this.right.fidelity||"not reported")+" · House cues from primary";
       return this.combine(left,right);
     }
   }

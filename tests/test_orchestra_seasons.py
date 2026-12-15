@@ -1,7 +1,9 @@
 """Offline season editing and show ownership tests; no HA or device traffic."""
 import ast
 import asyncio
+import base64
 import copy
+import hashlib
 from pathlib import Path
 import sys
 import types
@@ -15,9 +17,14 @@ sys.modules[package.__name__] = package
 storage = types.ModuleType("homeassistant.helpers.storage")
 storage.Store = object
 with patch.dict(sys.modules, {"homeassistant.helpers.storage": storage}):
+    # patch.dict restores sys.modules on exit. Keep the actual modules used
+    # by the library so later patches cannot target a second import.
+    from _orchestra_season_tests import orchestra_seasons, symphony_revision
     from _orchestra_season_tests.orchestra_seasons import SeasonLibrary, render_archived_preview
-from _orchestra_season_tests.symphony import draft_score
-from _orchestra_season_tests.symphony_revision import current_revision
+    from _orchestra_season_tests.symphony import draft_score
+    from _orchestra_season_tests.symphony_revision import current_revision
+    from _orchestra_season_tests.symphony_history import soundtrack_chunk, AUDIO_CHUNK_BYTES
+    from _orchestra_season_tests.symphony_output import approved_output
 
 
 class Store:
@@ -63,6 +70,7 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         namespace = {
             "DOMAIN": "twinkly_area_state", "SeasonLibrary": SeasonLibrary,
             "render_archived_preview": render_archived_preview,
+            "soundtrack_chunk": soundtrack_chunk,
             "HomeAssistantError": RuntimeError,
             "preview_targets": lambda: set(),
             "loaded_preview_data": lambda ctx, archive, required: self.geometry,
@@ -353,6 +361,7 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         report = self.connection.send_result.call_args.args[1]
         self.assertEqual(report["season_name"], "season")
         self.assertEqual(report["season_revision"], 1)
+        self.assertEqual(report["role_bindings"]["kick"], {"fixture":"fixture","leaves":["fixture"]})
         self.assertEqual(len(report["frames"]), 1)
         self.assertEqual(self.library.store.data, before)
 
@@ -459,3 +468,124 @@ class SeasonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "No saved geometry"):
             await self.library.archived_profile("season", 1)
         self.assertEqual((await self.library.archived_profile("season", 2))["revision"], 2)
+
+
+    async def test_frozen_historical_renderer_preserves_frames_when_current_release_changes(self):
+        profile = await self.library.archived_profile("season", 1)
+        expected = render_archived_preview(profile, 2850, 2, 0.5)
+        with patch.object(symphony_revision, "SCORE_VERSION", "future"):
+            self.assertNotEqual(profile["show_revision"], current_revision())
+            self.assertEqual(orchestra_seasons.archived_renderer_status(profile), "historical")
+            with patch.object(orchestra_seasons, "compile_preview",
+                       side_effect=AssertionError("Historical preview used current compiler")), \
+                    patch.object(orchestra_seasons, "preview_chunk",
+                          side_effect=AssertionError("Historical preview used current renderer")):
+                result = render_archived_preview(profile, 2850, 2, 0.5)
+            for key in ("frames", "points", "leaves", "acts", "house_timeline",
+                        "countdown_markers", "fps", "duration_ms"):
+                self.assertEqual(result[key], expected[key], key)
+            self.assertEqual(result["revision_status"], "changed")
+            self.assertEqual(result["preview_status"], "historical")
+            self.assertIn("historical renderer", result["fidelity"])
+            summary = (await self.library.list())["profiles"]["season"]
+            self.assertEqual(summary["revision_status"], "changed")
+            self.assertEqual(summary["preview_status"], "historical")
+            for operation in (self.library.review, self.library.activate):
+                with self.assertRaisesRegex(ValueError, "show revision changed"):
+                    await operation("season", self.geometry, 1)
+            profile["preview_geometry"]["maps"]["fixture"]["points"][0] = [0.1, 0.1]
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                render_archived_preview(profile, 0, 1, 0.5)
+
+    async def test_unrecognized_historical_manifest_cannot_select_a_renderer(self):
+        profile = await self.library.archived_profile("season", 1)
+        profile["show_revision"]["render_sources"]["orchestra.py"] = "untrusted"
+        with self.assertRaisesRegex(ValueError, "show revision changed"):
+            render_archived_preview(profile, 0, 1, 0.5)
+
+    async def test_review_confirms_output_and_retains_it_only_for_that_revision(self):
+        output = dict(brightness_pct=5, symphony_house=True, house_brightness_pct=12,
+                      audio=True, volume=0.1, offset_ms=-125)
+        async def request(action, **params):
+            self.connection.send_result.reset_mock()
+            self.connection.send_error.reset_mock()
+            await self.handler(self.hass, self.connection, dict(
+                id=1, action=action, name="new", roles=self.roles, **params))
+
+        await request("save", output_profile=output)
+        self.connection.send_error.assert_not_called()
+        draft = self.connection.send_result.call_args.args[1]
+        self.assertEqual(draft["output_profile"], output)
+        self.assertNotIn("output_approval", draft)
+        for supplied in ({}, {"output_profile": dict(output, volume=0.2)}):
+            await request("review", revision=1, **supplied)
+            self.connection.send_error.assert_called_once()
+            self.assertFalse((await self.library.list())["profiles"]["new"]["reviewed"])
+        await request("review", revision=1, output_profile=output)
+        self.connection.send_error.assert_not_called()
+        reviewed = self.connection.send_result.call_args.args[1]
+        self.assertEqual(approved_output("new", reviewed), output)
+        await request("activate", revision=1)
+        self.connection.send_error.assert_not_called()
+        self.assertEqual((await self.library.list())["active"], "new")
+        await request("save", revision=1)
+        saved = await self.library.list()
+        self.assertIsNone(approved_output("new", saved["profiles"]["new"]))
+        self.assertEqual(approved_output("new", saved["history"]["new"][0]), output)
+        self.assertFalse(saved["profiles"]["new"]["reviewed"])
+        self.assertIsNone(saved["active"])
+
+    async def test_output_approval_cannot_follow_edited_settings_or_other_season(self):
+        output = dict(brightness_pct=3, symphony_house=False, audio=False)
+        await self.library.save("new", self.roles, self.geometry, output_profile=output)
+        reviewed = await self.library.review("new", self.geometry, 1, output)
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            approved_output("other", reviewed)
+        stored = self.library.store.data["profiles"]["new"]
+        stored["output_profile"]["brightness_pct"] = 6
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            await self.library.activate("new", self.geometry, 1)
+        self.assertEqual((await self.library.assess("new", self.geometry, 1))["status"], "blocked")
+        self.assertEqual((await self.library.list())["active"], "season")
+
+    async def test_output_validation_blocks_unsupported_or_malformed_settings(self):
+        settings = dict(brightness_pct=1, symphony_house=False, audio=False)
+        for changes in (dict(audio=0), dict(symphony_house=1), dict(symphony_car=True),
+                        dict(brightness_pct=11), dict(brightness_pct=True), dict(brightness_pct=0),
+                        dict(house_brightness_pct=4), dict(symphony_house=True, house_brightness_pct=26),
+                        dict(audio=True, volume=float("nan"), offset_ms=0), dict(audio=True),
+                        dict(audio=True, volume=-1, offset_ms=0), dict(audio=True, volume=1, offset_ms=2001),
+                        dict(audio_base="https://example.invalid")):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                await self.library.save("bad", self.roles, self.geometry, output_profile=dict(settings, **changes))
+        self.assertNotIn("bad", (await self.library.list())["profiles"])
+
+    async def test_historical_audio_is_bounded_verified_and_independent_of_devices(self):
+        await self.library.save("season", self.roles, self.geometry, 1)
+        profile = await self.library.archived_profile("season", 1)
+        expected = profile["show_revision"]["soundtrack"]
+        self.ctx.pop("show")
+        self.ctx["store"].async_load = AsyncMock(side_effect=AssertionError("Unexpected live map read"))
+        data = bytearray()
+        with patch.object(symphony_revision, "SCORE_VERSION", "future"):
+            summary = (await self.library.list())["history"]["season"][0]
+            self.assertTrue(summary["bundled_audio"])
+            for offset in range(0, expected["bytes"], AUDIO_CHUNK_BYTES):
+                await self.handler(self.hass, self.connection, dict(
+                    id=1, action="soundtrack", name="season", revision=1, offset=offset))
+                self.connection.send_error.assert_not_called()
+                part = self.connection.send_result.call_args.args[1]
+                self.assertEqual((part["season_name"], part["season_revision"]), ("season", 1))
+                self.assertEqual((part["sha256"], part["offset"]), (expected["sha256"], offset))
+                chunk = base64.b64decode(part["data"], validate=True)
+                self.assertLessEqual(len(chunk), AUDIO_CHUNK_BYTES)
+                data.extend(chunk)
+        self.assertEqual(len(data), expected["bytes"])
+        self.assertEqual(hashlib.sha256(data).hexdigest(), expected["sha256"])
+        for offset in (True, -1, 1, expected["bytes"]):
+            with self.assertRaisesRegex(ValueError, "offset"):
+                soundtrack_chunk(profile, offset)
+        profile["show_revision"]["soundtrack"]["filename"] = "../other.mp3"
+        for invalid in (profile, {}):
+            with self.assertRaisesRegex(ValueError, "No bundled soundtrack"):
+                soundtrack_chunk(invalid, 0)

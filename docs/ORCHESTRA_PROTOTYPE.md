@@ -20,10 +20,11 @@ and instrument, set tempo/brightness, and play a phrase. Pause, seek and loop
 are browser operations. The card does not call light, car or Sonos services.
 The backend returns bounded frame chunks at 15 fps using saved group 2D maps.
 
-This standalone instrument audition can pause while loading a chunk; it is
-not the audio-synchronised full Symphony preview. Discovery and offline fallback
-can still require the complete Front/V3 archive. General physical auditions,
-editable instrument presets and 3D/seasons comparison remain unfinished.
+This standalone instrument audition can pause while loading a chunk.
+Discovery can use independent saved 2D fixtures even when another map is
+missing. Combined performers require all their parts. General physical
+auditions, editable instrument presets and calibrated 3D geometry remain
+unfinished.
 
 ## Full Symphony
 
