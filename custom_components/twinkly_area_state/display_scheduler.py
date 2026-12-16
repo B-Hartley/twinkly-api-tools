@@ -318,6 +318,47 @@ class DisplayScheduler:
         self.state(key)["override"] = 0
         self.notify()
 
+    def _queue_flourish(self, key, group, now, requested):
+        """Share display eligibility and request ownership across both paths."""
+        p, state = self.profile(key), self.state(key)
+        generation = group.control_generation()
+        # A committed off transition must finish even when darkness
+        # returns during retry backoff. Do not acknowledge a flourish
+        # that the scheduler is already required to discard.
+        shutting_down = (state.get("recovery_shutdown")
+                         or state.get("window_shutdown_generation") == generation
+                         or state.get("daylight_shutdown_generation") == generation)
+        if (p.enabled and p.permits_flourish(now)
+                and not shutting_down
+                and not getattr(group, "_stream_topology_changed", None)
+                and not getattr(group, "_stream_release_reason", None)
+                and (group.native_effect or state.get("custom"))
+                and not self.daylight_blocked(key)):
+            state.update(until=monotonic() + p.flourish_seconds, next=0,
+                         flourish_intent=object(), requested_flourish=requested)
+            return True
+        return False
+
+    async def button_flourish(self, key, permitted):
+        """Run only the visitor display immediately, without a full scheduler tick."""
+        async with self.ctx["show"]._lifecycle_lock:
+            if not self.idle() or not permitted():
+                return False
+            group = dict(self.groups()).get(key)
+            if group is None or group.error or getattr(group, "_flourish_recovery", None):
+                return False
+            if not self._queue_flourish(key, group, self.now(), None):
+                return False
+            token = self.state(key).get("custom")
+            if token is not None:
+                # Keep the active stream and its restoration token. The queued
+                # request will follow it through normal scheduler cleanup.
+                group.acknowledge_flourish(token)
+            else:
+                await self._tick_group(key, group, button=True)
+            self.notify()
+            return True
+
     async def flourish(self, call=None):
         if not self.idle():
             if call:
@@ -332,22 +373,7 @@ class DisplayScheduler:
         for key, group in self.groups():
             if target is not None and target != key:
                 continue
-            p, state = self.profile(key), self.state(key)
-            generation = group.control_generation()
-            # A committed off transition must finish even when darkness
-            # returns during retry backoff. Do not acknowledge a flourish
-            # that the scheduler is already required to discard.
-            shutting_down = (state.get("recovery_shutdown")
-                             or state.get("window_shutdown_generation") == generation
-                             or state.get("daylight_shutdown_generation") == generation)
-            if (p.enabled and p.permits_flourish(now)
-                    and not shutting_down
-                    and not getattr(group, "_stream_topology_changed", None)
-                    and not getattr(group, "_stream_release_reason", None)
-                    and (group.native_effect or state.get("custom"))
-                    and not self.daylight_blocked(key)):
-                state.update(until=monotonic() + p.flourish_seconds, next=0,
-                             flourish_intent=object(), requested_flourish=requested)
+            if self._queue_flourish(key, group, now, requested):
                 started = True
         self.notify()
         if call and not started:
@@ -649,7 +675,7 @@ class DisplayScheduler:
                 if await self._tick_group(key, group):
                     return
 
-    async def _tick_group(self, key, group):
+    async def _tick_group(self, key, group, *, button=False):
         """Handle one display; return True only to stop the complete tick."""
         # A slow preceding display must not carry an outdated wall-clock
         # decision across the next display's end time.
@@ -740,7 +766,7 @@ class DisplayScheduler:
             return
         if not self.idle():
             return True
-        await self._rotate_native(tick)
+        await self._rotate_native(tick, button=button)
 
     async def _resume_daylight_movie(self, tick):
         """Return whether a suspended movie owns this display's next decision."""
@@ -1062,7 +1088,7 @@ class DisplayScheduler:
             state["override"] = 0
         return
 
-    async def _rotate_native(self, tick):
+    async def _rotate_native(self, tick, *, button=False):
         """Update normal native playback or begin the requested flourish."""
         key, group, p, state = tick.key, tick.group, tick.profile, tick.state
         now, clock = tick.now, tick.clock
@@ -1102,8 +1128,12 @@ class DisplayScheduler:
                 duration = min(DURATIONS[name], state["until"]-clock)
                 previous_level = group.native_brightness
                 try:
-                    token = await group.begin_flourish(group.native_effect, name, options[name], PALETTES[palette], duration, round(p.flourish_brightness*255/100), expected_generation=generation,
-                                                       still_requested=still_flourishing)
+                    token = await group.begin_flourish(
+                        group.native_effect, name, options[name], PALETTES[palette],
+                        duration, round(p.flourish_brightness*255/100),
+                        expected_generation=generation, still_requested=still_flourishing,
+                        button=button,
+                    )
                 except Exception as exc:
                     _LOGGER.exception("Custom flourish failed for %s", key)
                     # An older failed start must not reintroduce a retry

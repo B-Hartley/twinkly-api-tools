@@ -1,4 +1,4 @@
-# Visitor colour match (0.3.42)
+# Visitor colour match and button flourishes
 
 The new **Visitor colour match** switch defaults off after every reload/restart.
 Enable it only during the intended activity. It listens to
@@ -86,14 +86,26 @@ Cooldown is measured from the last AI attempt, persisted across restart; it
 is not facial recognition or group tracking. An AI failure also consumes the
 cooldown. The manual match action respects the same settings and has no fallback.
 
-If matching is disabled, ineligible or fails before lights are fully applied,
-the enabled fallback randomly chooses an available mapped Front chase (Window
-Chase, House and Garden Chase or Bush and Window Chase V2), avoids immediately
-repeating it if alternatives exist, runs for seven seconds, then advances to
-the next shared stored movie in alphabetical order, wrapping around. If no
-chase is mapped it uses a solid colour; if no shared movies exist it ends on
-a solid colour. Movie selection is from the live catalogue, not a hardcoded
-list. The next press advances the movie again; no background movie timer.
+## Front button feedback
+
+From v0.4.1, the physical button and `visitor_button` action send the enabled
+fallback directly to **Front** (`light.twinkly_front`). The Conservatory keeps
+its own schedule. Front must already be playing and eligible under its display,
+daylight and flourish settings. An unavailable or ineligible Front leaves the
+other displays alone.
+
+With AI matching off, a press starts the mapped flourish immediately using
+the current verified controller sessions. Front goes black first, warms up
+realtime output for one second, then plays the effect from its first frame.
+Expired or changed sessions need revalidation. A second accepted press during
+a running mapped flourish dips that stream to black for one second and extends
+the flourish period. The normal two-second button debounce still applies.
+If no mapped effect is available, Front uses its configured movie rotation.
+
+When AI matching is enabled and eligible, the match gets the first opportunity
+to handle the press. A failed match can still trigger the fallback after the
+AI response. Leave matching off for the fastest response.
+
 A successful visitor match remains lit until the next lighting command.
 The AI time restriction applies to AI only; the fallback is independently
 switchable. The fallback switch defaults on and is restored after restart.
