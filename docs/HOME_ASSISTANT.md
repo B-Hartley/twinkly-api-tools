@@ -33,14 +33,14 @@ individual controllers. The built-in Twinkly integration is optional.
 7. Submit the form. Each name, address and controller MAC must be unique. Setup reads the controller identity, LED count and pixel format without changing playback. If a check fails, correct the address or restore connectivity and resubmit.
 8. Open the integration and check **Display status** for discovered controllers. All controllers share one Area Manager entry. To add more, go to **Configure → Manage controllers** and edit the complete list. Use **Test connectivity only** to check without saving. Saving verifies the whole list and reloads the entry after changes, so stop any shows first.
 
-For a manual install, extract the attached `twinkly-area-manager-0.4.0.zip` from the [v0.4.0 release](https://github.com/B-Hartley/twinkly-api-tools/releases/tag/v0.4.0) into your Home Assistant configuration folder. Check that `custom_components/twinkly_area_state/manifest.json` sits directly under that folder. Restart and follow steps 4–8. The ZIP includes the integration and bundled dashboard code. Standalone CLI scripts, example configurations and external audio are separate.
+For a manual install, extract the attached `twinkly-area-manager-0.4.1.zip` from the [v0.4.1 release](https://github.com/B-Hartley/twinkly-api-tools/releases/tag/v0.4.1) into your Home Assistant configuration folder. Check that `custom_components/twinkly_area_state/manifest.json` sits directly under that folder. Restart and follow steps 4–8. The ZIP includes the integration and bundled dashboard code. Standalone CLI scripts, example configurations and external audio are separate.
 
 **Optional cloud login** is under **Configure → Twinkly cloud login**. Enter the email and password for your Twinkly account to enable cloud checks over HTTPS. Home Assistant stores access and refresh tokens privately and discards the password. Select **Forget saved cloud session** to erase the tokens. Windows CLI credentials are separate.
 
 ## Update an existing installation
 
 1. Make a private Home Assistant backup. Stop shows, live effects and network tests.
-2. In HACS, open **Twinkly Area Manager → Redownload** and choose **v0.4.0** or a later stable release. If you previously followed `main`, switch to the tagged release. For a manual install, replace the component directory with the one from the release ZIP.
+2. In HACS, open **Twinkly Area Manager → Redownload** and choose **v0.4.1** or a later stable release. If you previously followed `main`, switch to the tagged release. For a manual install, replace the component directory with the one from the release ZIP.
 3. Restart Home Assistant. Your existing entry, controller list, entity IDs and mapping archives are retained. Review **Display status** after restart. Legacy entries can still import native controllers until you save an explicit list.
 4. If every controller is unreachable, Home Assistant retries automatically. Check power, DHCP addresses and firewall rules. You can still browse saved previews during retry. A persistent identity or list error needs correction in **Configure → Manage controllers**. A previously enabled maintenance lock prevents startup probes and controller edits until you turn it off.
 

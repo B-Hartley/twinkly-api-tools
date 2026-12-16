@@ -286,6 +286,7 @@ class Group:
             raise self.TopologyChanged(f"{m['name']}: controller group changed")
 
     async def validate(self):
+        self._validated_sessions = None
         # Inspect all completed observations: a timeout on one controller
         # must not mask a verified topology change on another.
         results=await self._batch.run(self.members,self.validate_member,return_exceptions=True)
@@ -300,6 +301,18 @@ class Group:
         for result in results:
             if isinstance(result,BaseException):
                 raise result
+
+        # Reuse only the exact sessions that verified the live group. Never
+        # persist these or infer ownership from the stored discovery cache.
+        self._validated_sessions = self.tokens.copy()
+
+    def _can_start_button_immediately(self):
+        if (getattr(self, "_native_reconcile_required", False)
+                or getattr(self, "_validated_sessions", None) != self.tokens):
+            return False
+        now = time.monotonic()
+        return all(self.tokens.get(m["mac"]) and self.expiry.get(m["mac"], 0) > now
+                   for m in self.members)
 
     async def batch_members(self, callback, members=None, *, stop_on_error=False):
         selected=self.members if members is None else members
@@ -574,7 +587,14 @@ class Group:
                 return False
             return await self._restore_flourish_locked(brightness, still_requested=still_requested)
 
-    async def begin_flourish(self, expected, name, zones, palette, duration, brightness, *, expected_generation=None, still_requested=None):
+    def acknowledge_flourish(self, token):
+        """A second visitor press dips only the current owned stream to black."""
+        render = getattr(self, "flourish_render", None)
+        if self.active and render and render[0] is token:
+            self._button_dip = (token, time.monotonic() + 1)
+
+    async def begin_flourish(self, expected, name, zones, palette, duration, brightness, *,
+                             expected_generation=None, still_requested=None, button=False):
         """Own the existing RT stream only while the expected movie is playing."""
         async with self.lock:
             if ((expected_generation is not None and self.control_generation() != expected_generation)
@@ -583,12 +603,13 @@ class Group:
                     or (still_requested is not None and not still_requested())):
                 return None
             self.guard()
-            # Read-only preflight: leave a running movie alone if a member is
-            # already unreachable. Record intent before the first mode write.
+            # The visitor button can use the live sessions established by
+            # movie playback. Scheduled transitions retain full preflight.
             previous_resilience = getattr(self, "_flourish_resilience", False)
             self._flourish_resilience = True
             try:
-                await self.validate()
+                if not button or not self._can_start_button_immediately():
+                    await self.validate()
             except BaseException:
                 self._flourish_resilience = previous_resilience
                 raise
@@ -600,18 +621,23 @@ class Group:
             previous = (expected, self.native_brightness)
             self._flourish_recovery = previous
             try:
-                # Set RT brightness before interrupting the native movie.
-                # If this write fails the movie can keep running while its
-                # original brightness is reconciled.
-                if getattr(self, "_native_level_pct", None) != 100:
+                # For a press the first command is black. Keep brightness-first
+                # preflight for scheduled effects so a failed level write there
+                # leaves the native movie running.
+                if not button:
                     await self.native_level(100)
                 self.native_effect = None
                 await self.mode("off")
-                self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
+                if button:
+                    await self.native_level(100)
                 self.state = {k: (True, brightness, (255,255,255,0)) for k in self.state}
                 self.effects = {k: "Solid" for k in self.effects}
                 self.pane_overrides.clear()
-                await self.mode("rt")
+                if button:
+                    await self.mode("rt", warmup=1)
+                else:
+                    await self.mode("rt")
+                self.flourish_render = (token, name, zones, palette, time.monotonic(), duration, brightness, previous)
                 await self.send()
                 self.start_stream_worker("Twinkly flourish frames")
                 self.cancel_flourish_recovery()
@@ -653,6 +679,12 @@ class Group:
     async def send_member(self,m,now):
         self.guard_wire()
         await self.ensure_login(m)
+        dip = getattr(self, "_button_dip", None)
+        if dip and m["role"] != "none":
+            render = getattr(self, "flourish_render", None)
+            if render and render[0] is dip[0] and now < dip[1]:
+                return bytes(m["width"] * m["led_count"])
+            self._button_dip = None
         on,brightness,rgbw=self.state[m["mac"]]
         r,g,b,w=(round(c*brightness/255) if on else 0 for c in rgbw)
         pixel=bytes((w,r,g,b) if m["width"]==4 else (r,g,b))
@@ -727,13 +759,13 @@ class Group:
             await self.send_waves(frames)
             await asyncio.sleep(max(0,self._last_frame_start+1/15-time.monotonic()))
 
-    async def mode(self,value):
+    async def mode(self,value, *, warmup=2):
         if value=="movie":
             await self.member_mode(self.master,value)
         else:
             await self.all_members(lambda m:self.member_mode(m,value))
         if value=="rt":
-            await self.black_frames(2)
+            await self.black_frames(warmup)
         else:
             self.close_udp()
 

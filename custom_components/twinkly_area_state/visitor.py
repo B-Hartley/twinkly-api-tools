@@ -418,7 +418,9 @@ class VisitorColours:
         scheduler = self.ctx.get("display_scheduler")
         if scheduler is not None:
             if self.permitted() and self.fallback_enabled:
-                await scheduler.flourish()
+                await scheduler.button_flourish(
+                    FRONT, lambda: self.permitted() and self.fallback_enabled
+                )
             return
         show = self.ctx["show"]
         async with show._lifecycle_lock:

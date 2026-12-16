@@ -106,4 +106,4 @@ The AI or speech provider may process images or text outside Home Assistant.
 | --- | --- |
 | `match_visitor_colours` | No inputs. With colour matching enabled and the show idle, analyse a camera frame, display the detected colours or count on eligible lights and announce the result. Uncertain detections can be skipped. |
 | `test_visitor_speaker` | No inputs. Speak a short phrase on the selected speaker while the show is idle, without capturing a camera frame. |
-| `visitor_button` | No inputs. Apply the visitor schedule and enabled features. Attempt an eligible colour match or run the configured fallback chase and advance the stored movie. |
+| `visitor_button` | No inputs. Apply the visitor schedule and enabled features. Attempt an eligible colour match or start the [Front-only button flourish](VISITOR_COLOURS.md#front-button-feedback) immediately on the playing display. |
