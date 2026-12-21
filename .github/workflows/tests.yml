@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: '3.14'
       - name: Install Home Assistant test harness
-        run: python -m pip install pytest-homeassistant-custom-component==0.13.375 coverage
+        run: python -m pip install pytest-homeassistant-custom-component==0.13.375 habluetooth==7.1.2 coverage
       - name: Test setup, options, actions and platform lifecycle
         run: |
           python -m coverage run --branch --include='*/twinkly_area_state/config_flow.py' -m pytest -q -o asyncio_mode=auto tests/ha
