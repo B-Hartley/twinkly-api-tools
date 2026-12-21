@@ -107,6 +107,7 @@ class DisplayProfile:
     weekend_evening_min: int | None = None
     weekend_flourish_start: str | None = None
     weekend_flourish_end: str | None = None
+    allow_manual_daylight: bool = False
 
     def __post_init__(self):
         if type(self.daylight_enabled) is not bool or not isinstance(self.daylight_sensor, str) or not self.daylight_sensor.startswith("sensor."):
@@ -146,7 +147,7 @@ class DisplayProfile:
             if not isinstance(names, (list, tuple)) or any(
                     not isinstance(n, str) or not n.startswith("Movie: ") for n in names):
                 raise ValueError("Expected stored movie names")
-        if any(type(value) is not bool for value in (self.enabled, self.auto_start, self.hourly_flourish,
+        if any(type(value) is not bool for value in (self.enabled, self.auto_start, self.hourly_flourish, self.allow_manual_daylight,
                                                        self.weekend_enabled)):
             raise ValueError("Expected boolean")
 

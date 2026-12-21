@@ -115,6 +115,31 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.front.scheduled_movie.assert_awaited_once_with("Movie: A", "Movie: B", 191, expected_generation=0, still_requested=ANY)
         self.back.scheduled_movie.assert_awaited_once_with("Movie: B", "Movie: B", 128, expected_generation=0, still_requested=ANY)
 
+    async def test_indoor_manual_daylight_is_scoped_and_expires(self):
+        key = "light.twinkly_conservatory"
+        self.scheduler.hass = types.SimpleNamespace(states={
+            "sensor.drive_illuminance": types.SimpleNamespace(state="122")})
+        self.scheduler.profiles[key] = DisplayProfile(auto_start=True, allow_manual_daylight=True)
+        self.assertTrue(self.scheduler.daylight_blocked(key))
+        self.assertFalse(self.scheduler.startup_requested(key, 0))
+        self.front.native_effect = None
+        self.back.native_off = AsyncMock()
+        self.back.native_effect = "Movie: A"
+        rev = self.scheduler.manual(key)
+        await self.scheduler.manual_on_completed(key, rev)
+        self.assertFalse(self.scheduler.daylight_blocked(key))
+        self.assertTrue(self.scheduler.daylight_blocked(self.key))
+        await self.scheduler.tick()
+        self.back.native_off.assert_not_awaited()
+        self.scheduler.manual(key, off=True)
+        await self.scheduler.manual_on_completed(key, rev)
+        self.assertTrue(self.scheduler.daylight_blocked(key))
+        await self.scheduler.manual_on_completed(key, self.scheduler.manual(key))
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 22, 1)
+        await self.scheduler.tick()
+        self.back.native_off.assert_awaited_once()
+        self.assertTrue(self.scheduler.daylight_blocked(key))
+
     async def test_daylight_resume_and_manual_off(self):
         self.scheduler.hass=types.SimpleNamespace(states={"sensor.drive_illuminance":types.SimpleNamespace(state="0")})
         async def off(*, expected_generation):

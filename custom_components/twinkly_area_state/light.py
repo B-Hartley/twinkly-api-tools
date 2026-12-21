@@ -1838,7 +1838,9 @@ class PhysicalGroupLight(LightEntity):
     async def async_turn_on(self,**kwargs):
         _LOGGER.info("Twinkly command entity=%s context=%s turn_on=%s", self.entity_id, getattr(getattr(self,"_context",None),"id",None), kwargs)
         scheduler=getattr(self,"display_scheduler",None)
-        if scheduler and not self.is_on and scheduler.idle() and scheduler.daylight_blocked(self.entity_id):
+        if (scheduler and not self.is_on and scheduler.idle()
+                and scheduler.daylight_blocked(self.entity_id)
+                and not scheduler.profile(self.entity_id).allow_manual_daylight):
             raise HomeAssistantError("Display blocked by outdoor daylight; adjust Display Settings to override")
         revision = scheduler.manual(self.entity_id,brightness="brightness" in kwargs) if scheduler else None
         effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)

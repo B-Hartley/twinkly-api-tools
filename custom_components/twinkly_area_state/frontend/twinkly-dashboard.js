@@ -2222,6 +2222,7 @@ class TwinklyDisplaySettingsCard extends HTMLElement {
     }
     row=section("Daylight protection");
     input(row,"daylight_enabled","Daylight protection enabled","checkbox");
+    input(row,"allow_manual_daylight","Allow manual switch-on in daylight during display hours","checkbox");
     input(row,"daylight_sensor","Outdoor illuminance sensor","text");
     input(row,"daylight_lux","Switch on below (lux)","number",1,100000);
     input(row,"daylight_off_lux","Switch off at (lux; 0 = same as on)","number",0,100000);

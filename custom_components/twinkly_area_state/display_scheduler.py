@@ -130,6 +130,11 @@ class DisplayScheduler:
         # A newer Off must win even if this On finished its physical writes.
         if self.state(key).get("manual_revision") == revision:
             self.manual_holds.pop(key, None)
+            profile = self.profile(key)
+            now = self.now()
+            # Only successful direct On commands may keep a session in daylight.
+            if profile.allow_manual_daylight and profile.permits_display(now):
+                self.state(key)["manual_daylight_date"] = now.date()
         return await self.save_manual_holds()
 
     def groups(self):
@@ -208,6 +213,20 @@ class DisplayScheduler:
         return not blocked and clock - since >= p.daylight_minutes * 60
 
     def daylight_blocked(self, key):
+        """Keep sampling real lux even during a manual indoor session."""
+        blocked = self._ambient_daylight_blocked(key)
+        state = self.state(key)
+        if "manual_daylight_date" not in state:
+            return blocked
+        profile = self.profile(key)
+        now = self.now()
+        if (profile.allow_manual_daylight and profile.permits_display(now)
+                and state["manual_daylight_date"] == now.date()):
+            return False
+        state.pop("manual_daylight_date", None)
+        return blocked
+
+    def _ambient_daylight_blocked(self, key):
         p = self.profile(key)
         if not p.daylight_enabled or self.hass is None:
             self.state(key).pop("daylight_block", None)
@@ -262,6 +281,8 @@ class DisplayScheduler:
             self.invalid_profiles = invalid
             state = self.state(key)
             old, new = asdict(previous), asdict(profile)
+            if not profile.allow_manual_daylight:
+                state.pop("manual_daylight_date", None)
             if any(old[k] != new[k] for k in old if k.startswith("daylight_")):
                 state.pop("daylight_candidate", None)
                 state.pop("daylight_since", None)
@@ -289,6 +310,7 @@ class DisplayScheduler:
         state.pop("daylight_resume", None)
         state.pop("daylight_shutdown_generation", None)
         if off:
+            state.pop("manual_daylight_date", None)
             if self.hold_store is not None:
                 self.manual_holds[key] = self.now().date().isoformat()
             state.pop("window_shutdown_generation", None)
@@ -709,6 +731,8 @@ class DisplayScheduler:
             state.pop("requested_flourish", None)
             state["until"] = 0
         state["schedule_date"] = today
+        if not group.native_effect and not group.active:
+            state.pop("manual_daylight_date", None)
         blocked = self.daylight_blocked(key)
         if p.enabled and p.auto_start:
             self.startup_dark_ready(key, clock, blocked)
