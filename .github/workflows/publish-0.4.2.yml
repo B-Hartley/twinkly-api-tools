@@ -1,0 +1,33 @@
+name: Publish Twinkly Area Manager v0.4.2
+on:
+  push:
+    branches: ['publish/twinkly-area-manager-0.4.2']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1486d240be73610da44ac6da68521eff5ea78c11
+          persist-credentials: false
+      - name: Package and publish the tested main revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: 1486d240be73610da44ac6da68521eff5ea78c11
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$REVISION"
+          component=custom_components/twinkly_area_state
+          test "$(jq -er '.version' "$component/manifest.json")" = 0.4.2
+          archive=twinkly-area-manager-0.4.2.zip
+          git archive --format=zip --output="$archive" HEAD "$component"
+          unzip -tq "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+          gh release create v0.4.2 "$archive" "$archive.sha256" --repo "$GITHUB_REPOSITORY" --target "$REVISION" --title "Twinkly Area Manager v0.4.2" --notes "Enable manual daytime switch-on per indoor group in Display Settings. Automatic startup still checks outside light levels. Manual Off and the scheduled cutoff end the exception. Existing groups keep daylight protection by default."
