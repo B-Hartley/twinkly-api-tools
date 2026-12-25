@@ -153,7 +153,7 @@ class MusicSync:
         if dt >= 1 or dt < 0:
             self.kick = -math.inf
             self.kicks = 0
-            self.bar_reference = [.42] * len(BINS)
+            self.bar_reference = [1.] * len(BINS)
             self.bar_levels = [0.] * len(BINS)
             self.bar_peaks = [0.] * len(BINS)
             self.bar_hold = [now] * len(BINS)
@@ -177,10 +177,14 @@ class MusicSync:
             self.beat = now
             self.beat_count += 1
         self.previous_peak = bool(peak)
+        window_drive = []
         for i, raw_level in enumerate(bands):
             # Compare each band with its own recent level to expose quieter hits.
             energy = max(0, raw_level - 5) / 250
             delta = energy - self.mean[i]
+            # Keep absolute headroom for windows. The punchy effects below
+            # deliberately clip transients before smoothing.
+            window_drive.append(max(0., .62 * energy + .63 * delta))
             target = min(1., max(0., .32 * energy + 1.5 * delta))
             self.mean[i] += delta * (1 - math.exp(-dt / .65))
             tau = .012 if target > self.levels[i] else .115
@@ -191,16 +195,22 @@ class MusicSync:
             self.peaks[i] = max(self.levels[i], self.peaks[i] - decay)
         # Update once per packet, never once per controller. Limit gain on
         # quiet inputs and release the marker after a short hold.
-        recovery = math.exp(-dt / 3.)
+        recovery = math.exp(-dt / 6.)
         for i, bins in enumerate(BINS):
-            drive = max(self.levels[b] for b in bins)
-            ref = max(.30, drive, self.bar_reference[i] * recovery)
+            drive = max(window_drive[b] for b in bins)
+            # Office Right covers bins 11-15. Leave extra space for cymbals
+            # and avoid treating the loudest recent quiet sound as full scale.
+            floor = 1.36 if bins[0] >= 11 else 1.05
+            ref = max(floor, drive, self.bar_reference[i] * recovery)
             self.bar_reference[i] = ref
-            value = min(1., 1.1 * drive / ref)
+            target = drive / ref
+            previous = self.bar_levels[i]
+            tau = .008 if target > previous else .085
+            value = previous + (target - previous) * (1 - math.exp(-dt / tau))
             self.bar_levels[i] = value
             if value >= self.bar_peaks[i]:
-                self.bar_hold[i] = now + .22
-            fall = 1.45 * max(0., now - max(self.last, self.bar_hold[i]))
+                self.bar_hold[i] = now + .17
+            fall = 1.7 * max(0., now - max(self.last, self.bar_hold[i]))
             self.bar_peaks[i] = max(value, self.bar_peaks[i] - fall)
         # One envelope for the whole tree. Rise on attacks and fall smoothly.
         target = min(1., .9 * max(self.levels[:6]) + .35 * max(self.levels[6:])
