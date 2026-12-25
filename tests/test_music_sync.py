@@ -254,3 +254,20 @@ class TestFrontMusic(unittest.TestCase):
         self.assertNotIn(white, self.window("master bedroom", .65)[0])
         self.send(1., -1)
         self.assertNotIn(white, self.window("lounge", 1.)[0])
+
+    def test_window_headroom_and_treble_trim(self):
+        def sample(t, level):
+            self.feed.accept(music.PACKET.pack(
+                b"00002", 0., 0., 0, bytes([level])*16, 0., 0.), t)
+            return self.feed.bar_levels
+
+        bars = sample(0, 128)
+        self.assertTrue(all(.5 < v < .65 for v in bars[:7]))
+        self.assertTrue(all(.35 < v < .48 for v in bars[7:]))
+        for tick in range(1, 301):
+            bars = sample(tick / 25, 128)
+        self.assertTrue(all(.15 < v < .35 for v in bars))
+        burst = sample(20, 255)
+        self.assertGreater(burst[0], .95)
+        self.assertTrue(.85 < burst[-1] < .95)
+        self.assertLess(max(sample(20.25, 0)), .06)
