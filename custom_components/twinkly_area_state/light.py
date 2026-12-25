@@ -325,6 +325,8 @@ class Group:
         archives=data.get("_area_manager",{})
         records=archives.get("groups",{})
         originals=archives.get("maps_3d",{})
+        self.music = getattr(self, "ctx", {}).get("music_sync")
+        self.music_points = {}
         slide_2d={}
         slide_3d={}
         for m in self.members:
@@ -384,6 +386,10 @@ class Group:
                     self.pane_patterns[key]=zone
                     if self.pane_effects.get(key) not in zone:
                         self.pane_effects[key]="Solid"
+            if self.music:
+                layout = slide_2d.get(mac) or slide_3d.get(mac) or {}
+                self.music_points[mac] = self.music.positions(layout, m["led_count"])
+                patterns.update(dict.fromkeys(self.music.effects))
             self.patterns[mac]=patterns
             if self.effects[m["mac"]] not in patterns:
                 self.effects[m["mac"]]="Solid"
@@ -695,7 +701,10 @@ class Group:
             geometry=self.combined_geometry.get(m["mac"],self.geometry[m["mac"]]) if m["mac"] in self.combined_selected else self.geometry[m["mac"]]
             frame=spiral_frame(geometry,m["width"],effect,now,rgbw,brightness if on else 0)
         mac=m["mac"]
-        if effect==SLIDE_CHASE:
+        if getattr(self, "music", None) and effect in self.music.effects:
+            frame = self.music.render(effect, self.music_points[mac], m["width"], now,
+                                      brightness if on else 0)
+        elif effect==SLIDE_CHASE:
             frame=slide_frame(m,self.slide_zones,now-self.chase_started,brightness if on else 0,rgbw)
         elif effect in CHASE_EFFECTS:
             whole=effect==HOUSE_CHASE
@@ -1266,6 +1275,10 @@ class Group:
         if self.master["role"]!="none":
             now=time.monotonic()
             return max(0,(getattr(self,"_last_frame_start",None) or now)+1/15-now)
+        if getattr(self, "music", None) and any(
+            self.state[k][0] and effect in self.music.effects for k, effect in self.effects.items()
+        ):
+            return .2
         moving=any(self.state[k][0] and effect in MOVING_SPIRALS
                    for k,effect in self.effects.items()) or any(
             key[0] in self.pane_overrides and state[0]
