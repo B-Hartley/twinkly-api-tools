@@ -1,0 +1,26 @@
+name: Publish Twinkly Area Manager 0.4.3
+on:
+  push:
+    branches: [main]
+    paths: ['custom_components/twinkly_area_state/manifest.json']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.event.before == '3627fb984058be704791efe0cb361ed5b1a5d43a'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m compileall -q custom_components/twinkly_area_state
+          python -m unittest discover -s tests -p test_music_sync.py
+          test "$(jq -r .version custom_components/twinkly_area_state/manifest.json)" = 0.4.3
+          git archive -o twinkly-area-manager-0.4.3.zip HEAD custom_components/twinkly_area_state
+          unzip -tq twinkly-area-manager-0.4.3.zip
+          sha256sum twinkly-area-manager-0.4.3.zip > twinkly-area-manager-0.4.3.zip.sha256
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.3 twinkly-area-manager-0.4.3.zip{,.sha256} --target "$GITHUB_SHA" --title "Twinkly Area Manager v0.4.3" --notes "Music Assistant WLED Audio Sync input, Music spectrum and Music gold pulse effects, mapped conservatory tree and presents, and coordinated front equaliser bars across two floors with improved peak response."
