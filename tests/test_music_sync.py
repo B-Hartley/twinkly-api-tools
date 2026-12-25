@@ -218,3 +218,39 @@ class TestFrontMusic(unittest.TestCase):
         for name in (*music.WINDOWS, *music.BUSHES, "Light Tree", "Icicles"):
             self.assertEqual(self.feed.render(music.SPECTRUM, points, 3, 2, 255, name),
                              bytes([5, 2, 1])*2)
+
+    def window(self, name, t=0):
+        panes = self.panes.pane_indices(name, 210)
+        points = music.front_points(name, [(0, j/210) for j in range(210)], panes)
+        frame = self.feed.render(music.SPECTRUM, points, 3, t, 255, name, panes)
+        return [[tuple(frame[j*3:j*3+3]) for j in pane] for pane in panes]
+
+    def test_physical_frequency_order(self):
+        for band, expected in [
+            (1, {"lounge": [0, 1], "master bedroom": [0]}),
+            (3, {"lounge": [1, 2], "master bedroom": [1]}),
+            (6, {"landing": [1]}),
+            (9, {"bar": [1, 2], "office left": [1]}),
+            (15, {"office right": [2]}),
+        ]:
+            self.feed = music.MusicSync()
+            self.send(0, band)
+            for name in music.WINDOWS:
+                active = [i for i, pane in enumerate(self.window(name))
+                          if any(max(pixel) > 10 for pixel in pane)]
+                self.assertEqual(active, expected.get(name, []), (band, name))
+
+    def test_cross_floor_fill_and_peak_release(self):
+        self.send(0, 1)
+        white = (255, 255, 255)
+        self.assertEqual(self.window("master bedroom")[0][-1], white)
+        self.assertNotIn(white, self.window("lounge")[0])
+        self.send(.17, -1)
+        self.assertEqual(self.window("master bedroom", .17)[0][-1], white)
+        self.assertEqual(self.window("master bedroom", .17)[0][0], (5, 2, 1))
+        self.assertGreater(self.window("lounge", .17)[0][0][1], 200)
+        self.send(.65, -1)
+        self.assertIn(white, self.window("lounge", .65)[0])
+        self.assertNotIn(white, self.window("master bedroom", .65)[0])
+        self.send(1., -1)
+        self.assertNotIn(white, self.window("lounge", 1.)[0])

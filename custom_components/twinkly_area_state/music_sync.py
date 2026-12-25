@@ -25,6 +25,23 @@ WINDOWS = {
     "office right": (7, 3), "office left": (10, 3),
     "landing": (13, 2), "master bedroom": (15, 2),
 }
+# Left to right from the street. Keep physical chase slots separate from
+# frequency assignment. Wider downstairs windows repeat the centre or
+# bridge adjacent columns; both floors share the same level and peak.
+# (columns per pane, vertical offset, vertical scale)
+WINDOW_BARS = {
+    "lounge": ((0, (0, 1), 1), 0., .5),
+    "master bedroom": ((0, 1), .5, .5),
+    "landing": ((2, 3), 0., 1.),
+    "bar": ((4, 5, 5, 6), 0., .5),
+    "office left": ((4, 5, 6), .5, .5),
+    "office right": ((7, 8, 9), 0., 1.),
+}
+# Each column has overlapping FFT bins and its own slow gain recovery.
+BINS = ((0, 1, 2), (2, 3, 4), (4, 5), (5, 6, 7),
+        (7, 8), (8, 9, 10), (10, 11), (11, 12, 13), (13, 14), (14, 15))
+
+
 BUSHES = {
     "front left bottom": 0, "front left top": 0, "front right": 1,
     "mid right": 3, "backr bush bottom": 4, "backr bush top": 4,
@@ -136,6 +153,10 @@ class MusicSync:
         if dt >= 1 or dt < 0:
             self.kick = -math.inf
             self.kicks = 0
+            self.bar_reference = [.42] * len(BINS)
+            self.bar_levels = [0.] * len(BINS)
+            self.bar_peaks = [0.] * len(BINS)
+            self.bar_hold = [now] * len(BINS)
             self.tree_level = 0.
             self.beat = -math.inf
             self.beat_count = 0
@@ -168,6 +189,19 @@ class MusicSync:
                 self.hold[i] = now + .22
             decay = max(0, now - max(self.last, self.hold[i])) * 2.3
             self.peaks[i] = max(self.levels[i], self.peaks[i] - decay)
+        # Update once per packet, never once per controller. Limit gain on
+        # quiet inputs and release the marker after a short hold.
+        recovery = math.exp(-dt / 3.)
+        for i, bins in enumerate(BINS):
+            drive = max(self.levels[b] for b in bins)
+            ref = max(.30, drive, self.bar_reference[i] * recovery)
+            self.bar_reference[i] = ref
+            value = min(1., 1.1 * drive / ref)
+            self.bar_levels[i] = value
+            if value >= self.bar_peaks[i]:
+                self.bar_hold[i] = now + .22
+            fall = 1.45 * max(0., now - max(self.last, self.bar_hold[i]))
+            self.bar_peaks[i] = max(value, self.bar_peaks[i] - fall)
         # One envelope for the whole tree. Rise on attacks and fall smoothly.
         target = min(1., .9 * max(self.levels[:6]) + .35 * max(self.levels[6:])
                      + .25 * min(volume, max(bands)) / 255)
@@ -200,7 +234,8 @@ class MusicSync:
             return bytes(((0,) if width == 4 else ()) + base) * len(points)
         name = name.strip().casefold()
         spectrum = effect == SPECTRUM
-        window = spectrum and name in WINDOWS and panes and len(panes) == WINDOWS[name][1]
+        window = (spectrum and name in WINDOWS and panes
+                  and len(panes) == WINDOWS[name][1] and all(panes))
         bush = spectrum and name in BUSHES
         roof = spectrum and name == "icicles"
         if window or bush or roof:
@@ -209,15 +244,20 @@ class MusicSync:
             # Alternate the direction of each bass wave, never run a free clock.
             reverse = self.kicks % 2 == 0
             bass_drive = max(self.levels[:4])
-            edge = max(0., 1 - elapsed / .24)
             if window:
-                upper = WINDOWS[name][0] >= 7
-                # A highlight steps along the 17-pane route with each hit.
-                cursor = (self.beat_count - 1) % 17
-                values = []
-                for slot in range(17):
-                    band = 8 + (slot - 7) * 7 // 9 if slot >= 7 else 3 + slot
-                    values.append(min(1., self.levels[band] * 1.45))
+                columns, offset, scale = WINDOW_BARS[name]
+                values = {}
+                for pane, column in zip(panes, columns):
+                    indices = column if isinstance(column, tuple) else (column,)
+                    value = max(self.bar_levels[j] for j in indices)
+                    peak = max(self.bar_peaks[j] for j in indices)
+                    slot = points[pane[0]][0]
+                    marker = None
+                    if peak > .025 and offset < peak <= offset + scale:
+                        # Snap to an actual row, including sparse LED layouts.
+                        marker = min((points[j][1] for j in pane),
+                                     key=lambda h: abs(offset + scale * h - peak))
+                    values[slot] = value, marker
         bars = spectrum and name == ICICLES
         pulse = effect == SPECTRUM and name in BASS_LIGHTS
         gifts = pulse and name == "presents" and panes and len(panes) == 3
@@ -255,11 +295,13 @@ class MusicSync:
                 strength = min(1., .52 * bass_drive + wave)
                 colour = (1., .16 + .55 * wave, .025) if not reverse else (.8, .1, 1.)
             elif window:
-                value = values[band]
-                strength = min(1., max(0., (value - height) * 7 + value))
-                colour = (.35, .28, 1.) if upper else (.01, 1., .48)
-                if band == cursor and edge:
-                    strength, colour = max(strength, edge), (1., .86, .48)
+                value, marker = values[band]
+                y = offset + scale * height
+                strength = min(1., max(0., (value - y) * 24))
+                colour = ((1., .035, 0.) if y >= .82 else
+                          (1., .48, 0.) if y >= .55 else (.01, 1., .08))
+                if height == marker:
+                    strength, colour = 1., (1., 1., 1.)
             elif roof:
                 # High-frequency transients fall from the roof in staggered drops.
                 treble = self.levels[11 + band * 5 // 16]
