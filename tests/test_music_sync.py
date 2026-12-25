@@ -49,7 +49,7 @@ class TestMusicSync(unittest.TestCase):
             self.assertEqual(len(rgb), 48)
             self.assertEqual(wrgb[::4], bytes(16))
             self.assertEqual(bytes(c for i, c in enumerate(wrgb) if i % 4), rgb)
-            self.assertLessEqual(max(rgb), 64)
+            self.assertGreater(max(rgb), 64)
             self.assertLessEqual(max(frame(3, 10, 17)), 17)
             self.assertEqual(frame(4, 10, 0), bytes(64))
             self.assertGreater(sum(rgb), sum(frame(3, 10.7)))
@@ -57,6 +57,18 @@ class TestMusicSync(unittest.TestCase):
             self.feed.stop()
             self.assertEqual(frame(3, 10), frame(3, 11))
             self.feed.accept(RAMP, 10)
+
+    def test_full_brightness_range(self):
+        packet = music.PACKET.pack(b"00002\0", 255., 255., 1, bytes([255])*16, 0., 0.)
+        self.feed.accept(packet, 0)
+        for name in ("", music.ICICLES, *music.BASS_LIGHTS):
+            for effect in music.EFFECTS:
+                for value in range(256):
+                    frame = self.feed.render(effect, self.points, 4, 0, value, name)
+                    self.assertEqual(max(frame), value)
+                    self.assertEqual(frame[::4], bytes(16))
+                stale = self.feed.render(effect, self.points, 3, 2, 255, name)
+                self.assertEqual(stale, bytes([5, 2, 1]) * 16)
 
     def test_spectrum_follows_position(self):
         self.feed.accept(RAMP, 10)
@@ -76,7 +88,7 @@ class TestEqualiser(unittest.TestCase):
             return RAMP[:18] + bytes([level]) + bytes(15) + RAMP[34:]
         feed.accept(packet(255), 10)
         frame = feed.render(music.SPECTRUM, points, 4, 10, 255, music.ICICLES)
-        self.assertEqual(frame[:4], bytes([0, 6, 64, 9]))
+        self.assertEqual(frame[:4], bytes([0, 10, 255, 31]))
         self.assertEqual(frame[32:], bytes([0, 5, 2, 1]) * 8)
         peak = feed.peaks[0]
         feed.accept(packet(0), 10.2)
@@ -88,6 +100,47 @@ class TestEqualiser(unittest.TestCase):
             def pulse(t):
                 return feed.render(music.SPECTRUM, points, 3, t, 64, name)
             self.assertEqual(pulse(10.5), pulse(10.5)[:3]*16)
-            self.assertGreater(sum(pulse(10.5)), sum(pulse(11.6)))
+            self.assertEqual(pulse(11.6), bytes([5, 2, 1]) * 16)
         feed.accept(packet(0), 12)
         self.assertEqual(max(feed.peaks), 0)
+
+    def test_beat_travel_and_retrigger(self):
+        feed = music.MusicSync()
+        def send(t, bass, peak=0):
+            bands = bytes([bass]*4 + [0]*12)
+            feed.accept(music.PACKET.pack(b"00002", 100., 100., peak, bands, 0., 0.), t)
+        points = ((0, 0.), (8, .5), (15, 1.))
+        def brightest(t, name):
+            frame = feed.render(music.SPECTRUM, points, 3, t, 255, name)
+            return max(range(3), key=lambda i: sum(frame[i*3:i*3+3]))
+        send(0, 0)
+        send(.1, 160)
+        self.assertEqual(feed.beat_count, 1)
+        self.assertEqual([brightest(t, "Conservatory Tree") for t in (.1,.22,.34)], [0,1,2])
+        self.assertEqual([brightest(t, "Presents") for t in (.1,.22,.34)], [2,1,0])
+        send(.2, 210, 1)
+        for i in range(3, 31):
+            send(i / 10, 210, 1)
+        self.assertEqual(feed.beat_count, 1)
+        self.assertLess(feed.levels[0], .35)
+        send(3.1, 0)
+        send(3.2, 200)
+        self.assertEqual(feed.beat_count, 2)
+        self.assertEqual(brightest(3.2, "Presents"), 0)
+
+    def test_individual_presents_and_early_frame(self):
+        spec = importlib.util.spec_from_file_location("panes", path.with_name("panes.py"))
+        panes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(panes)
+        groups = panes.pane_indices("presents", 150)
+        points = music.positions({}, 150)
+        for role, band in enumerate((13, 7, 1)):
+            feed = music.MusicSync()
+            bands = bytes(255 if i == band else 0 for i in range(16))
+            feed.accept(music.PACKET.pack(b"00002", 0., 0., 1, bands, 0., 0.), 1.)
+            frame = feed.render(music.SPECTRUM, points, 3, .98, 255, "Presents", groups)
+            for i, indices in enumerate(groups):
+                pixels = frame[indices[0]*3:(indices[-1]+1)*3]
+                self.assertEqual(max(pixels), 255 if role == i else 5)
+            tips = feed.render(music.SPECTRUM, points, 4, .98, 255, music.ICICLES)
+            self.assertEqual(max(tips), 255)

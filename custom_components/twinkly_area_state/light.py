@@ -703,7 +703,7 @@ class Group:
         mac=m["mac"]
         if getattr(self, "music", None) and effect in self.music.effects:
             frame = self.music.render(effect, self.music_points[mac], m["width"], now,
-                                      brightness if on else 0, m["name"])
+                                      brightness if on else 0, m["name"], self.pane_maps.get(mac))
         elif effect==SLIDE_CHASE:
             frame=slide_frame(m,self.slide_zones,now-self.chase_started,brightness if on else 0,rgbw)
         elif effect in CHASE_EFFECTS:

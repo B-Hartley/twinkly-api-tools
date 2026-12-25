@@ -42,7 +42,7 @@ in the Home Assistant light controls.
   height for the levels. Each member uses its own saved coordinates, falling
   back to wire order. Pane-specific selection is not supported.
 
-The effects use the normal group transport, with a 64/255 software channel cap.
+The effects use the normal group transport, with the full 0–255 brightness range.
 Standalone HTTP controllers refresh more slowly. If lights lag, increase Light
 timing in Music Assistant. The listener stores the latest features only.
 Loss of signal fades to dim amber within a second. Turning the input off also
@@ -53,6 +53,11 @@ then disable Music input and remove WLED Sync from the group.
 
 With Music spectrum, Conservatory Icicles shows 16 columns from bass on the
 left to treble on the right using the saved map. Each fills from the bottom
-in green, amber and red. White peak markers hold for 220 ms and then fall.
-Conservatory Tree and Presents pulse gold together to the lowest four bands.
+in green, amber and red. White tips flash on hits. Peak markers hold for 220 ms and then fall.
+Each column responds to changes against its own recent average. A bass attack
+or fresh peak sends a coloured stripe up the tree. A 340 ms gap between triggers
+limits repeated accents. The small present flashes ice blue to treble (bands
+12–16), the medium fills mint green to midrange (5–11), and the large pulses
+gold to bass (1–4). Without verified present partitions the controller falls
+back to a single alternating sweep.
 These roles use controller names. Other names retain the original spectrum.
