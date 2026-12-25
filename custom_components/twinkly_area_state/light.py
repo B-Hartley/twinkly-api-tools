@@ -388,6 +388,9 @@ class Group:
                         self.pane_effects[key]="Solid"
             if self.music:
                 layout = slide_2d.get(mac) or slide_3d.get(mac) or {}
+                # The joined 2D projection can mix front and rear tree heights.
+                if name == "conservatory tree" and mac in self.geometry:
+                    layout = slide_3d[mac]
                 self.music_points[mac] = self.music.positions(layout, m["led_count"], m["name"])
                 patterns.update(dict.fromkeys(self.music.effects))
             self.patterns[mac]=patterns

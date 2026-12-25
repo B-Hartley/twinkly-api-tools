@@ -102,6 +102,7 @@ class MusicSync:
         self.received += 1
         dt = now - self.last
         if dt >= 1 or dt < 0:
+            self.tree_level = 0.
             self.beat = -math.inf
             self.beat_count = 0
             self.previous_peak = False
@@ -130,6 +131,10 @@ class MusicSync:
                 self.hold[i] = now + .22
             decay = max(0, now - max(self.last, self.hold[i])) * 2.3
             self.peaks[i] = max(self.levels[i], self.peaks[i] - decay)
+        # One envelope for the whole tree. Rise on attacks and fall smoothly.
+        target = min(1., .9 * max(self.levels[:6]) + .35 * max(self.levels[6:])
+                     + .25 * min(volume, max(bands)) / 255)
+        self.tree_level = max(target, self.tree_level - 2.6 * dt)
         self.last, self.volume, self.bands = now, volume / 255, bands
         if peak:
             self.hit = now
@@ -172,10 +177,12 @@ class MusicSync:
             low = min(1., 1.3 * max(self.levels[:4]))
             middle = min(1., 1.25 * max(self.levels[4:11]))
             high = min(1., 1.6 * max(self.levels[11:]))
-        if pulse:
+        tree = pulse and name == "conservatory tree"
+        if tree:
+            fill = max(0., self.tree_level - 2.6 * max(0., age - .12))
+        elif pulse and not gifts:
             bass_level = .35 * max(self.levels[:4])
             phase = max(0., now - self.beat) / .33
-            tree = name == "conservatory tree"
             tint = PALETTE[(self.beat_count * 5) % 16]
         if bars:
             # Select the closest actual LED even on sparse vertical drops.
@@ -192,6 +199,12 @@ class MusicSync:
                 if self.peaks[band] > .06 and height == markers[band]:
                     flash = max(0., 1 - max(0., now - self.beat) / .145)
                     strength, colour = .4 + .6 * flash, (1, 1, 1)
+            elif tree:
+                strength = float(fill > .02 and height <= fill)
+                colour = ((1, .04, 0) if height >= .83 else
+                          (1, .52, .01) if height >= .6 else (.015, 1, .1))
+                if strength and height > fill - .065:
+                    colour = (1, 1, 1)
             elif gifts:
                 role, y = roles[index]
                 if role == 0:  # Small: high percussion
@@ -202,9 +215,9 @@ class MusicSync:
                 else:  # Large: bass drum
                     strength, colour = low, (1, .16 + .4 * low, .025)
             elif pulse:
-                # A rising stripe on the tree and alternating sweeps on the gifts.
-                pos = height if tree else band / 15
-                if not tree and self.beat_count % 2:
+                # Fallback for presents without verified partitions.
+                pos = band / 15
+                if self.beat_count % 2:
                     pos = 1 - pos
                 wave = max(0., 1 - abs(pos - phase * 1.35) / .35)
                 strength = max(bass_level, min(1., 1.65 * wave))

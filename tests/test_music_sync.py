@@ -116,7 +116,6 @@ class TestEqualiser(unittest.TestCase):
         send(0, 0)
         send(.1, 160)
         self.assertEqual(feed.beat_count, 1)
-        self.assertEqual([brightest(t, "Conservatory Tree") for t in (.1,.22,.34)], [0,1,2])
         self.assertEqual([brightest(t, "Presents") for t in (.1,.22,.34)], [2,1,0])
         send(.2, 210, 1)
         for i in range(3, 31):
@@ -144,3 +143,22 @@ class TestEqualiser(unittest.TestCase):
                 self.assertEqual(max(pixels), 255 if role == i else 5)
             tips = feed.render(music.SPECTRUM, points, 4, .98, 255, music.ICICLES)
             self.assertEqual(max(tips), 255)
+
+    def test_tree_contiguous_fill_and_release(self):
+        feed = music.MusicSync()
+        # Alternate sides and reverse physical height in wire order.
+        pts = tuple((band, y / 20) for y in reversed(range(21)) for band in (0, 15))
+        def lit_rows(t, value):
+            feed.accept(music.PACKET.pack(b"00002", 0., value, 0, bytes([value])*16, 0., 0.), t)
+            frame = feed.render(music.SPECTRUM, pts, 4, t, 255, "Conservatory Tree")
+            rows = [frame[i:i+8] for i in range(0, len(frame), 8)][::-1]
+            self.assertTrue(all(row[:4] == row[4:] for row in rows))
+            lit = [max(row) == 255 for row in rows]
+            self.assertEqual(lit, sorted(lit, reverse=True))
+            return sum(lit)
+        self.assertEqual(lit_rows(0, 0), 0)
+        self.assertEqual(lit_rows(.05, 255), 21)
+        a = lit_rows(.15, 0)
+        b = lit_rows(.25, 0)
+        self.assertTrue(21 > a > b > 0)
+        self.assertEqual(lit_rows(.65, 0), 0)
