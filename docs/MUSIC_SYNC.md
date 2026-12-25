@@ -48,3 +48,11 @@ timing in Music Assistant. The listener stores the latest features only.
 Loss of signal fades to dim amber within a second. Turning the input off also
 leaves dim amber. To finish, choose the previous movie or turn the light off,
 then disable Music input and remove WLED Sync from the group.
+
+## Conservatory equaliser
+
+With Music spectrum, Conservatory Icicles shows 16 columns from bass on the
+left to treble on the right using the saved map. Each fills from the bottom
+in green, amber and red. White peak markers hold for 220 ms and then fall.
+Conservatory Tree and Presents pulse gold together to the lowest four bands.
+These roles use controller names. Other names retain the original spectrum.

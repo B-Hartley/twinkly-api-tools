@@ -62,3 +62,32 @@ class TestMusicSync(unittest.TestCase):
         self.feed.accept(RAMP, 10)
         frame = self.feed.render(music.SPECTRUM, ((0, 0), (15, 0)), 3, 10, 64)
         self.assertGreater(sum(frame[3:]), sum(frame[:3]))
+
+
+class TestEqualiser(unittest.TestCase):
+    def test_columns_and_peaks(self):
+        feed = music.MusicSync()
+        points = music.positions({"coordinates": [
+            {"x": x, "y": y} for x in (0, 1) for y in range(8)
+        ]}, 16, music.ICICLES)
+        self.assertEqual(points[0], (0, .0625))
+        self.assertEqual(points[-1], (15, .9375))
+        def packet(level):
+            return RAMP[:18] + bytes([level]) + bytes(15) + RAMP[34:]
+        feed.accept(packet(255), 10)
+        frame = feed.render(music.SPECTRUM, points, 4, 10, 255, music.ICICLES)
+        self.assertEqual(frame[:4], bytes([0, 6, 64, 9]))
+        self.assertEqual(frame[32:], bytes([0, 5, 2, 1]) * 8)
+        peak = feed.peaks[0]
+        feed.accept(packet(0), 10.2)
+        self.assertGreater(peak, feed.levels[0])
+        self.assertEqual(peak, feed.peaks[0])
+        feed.accept(packet(0), 10.5)
+        self.assertLess(feed.peaks[0], peak)
+        for name in music.BASS_LIGHTS:
+            def pulse(t):
+                return feed.render(music.SPECTRUM, points, 3, t, 64, name)
+            self.assertEqual(pulse(10.5), pulse(10.5)[:3]*16)
+            self.assertGreater(sum(pulse(10.5)), sum(pulse(11.6)))
+        feed.accept(packet(0), 12)
+        self.assertEqual(max(feed.peaks), 0)
