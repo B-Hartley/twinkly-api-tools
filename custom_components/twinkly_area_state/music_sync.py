@@ -19,6 +19,37 @@ ICICLES = "conservatory icicles"
 BASS_LIGHTS = {"conservatory tree", "presents"}
 
 
+# Order follows the installed house chase, returning across the upper floor.
+WINDOWS = {
+    "lounge": (0, 3), "bar": (3, 4),
+    "office right": (7, 3), "office left": (10, 3),
+    "landing": (13, 2), "master bedroom": (15, 2),
+}
+BUSHES = {
+    "front left bottom": 0, "front left top": 0, "front right": 1,
+    "mid right": 3, "backr bush bottom": 4, "backr bush top": 4,
+    "backl bush": 5,
+}
+
+
+def front_points(name, points, panes):
+    """Cache physical pane order and normalize heights within each window pane."""
+    if name not in WINDOWS and name != "front right":
+        return points
+    start, count = WINDOWS.get(name, (1, 2))
+    if (not panes or len(panes) != count or not all(panes)
+            or sorted(j for pane in panes for j in pane) != list(range(len(points)))):
+        return points
+    mapped = list(points)
+    for i, indices in enumerate(panes):
+        ys = [points[j][1] for j in indices]
+        low, span = min(ys), max(ys) - min(ys)
+        slot = start + (count - 1 - i if start >= 7 else i)
+        for j, y in zip(indices, ys):
+            mapped[j] = (slot, (y-low)/span if span else 0.)
+    return tuple(mapped)
+
+
 def positions(layout, count, name=""):
     """Map X to band and Y to height, with wire order for unmapped strips."""
     try:
@@ -50,6 +81,7 @@ class MusicSync:
     """One bounded snapshot shared by all lights. Socket exists only when enabled."""
     effects = EFFECTS
     positions = staticmethod(positions)
+    front_points = staticmethod(front_points)
 
     def __init__(self):
         self.sock = None
@@ -102,6 +134,8 @@ class MusicSync:
         self.received += 1
         dt = now - self.last
         if dt >= 1 or dt < 0:
+            self.kick = -math.inf
+            self.kicks = 0
             self.tree_level = 0.
             self.beat = -math.inf
             self.beat_count = 0
@@ -114,6 +148,9 @@ class MusicSync:
             dt = .05
         # Detect fresh bass attacks, not sustained loudness or a held peak bit.
         rise = sum(max(0, a-b) for a, b in zip(bands[:4], self.bands[:4]))
+        if rise >= 48 and now - self.kick >= .34:
+            self.kick = now
+            self.kicks += 1
         onset = rise >= 48 or (peak and not self.previous_peak and max(bands) >= 24)
         if onset and now - self.beat >= .34:
             self.beat = now
@@ -162,7 +199,26 @@ class MusicSync:
         if not fade or not brightness:
             return bytes(((0,) if width == 4 else ()) + base) * len(points)
         name = name.strip().casefold()
-        bars = effect == SPECTRUM and name == ICICLES
+        spectrum = effect == SPECTRUM
+        window = spectrum and name in WINDOWS and panes and len(panes) == WINDOWS[name][1]
+        bush = spectrum and name in BUSHES
+        roof = spectrum and name == "icicles"
+        if window or bush or roof:
+            elapsed = max(0., now - self.beat)
+            kick_age = max(0., now - self.kick)
+            # Alternate the direction of each bass wave, never run a free clock.
+            reverse = self.kicks % 2 == 0
+            bass_drive = max(self.levels[:4])
+            edge = max(0., 1 - elapsed / .24)
+            if window:
+                upper = WINDOWS[name][0] >= 7
+                # A highlight steps along the 17-pane route with each hit.
+                cursor = (self.beat_count - 1) % 17
+                values = []
+                for slot in range(17):
+                    band = 8 + (slot - 7) * 7 // 9 if slot >= 7 else 3 + slot
+                    values.append(min(1., self.levels[band] * 1.45))
+        bars = spectrum and name == ICICLES
         pulse = effect == SPECTRUM and name in BASS_LIGHTS
         gifts = pulse and name == "presents" and panes and len(panes) == 3
         if gifts:
@@ -177,7 +233,7 @@ class MusicSync:
             low = min(1., 1.3 * max(self.levels[:4]))
             middle = min(1., 1.25 * max(self.levels[4:11]))
             high = min(1., 1.6 * max(self.levels[11:]))
-        tree = pulse and name == "conservatory tree"
+        tree = spectrum and name in ("conservatory tree", "light tree")
         if tree:
             fill = max(0., self.tree_level - 2.6 * max(0., age - .12))
         elif pulse and not gifts:
@@ -192,7 +248,25 @@ class MusicSync:
                     markers[b] = h
         result = bytearray()
         for index, (band, height) in enumerate(points):
-            if bars:
+            if bush:
+                stop = band if name == "front right" and band in (1, 2) else BUSHES[name]
+                distance = 5 - stop if reverse else stop
+                wave = max(0., 1 - abs(kick_age - distance * .058) / .135)
+                strength = min(1., .52 * bass_drive + wave)
+                colour = (1., .16 + .55 * wave, .025) if not reverse else (.8, .1, 1.)
+            elif window:
+                value = values[band]
+                strength = min(1., max(0., (value - height) * 7 + value))
+                colour = (.35, .28, 1.) if upper else (.01, 1., .48)
+                if band == cursor and edge:
+                    strength, colour = max(strength, edge), (1., .86, .48)
+            elif roof:
+                # High-frequency transients fall from the roof in staggered drops.
+                treble = self.levels[11 + band * 5 // 16]
+                drop = max(0., 1 - abs(1 - height - elapsed * 3 + (band % 4) * .08) * 4)
+                strength = min(1., 1.5 * treble + .7 * drop)
+                colour = (.14 + .86 * drop, .68 + .32 * drop, 1.)
+            elif bars:
                 strength = float(height <= self.levels[band] and self.levels[band] > 0)
                 colour = ((1, .05, 0) if height >= .8 else
                           (1, .55, 0) if height >= .55 else (.02, 1, .12))
