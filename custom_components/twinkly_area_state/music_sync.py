@@ -134,8 +134,10 @@ class MusicSync:
         accent = max(0, 1 - max(0, now - self.hit) / .38)
         bass = max(self.bands[:4]) / 255
         level = min(1, .45 * bass + .35 * self.volume + .20 * accent)
-        cap = min(brightness, 64)
-        base = (round(.08 * cap), round(.035 * cap), round(.01 * cap))
+        brightness = max(0, min(brightness, 255))
+        # Preserve the dim amber floor even at full output.
+        background = min(brightness, 64)
+        base = (round(.08 * background), round(.035 * background), round(.01 * background))
         if not fade or not brightness:
             return bytes(((0,) if width == 4 else ()) + base) * len(points)
         name = name.strip().casefold()
@@ -169,5 +171,5 @@ class MusicSync:
             if width == 4:
                 result.append(0)
             for channel, floor in zip(colour, base):
-                result.append(round(floor + (cap - floor) * channel * strength * fade))
+                result.append(round(floor + (brightness - floor) * channel * strength * fade))
         return bytes(result)

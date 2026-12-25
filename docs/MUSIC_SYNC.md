@@ -42,7 +42,7 @@ in the Home Assistant light controls.
   height for the levels. Each member uses its own saved coordinates, falling
   back to wire order. Pane-specific selection is not supported.
 
-The effects use the normal group transport, with a 64/255 software channel cap.
+The effects use the normal group transport, with the full 0–255 brightness range.
 Standalone HTTP controllers refresh more slowly. If lights lag, increase Light
 timing in Music Assistant. The listener stores the latest features only.
 Loss of signal fades to dim amber within a second. Turning the input off also
