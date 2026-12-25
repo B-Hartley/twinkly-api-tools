@@ -985,6 +985,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TwinklyConfigEntry) -> b
         "stop_countdown_test": show.stop,
         "stop_christmas_show": show.stop,
     }
+    from .music_sync import MusicSync
+    ctx["music_sync"] = MusicSync()
     entry.runtime_data = ctx
     platforms = ["button", "sensor", "switch", "select"]
     if not maintenance.enabled:

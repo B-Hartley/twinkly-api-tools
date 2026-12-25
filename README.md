@@ -606,3 +606,5 @@ cannot restore their RGB(W) frames. A changed catalogue is reported,
 not silently "fixed". The script stops on failed verification but may
 already have changed cloud/local state; never blindly rerun it.
 Playback must be checked manually in the Twinkly app.
+
+[Experimental Music Assistant input and effects](docs/MUSIC_SYNC.md)
