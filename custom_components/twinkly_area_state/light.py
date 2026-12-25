@@ -388,7 +388,7 @@ class Group:
                         self.pane_effects[key]="Solid"
             if self.music:
                 layout = slide_2d.get(mac) or slide_3d.get(mac) or {}
-                self.music_points[mac] = self.music.positions(layout, m["led_count"])
+                self.music_points[mac] = self.music.positions(layout, m["led_count"], m["name"])
                 patterns.update(dict.fromkeys(self.music.effects))
             self.patterns[mac]=patterns
             if self.effects[m["mac"]] not in patterns:
@@ -703,7 +703,7 @@ class Group:
         mac=m["mac"]
         if getattr(self, "music", None) and effect in self.music.effects:
             frame = self.music.render(effect, self.music_points[mac], m["width"], now,
-                                      brightness if on else 0)
+                                      brightness if on else 0, m["name"])
         elif effect==SLIDE_CHASE:
             frame=slide_frame(m,self.slide_zones,now-self.chase_started,brightness if on else 0,rgbw)
         elif effect in CHASE_EFFECTS:

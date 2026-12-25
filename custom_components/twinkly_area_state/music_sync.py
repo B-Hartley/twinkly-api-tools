@@ -15,7 +15,11 @@ EFFECTS = (SPECTRUM, PULSE)
 PALETTE = tuple(colorsys.hsv_to_rgb(i / 20, .88, 1) for i in range(16))
 
 
-def positions(layout, count):
+ICICLES = "conservatory icicles"
+BASS_LIGHTS = {"conservatory tree", "presents"}
+
+
+def positions(layout, count, name=""):
     """Map X to band and Y to height, with wire order for unmapped strips."""
     try:
         points = layout["coordinates"]
@@ -28,6 +32,13 @@ def positions(layout, count):
         width, height = max(xs) - left, max(ys) - bottom
         if not math.isfinite(width + height) or not width:
             raise ValueError
+        if name.strip().casefold() == ICICLES and height:
+            # Give each column its own floor, including shorter drops.
+            columns = [min(15, int(16 * (x-left)/width)) for x in xs]
+            rows = [sorted(set(y for b, y in zip(columns, ys) if b == i))
+                    for i in range(16)]
+            return tuple((b, (rows[b].index(y) + .5) / len(rows[b]))
+                         for b, y in zip(columns, ys))
         return tuple((min(15, int(16 * (x-left)/width)),
                       (y-bottom)/height if height else 0)
                      for x, y in zip(xs, ys))
@@ -89,6 +100,20 @@ class MusicSync:
                 or not all(map(math.isfinite, (raw, magnitude, frequency)))):
             return
         self.received += 1
+        dt = now - self.last
+        if dt >= 1 or dt < 0:
+            self.levels = [0.] * 16
+            self.peaks = [0.] * 16
+            self.hold = [now] * 16
+            dt = .05
+        for i, raw_level in enumerate(bands):
+            target = math.sqrt(max(0, raw_level - 5) / 250)
+            tau = .035 if target > self.levels[i] else .28
+            self.levels[i] += (target - self.levels[i]) * (1 - math.exp(-dt / tau))
+            if self.levels[i] >= self.peaks[i]:
+                self.hold[i] = now + .22
+            decay = max(0, now - max(self.last, self.hold[i])) * .9
+            self.peaks[i] = max(self.levels[i], self.peaks[i] - decay)
         self.last, self.volume, self.bands = now, volume / 255, bands
         if peak:
             self.hit = now
@@ -102,7 +127,7 @@ class MusicSync:
             return "stale"
         return "receiving" if self.volume or any(self.bands) else "silent"
 
-    def render(self, effect, points, width, now, brightness):
+    def render(self, effect, points, width, now, brightness, name=""):
         """Return wire-order bytes, fading to a dim warm background on loss."""
         age = max(0, now - self.last)
         fade = max(0, min(1, (1 - age) / .7))
@@ -113,9 +138,28 @@ class MusicSync:
         base = (round(.08 * cap), round(.035 * cap), round(.01 * cap))
         if not fade or not brightness:
             return bytes(((0,) if width == 4 else ()) + base) * len(points)
+        name = name.strip().casefold()
+        bars = effect == SPECTRUM and name == ICICLES
+        pulse = effect == SPECTRUM and name in BASS_LIGHTS
+        if pulse:
+            bass_level = max(self.levels[:4]) ** 2
+        if bars:
+            # Select the closest actual LED even on sparse vertical drops.
+            markers = [None] * 16
+            for b, h in points:
+                if markers[b] is None or abs(h-self.peaks[b]) < abs(markers[b]-self.peaks[b]):
+                    markers[b] = h
         result = bytearray()
         for band, height in points:
-            if effect == SPECTRUM:
+            if bars:
+                strength = float(height <= self.levels[band] and self.levels[band] > 0)
+                colour = ((1, .05, 0) if height >= .8 else
+                          (1, .55, 0) if height >= .55 else (.02, 1, .12))
+                if self.peaks[band] > .06 and height == markers[band]:
+                    strength, colour = 1., (1, 1, 1)
+            elif pulse:
+                strength, colour = bass_level, (1, .52, .12)
+            elif effect == SPECTRUM:
                 energy = self.bands[band] / 255
                 strength = energy * min(1, max(0, 8 * (energy - height) + 1))
                 colour = PALETTE[band]
