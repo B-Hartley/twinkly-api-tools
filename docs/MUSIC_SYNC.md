@@ -55,7 +55,9 @@ With Music spectrum, Conservatory Icicles shows 16 columns from bass on the
 left to treble on the right using the saved map. Each fills from the bottom
 in green, amber and red. White tips flash on hits. Peak markers hold for 220 ms and then fall.
 Each column responds to changes against its own recent average. A bass attack
-or fresh peak sends a coloured stripe up the tree and across the presents,
-reversing across the presents on the next hit. A 340 ms gap between triggers
-limits repeated accents. Sustained bass gives a softer gold glow.
+or fresh peak sends a coloured stripe up the tree. A 340 ms gap between triggers
+limits repeated accents. The small present flashes ice blue to treble (bands
+12–16), the medium fills mint green to midrange (5–11), and the large pulses
+gold to bass (1–4). Without verified present partitions the controller falls
+back to a single alternating sweep.
 These roles use controller names. Other names retain the original spectrum.

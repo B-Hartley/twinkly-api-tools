@@ -143,7 +143,7 @@ class MusicSync:
             return "stale"
         return "receiving" if self.volume or any(self.bands) else "silent"
 
-    def render(self, effect, points, width, now, brightness, name=""):
+    def render(self, effect, points, width, now, brightness, name="", panes=None):
         """Return wire-order bytes, fading to a dim warm background on loss."""
         age = max(0, now - self.last)
         fade = max(0, min(1, (1 - age) / .7))
@@ -159,6 +159,19 @@ class MusicSync:
         name = name.strip().casefold()
         bars = effect == SPECTRUM and name == ICICLES
         pulse = effect == SPECTRUM and name in BASS_LIGHTS
+        gifts = pulse and name == "presents" and panes and len(panes) == 3
+        if gifts:
+            # Use the verified controller partitions, independent of group X order.
+            roles = [None] * len(points)
+            for role, indices in enumerate(panes):
+                ys = [points[j][1] for j in indices]
+                bottom, span = min(ys), max(ys) - min(ys)
+                for k, j in enumerate(indices):
+                    y = (ys[k] - bottom) / span if span else k / len(indices)
+                    roles[j] = (role, y)
+            low = min(1., 1.3 * max(self.levels[:4]))
+            middle = min(1., 1.25 * max(self.levels[4:11]))
+            high = min(1., 1.6 * max(self.levels[11:]))
         if pulse:
             bass_level = .35 * max(self.levels[:4])
             phase = max(0., now - self.beat) / .33
@@ -171,14 +184,23 @@ class MusicSync:
                 if markers[b] is None or abs(h-self.peaks[b]) < abs(markers[b]-self.peaks[b]):
                     markers[b] = h
         result = bytearray()
-        for band, height in points:
+        for index, (band, height) in enumerate(points):
             if bars:
                 strength = float(height <= self.levels[band] and self.levels[band] > 0)
                 colour = ((1, .05, 0) if height >= .8 else
                           (1, .55, 0) if height >= .55 else (.02, 1, .12))
                 if self.peaks[band] > .06 and height == markers[band]:
-                    flash = max(0., 1 - (now - self.beat) / .145)
+                    flash = max(0., 1 - max(0., now - self.beat) / .145)
                     strength, colour = .4 + .6 * flash, (1, 1, 1)
+            elif gifts:
+                role, y = roles[index]
+                if role == 0:  # Small: high percussion
+                    strength, colour = high ** 2, (.55, .85, 1)
+                elif role == 1:  # Medium: rising midrange fill
+                    strength = min(1., max(0., (middle - y) * 8 + middle))
+                    colour = (.05, 1, .55)
+                else:  # Large: bass drum
+                    strength, colour = low, (1, .16 + .4 * low, .025)
             elif pulse:
                 # A rising stripe on the tree and alternating sweeps on the gifts.
                 pos = height if tree else band / 15

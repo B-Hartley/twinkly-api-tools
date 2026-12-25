@@ -127,3 +127,20 @@ class TestEqualiser(unittest.TestCase):
         send(3.2, 200)
         self.assertEqual(feed.beat_count, 2)
         self.assertEqual(brightest(3.2, "Presents"), 0)
+
+    def test_individual_presents_and_early_frame(self):
+        spec = importlib.util.spec_from_file_location("panes", path.with_name("panes.py"))
+        panes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(panes)
+        groups = panes.pane_indices("presents", 150)
+        points = music.positions({}, 150)
+        for role, band in enumerate((13, 7, 1)):
+            feed = music.MusicSync()
+            bands = bytes(255 if i == band else 0 for i in range(16))
+            feed.accept(music.PACKET.pack(b"00002", 0., 0., 1, bands, 0., 0.), 1.)
+            frame = feed.render(music.SPECTRUM, points, 3, .98, 255, "Presents", groups)
+            for i, indices in enumerate(groups):
+                pixels = frame[indices[0]*3:(indices[-1]+1)*3]
+                self.assertEqual(max(pixels), 255 if role == i else 5)
+            tips = feed.render(music.SPECTRUM, points, 4, .98, 255, music.ICICLES)
+            self.assertEqual(max(tips), 255)
