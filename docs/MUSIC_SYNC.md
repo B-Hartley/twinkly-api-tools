@@ -53,6 +53,9 @@ then disable Music input and remove WLED Sync from the group.
 
 With Music spectrum, Conservatory Icicles shows 16 columns from bass on the
 left to treble on the right using the saved map. Each fills from the bottom
-in green, amber and red. White peak markers hold for 220 ms and then fall.
-Conservatory Tree and Presents pulse gold together to the lowest four bands.
+in green, amber and red. White tips flash on hits. Peak markers hold for 220 ms and then fall.
+Each column responds to changes against its own recent average. A bass attack
+or fresh peak sends a coloured stripe up the tree and across the presents,
+reversing across the presents on the next hit. A 340 ms gap between triggers
+limits repeated accents. Sustained bass gives a softer gold glow.
 These roles use controller names. Other names retain the original spectrum.

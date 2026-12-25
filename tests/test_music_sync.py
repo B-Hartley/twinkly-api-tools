@@ -60,12 +60,11 @@ class TestMusicSync(unittest.TestCase):
 
     def test_full_brightness_range(self):
         packet = music.PACKET.pack(b"00002\0", 255., 255., 1, bytes([255])*16, 0., 0.)
-        for i in range(10):
-            self.feed.accept(packet, i / 20)
+        self.feed.accept(packet, 0)
         for name in ("", music.ICICLES, *music.BASS_LIGHTS):
             for effect in music.EFFECTS:
                 for value in range(256):
-                    frame = self.feed.render(effect, self.points, 4, .45, value, name)
+                    frame = self.feed.render(effect, self.points, 4, 0, value, name)
                     self.assertEqual(max(frame), value)
                     self.assertEqual(frame[::4], bytes(16))
                 stale = self.feed.render(effect, self.points, 3, 2, 255, name)
@@ -101,6 +100,30 @@ class TestEqualiser(unittest.TestCase):
             def pulse(t):
                 return feed.render(music.SPECTRUM, points, 3, t, 64, name)
             self.assertEqual(pulse(10.5), pulse(10.5)[:3]*16)
-            self.assertGreater(sum(pulse(10.5)), sum(pulse(11.6)))
+            self.assertEqual(pulse(11.6), bytes([5, 2, 1]) * 16)
         feed.accept(packet(0), 12)
         self.assertEqual(max(feed.peaks), 0)
+
+    def test_beat_travel_and_retrigger(self):
+        feed = music.MusicSync()
+        def send(t, bass, peak=0):
+            bands = bytes([bass]*4 + [0]*12)
+            feed.accept(music.PACKET.pack(b"00002", 100., 100., peak, bands, 0., 0.), t)
+        points = ((0, 0.), (8, .5), (15, 1.))
+        def brightest(t, name):
+            frame = feed.render(music.SPECTRUM, points, 3, t, 255, name)
+            return max(range(3), key=lambda i: sum(frame[i*3:i*3+3]))
+        send(0, 0)
+        send(.1, 160)
+        self.assertEqual(feed.beat_count, 1)
+        self.assertEqual([brightest(t, "Conservatory Tree") for t in (.1,.22,.34)], [0,1,2])
+        self.assertEqual([brightest(t, "Presents") for t in (.1,.22,.34)], [2,1,0])
+        send(.2, 210, 1)
+        for i in range(3, 31):
+            send(i / 10, 210, 1)
+        self.assertEqual(feed.beat_count, 1)
+        self.assertLess(feed.levels[0], .35)
+        send(3.1, 0)
+        send(3.2, 200)
+        self.assertEqual(feed.beat_count, 2)
+        self.assertEqual(brightest(3.2, "Presents"), 0)

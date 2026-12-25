@@ -102,17 +102,33 @@ class MusicSync:
         self.received += 1
         dt = now - self.last
         if dt >= 1 or dt < 0:
+            self.beat = -math.inf
+            self.beat_count = 0
+            self.previous_peak = False
+            self.mean = [0.] * 16
+            self.bands = bytes(16)
             self.levels = [0.] * 16
             self.peaks = [0.] * 16
             self.hold = [now] * 16
             dt = .05
+        # Detect fresh bass attacks, not sustained loudness or a held peak bit.
+        rise = sum(max(0, a-b) for a, b in zip(bands[:4], self.bands[:4]))
+        onset = rise >= 48 or (peak and not self.previous_peak and max(bands) >= 24)
+        if onset and now - self.beat >= .34:
+            self.beat = now
+            self.beat_count += 1
+        self.previous_peak = bool(peak)
         for i, raw_level in enumerate(bands):
-            target = math.sqrt(max(0, raw_level - 5) / 250)
-            tau = .035 if target > self.levels[i] else .28
+            # Compare each band with its own recent level to expose quieter hits.
+            energy = max(0, raw_level - 5) / 250
+            delta = energy - self.mean[i]
+            target = min(1., max(0., .32 * energy + 1.5 * delta))
+            self.mean[i] += delta * (1 - math.exp(-dt / .65))
+            tau = .012 if target > self.levels[i] else .115
             self.levels[i] += (target - self.levels[i]) * (1 - math.exp(-dt / tau))
             if self.levels[i] >= self.peaks[i]:
                 self.hold[i] = now + .22
-            decay = max(0, now - max(self.last, self.hold[i])) * .9
+            decay = max(0, now - max(self.last, self.hold[i])) * 2.3
             self.peaks[i] = max(self.levels[i], self.peaks[i] - decay)
         self.last, self.volume, self.bands = now, volume / 255, bands
         if peak:
@@ -144,7 +160,10 @@ class MusicSync:
         bars = effect == SPECTRUM and name == ICICLES
         pulse = effect == SPECTRUM and name in BASS_LIGHTS
         if pulse:
-            bass_level = max(self.levels[:4]) ** 2
+            bass_level = .35 * max(self.levels[:4])
+            phase = max(0., now - self.beat) / .33
+            tree = name == "conservatory tree"
+            tint = PALETTE[(self.beat_count * 5) % 16]
         if bars:
             # Select the closest actual LED even on sparse vertical drops.
             markers = [None] * 16
@@ -158,9 +177,16 @@ class MusicSync:
                 colour = ((1, .05, 0) if height >= .8 else
                           (1, .55, 0) if height >= .55 else (.02, 1, .12))
                 if self.peaks[band] > .06 and height == markers[band]:
-                    strength, colour = 1., (1, 1, 1)
+                    flash = max(0., 1 - (now - self.beat) / .145)
+                    strength, colour = .4 + .6 * flash, (1, 1, 1)
             elif pulse:
-                strength, colour = bass_level, (1, .52, .12)
+                # A rising stripe on the tree and alternating sweeps on the gifts.
+                pos = height if tree else band / 15
+                if not tree and self.beat_count % 2:
+                    pos = 1 - pos
+                wave = max(0., 1 - abs(pos - phase * 1.35) / .35)
+                strength = max(bass_level, min(1., 1.65 * wave))
+                colour = tint if wave else (1, .52, .12)
             elif effect == SPECTRUM:
                 energy = self.bands[band] / 255
                 strength = energy * min(1, max(0, 8 * (energy - height) + 1))
