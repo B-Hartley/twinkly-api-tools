@@ -389,9 +389,11 @@ class Group:
             if self.music:
                 layout = slide_2d.get(mac) or slide_3d.get(mac) or {}
                 # The joined 2D projection can mix front and rear tree heights.
-                if name == "conservatory tree" and mac in self.geometry:
+                if name in ("conservatory tree", "light tree") and mac in self.geometry:
                     layout = slide_3d[mac]
                 self.music_points[mac] = self.music.positions(layout, m["led_count"], m["name"])
+                self.music_points[mac] = self.music.front_points(
+                    name, self.music_points[mac], self.pane_maps.get(mac))
                 patterns.update(dict.fromkeys(self.music.effects))
             self.patterns[mac]=patterns
             if self.effects[m["mac"]] not in patterns:
@@ -1431,6 +1433,14 @@ async def update_together(targets,on,kwargs,combined=False):
             for result in results:
                 if isinstance(result,BaseException):
                     raise result
+            # Clear stale follower movies before a fresh whole-front music start.
+            # Existing streams and other groups are left alone.
+            for g, values in changes:
+                if (g in starting and len(values) == len(g.members)
+                        and any(m["name"].casefold() == "light tree" for m in g.members)
+                        and all(effect == "Music spectrum" for _, effect in values.values())):
+                    await g.mode("off")
+                    await asyncio.sleep(.35)
             results=await asyncio.gather(*(g.mode("rt") for g in starting),return_exceptions=True)
             for result in results:
                 if isinstance(result,BaseException):

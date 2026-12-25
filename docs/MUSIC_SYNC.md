@@ -62,3 +62,20 @@ limits repeated accents. The small present flashes ice blue to treble (bands
 gold to bass (1–4). Without verified present partitions the controller falls
 back to a single alternating sweep.
 These roles use controller names. Other names retain the original spectrum.
+
+## Front Music spectrum
+
+Select Music spectrum on the Front group. A fresh full-group start clears the
+controllers before real-time playback. To reclaim a follower that has reverted
+to a movie, turn the Front group off, then start Music spectrum again.
+
+- Bass attacks send gold and violet waves in alternating directions across
+  six bushes. The two halves of a tall bush move together.
+- Seven lounge and bar panes fill in green to the low mids. The ten office,
+  landing and bedroom panes answer in violet across the higher bands. A gold
+  highlight follows the window chase route one step per detected hit.
+- The light tree fills as a single level meter. The roof icicles pick up
+  treble and send staggered blue-white drops down on hits.
+
+The show uses the shared input. Front and Conservatory remain independently
+selectable. Music gold pulse and the automatic movie schedule are unchanged.

@@ -162,3 +162,59 @@ class TestEqualiser(unittest.TestCase):
         b = lit_rows(.25, 0)
         self.assertTrue(21 > a > b > 0)
         self.assertEqual(lit_rows(.65, 0), 0)
+
+
+class TestFrontMusic(unittest.TestCase):
+    def setUp(self):
+        self.feed = music.MusicSync()
+        spec = importlib.util.spec_from_file_location("panes", path.with_name("panes.py"))
+        self.panes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.panes)
+
+    def send(self, t, band):
+        bands = bytes(255 if i == band else 0 for i in range(16))
+        self.feed.accept(music.PACKET.pack(b"00002", 0., 0., 0, bands, 0., 0.), t)
+
+    def test_pane_route(self):
+        stops = []
+        self.send(0, 5)
+        for name in music.WINDOWS:
+            panes = self.panes.pane_indices(name, 210)
+            points = music.front_points(name, [(1, j/210) for j in range(210)], panes)
+            slots = [points[p[0]][0] for p in panes]
+            stops.extend(slots)
+            self.assertEqual(slots, sorted(slots, reverse=min(slots) >= 7))
+            for pane in panes:
+                self.assertEqual({points[j][0] for j in pane}, {points[pane[0]][0]})
+                self.assertEqual(points[pane[0]][1], 0)
+                self.assertEqual(points[pane[-1]][1], 1)
+            frame = self.feed.render(music.SPECTRUM, points, 4, 0, 255, name, panes)
+            self.assertEqual(len(frame), 840)
+            self.assertEqual(frame[::4], bytes(210))
+        self.assertEqual(sorted(stops), list(range(17)))
+
+    def test_bass_direction_and_paired_bushes(self):
+        def pixel(name, t):
+            return self.feed.render(music.SPECTRUM, [(0, 0)], 3, t, 255, name)
+        self.send(0, 1)
+        self.assertEqual(pixel("Front Left Top", 0), pixel("Front Left Bottom", 0))
+        self.assertGreater(max(pixel("Front Left Top", 0)), max(pixel("BackL Bush", 0)))
+        self.send(.25, -1)
+        self.send(.5, 2)
+        self.assertLess(max(pixel("Front Left Top", .5)), max(pixel("BackL Bush", .5)))
+        panes = self.panes.pane_indices("front right", 600)
+        points = music.front_points("front right", [(0, 0)]*600, panes)
+        self.assertEqual([points[p[0]][0] for p in panes], [1, 2])
+
+    def test_roof_drop_tree_and_loss(self):
+        self.send(0, 1)
+        points = [(0, 0.), (0, 1.)]
+        def roof(t):
+            return self.feed.render(music.SPECTRUM, points, 3, t, 255, "Icicles")
+        self.assertLess(sum(roof(0)[:3]), sum(roof(0)[3:]))
+        self.assertGreater(sum(roof(.33)[:3]), sum(roof(.33)[3:]))
+        tree = self.feed.render(music.SPECTRUM, points, 3, 0, 255, "Light Tree")
+        self.assertGreater(sum(tree[:3]), sum(tree[3:]))
+        for name in (*music.WINDOWS, *music.BUSHES, "Light Tree", "Icicles"):
+            self.assertEqual(self.feed.render(music.SPECTRUM, points, 3, 2, 255, name),
+                             bytes([5, 2, 1])*2)
