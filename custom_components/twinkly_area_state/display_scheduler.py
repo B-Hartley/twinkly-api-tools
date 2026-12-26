@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from math import ceil, isfinite
 from time import monotonic
 from zoneinfo import ZoneInfo
@@ -80,26 +80,50 @@ class DisplayScheduler:
             data = await self.hold_store.async_load()
             if data is None:
                 data = {}
-            if not isinstance(data, dict) or any(
-                    not isinstance(key, str) or not isinstance(value, str)
-                    or date.fromisoformat(value).isoformat() != value
-                    for key, value in data.items()):
+            if not isinstance(data, dict):
                 raise ValueError("Invalid manual display holds")
+            holds = {}
+            for key, value in data.items():
+                if not isinstance(key, str) or not isinstance(value, str):
+                    raise ValueError("Invalid manual display hold")
+                if len(value) == 10 and date.fromisoformat(value).isoformat() == value:
+                    # Legacy holds recorded only the date. Keep an active pause
+                    # until the next start, without extending it on later reloads.
+                    now = self.now()
+                    if value >= now.date().isoformat():
+                        holds[key] = self._next_display_start(key, now)
+                    continue
+                expiry = datetime.fromisoformat(value)
+                if expiry.tzinfo is not None or expiry.isoformat(timespec="minutes") != value:
+                    raise ValueError("Invalid local display hold expiry")
+                holds[key] = value
         except Exception:
             self.hold_storage_status = "unreadable"
             _LOGGER.exception("Cannot load manual display holds; automatic startup suspended")
             return
-        self.manual_holds = dict(data)
+        self.manual_holds = holds
         self.saved_holds = dict(data)
         self.hold_storage_status = "ok"
+        if self.manual_holds_dirty:
+            await self.save_manual_holds()
+
+    def _next_display_start(self, key, now):
+        """Use local wall time, including tomorrow's own weekend settings."""
+        profile = self.profile(key)
+        schedule = profile.schedule_for(now)
+        for start in (schedule.morning_start, schedule.evening_start):
+            if now.strftime("%H:%M") < start:
+                return f"{now.date()}T{start}"
+        tomorrow = now + timedelta(days=1)
+        return f"{tomorrow.date()}T{profile.schedule_for(tomorrow).morning_start}"
 
     @property
     def manual_holds_dirty(self):
         return self.manual_holds != self.saved_holds
 
     def manual_hold_active(self, key, now=None):
-        today = (now or self.now()).date().isoformat()
-        return self.manual_holds.get(key, "") >= today
+        expiry = self.manual_holds.get(key)
+        return bool(expiry and (now or self.now()).strftime("%Y-%m-%dT%H:%M") < expiry)
 
     async def save_manual_holds(self):
         """Serialize snapshots; never overwrite unreadable storage."""
@@ -312,7 +336,7 @@ class DisplayScheduler:
         if off:
             state.pop("manual_daylight_date", None)
             if self.hold_store is not None:
-                self.manual_holds[key] = self.now().date().isoformat()
+                self.manual_holds[key] = self._next_display_start(key, self.now())
             state.pop("window_shutdown_generation", None)
             state.pop("custom", None)
             state.pop("recovery_shutdown", None)

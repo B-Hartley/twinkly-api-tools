@@ -11,7 +11,7 @@ individual controllers. The built-in Twinkly integration is optional.
 
 In Display Settings, select the indoor group and enable **Allow manual switch-on in daylight during display hours**. Leave daylight protection enabled. The equivalent profile setting is `allow_manual_daylight: true` and defaults to false for every group.
 
-A direct turn-on of the group light (including a service call) can then play in bright conditions. Automatic startup still checks the outside light level. The exception lasts only for the current session, ends on manual Off or at the normal display cutoff, and does not survive a restart. Manual Off still pauses automatic startup for the rest of the day.
+A direct turn-on of the group light (including a service call) can then play in bright conditions. Automatic startup still checks the outside light level. The exception lasts only for the current session, ends on manual Off or at the normal display cutoff, and does not survive a restart. Manual Off pauses automatic startup until the next scheduled start.
 
 ## Before you install
 
@@ -114,8 +114,13 @@ below the switch-on threshold (or with daylight protection explicitly disabled).
 The controller must report mode off during read-only preflight. External
 playback, unavailable controllers, maintenance and shows are not interrupted.
 
-An explicit aggregate light Off pauses startup for the remainder of that local
-calendar day; an explicit successful On clears the pause. The pause is stored
+An explicit group Off pauses startup until the next morning or evening start
+for that display, including weekend times. A successful On clears the pause early.
+For a 06:30 / 15:30 profile, Off at 04:10 allows the 06:30 start. Off at 06:35
+allows the 15:30 start. Off at 20:00 allows the next morning's start.
+Daylight and playback checks still apply. Display Status shows the local expiry
+in `manual_off_until` while paused. On upgrade, an active date-only pause lasts
+until the next start after the upgrade. The pause is stored
 separately from profiles and survives a reload or restart. If pause storage
 cannot be read or written, new automatic starts are suspended and a warning
 is shown; a failed write cannot guarantee persistence across restart.

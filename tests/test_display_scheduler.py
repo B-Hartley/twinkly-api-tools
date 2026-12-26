@@ -51,7 +51,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.front.native_effect = None
         self.scheduler.now = lambda: datetime(2026, 12, 3, 23)
         self.maintenance.enabled = True
-        self.scheduler.manual_holds[self.key] = "2026-12-03"
+        self.scheduler.manual_holds[self.key] = "2026-12-04T05:30"
         self.assertEqual(self.scheduler.startup_configuration()[self.key], "automatic_start")
         self.assertEqual(self.scheduler.runtime, {})
         self.front.scheduled_movie.assert_not_awaited()
@@ -1141,11 +1141,59 @@ class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
             await self.scheduler.tick()
         self.front.scheduled_start.assert_awaited_once()
 
+    async def test_bedside_off_expires_at_next_start(self):
+        self.scheduler.profiles[self.key] = DisplayProfile(
+            auto_start=True, daylight_enabled=False, morning_start="06:30",
+            morning_peak="08:00", evening_start="15:30")
+        for hour, minute, expiry in (
+                (4, 10, "2026-12-03T06:30"), (6, 30, "2026-12-03T15:30"),
+                (6, 35, "2026-12-03T15:30"), (15, 30, "2026-12-04T06:30"),
+                (20, 0, "2026-12-04T06:30")):
+            with self.subTest(hour=hour, minute=minute):
+                self.scheduler.now = lambda: datetime(2026, 12, 3, hour, minute)
+                self.scheduler.manual(self.key, off=True)
+                self.assertEqual(self.scheduler.manual_holds[self.key], expiry)
+                self.assertTrue(self.scheduler.manual_hold_active(self.key))
+                self.assertFalse(self.scheduler.manual_hold_active(
+                    self.key, datetime.fromisoformat(expiry)))
+
+    async def test_early_double_click_allows_scheduled_start(self):
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 4, 10)
+        self.scheduler.manual(self.key, off=True)
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 5, 30)
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_awaited_once()
+
+    async def test_legacy_hold_migrates_once_and_expires_before_evening_tick(self):
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 8, 30)
+        store = self.scheduler.hold_store
+        store.async_load.return_value = {self.key: "2026-12-03", "old": "2026-12-02"}
+        await self.scheduler.load_manual_holds()
+        store.async_save.assert_awaited_once_with({self.key: "2026-12-03T16:00"})
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 15, 59)
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_not_awaited()
+        store.async_load.return_value = store.async_save.await_args.args[0]
+        self.scheduler.now = lambda: datetime(2026, 12, 3, 16)
+        await self.scheduler.load_manual_holds()
+        await self.scheduler.tick()
+        self.front.scheduled_start.assert_awaited_once()
+        store.async_save.assert_awaited_once()
+
+    async def test_friday_off_expires_at_saturday_start(self):
+        self.scheduler.profiles[self.key] = DisplayProfile(
+            auto_start=True, weekend_enabled=True, weekend_morning_start="07:00")
+        self.scheduler.now = lambda: datetime(2026, 12, 4, 20)
+        self.scheduler.manual(self.key, off=True)
+        self.assertEqual(self.scheduler.manual_holds[self.key], "2026-12-05T07:00")
+
     async def test_manual_off_survives_reload_and_expires_next_local_day(self):
         self.scheduler.manual(self.key,off=True)
         self.assertTrue(await self.scheduler.save_manual_holds())
         saved=self.scheduler.hold_store.async_save.await_args.args[0]
-        self.assertEqual(saved,{self.key:"2026-12-03"})
+        self.assertEqual(saved,{self.key:"2026-12-04T05:30"})
         fresh=DisplayScheduler(None,self.ctx,None,hold_store=self.scheduler.hold_store)
         fresh.profiles=dict(self.scheduler.profiles)
         fresh.now=self.scheduler.now
@@ -1179,7 +1227,7 @@ class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
         self.back.scheduled_start.assert_awaited_once()
 
     async def test_invalid_hold_store_prevents_start_and_overwrite(self):
-        for data in ([],{"front":"not-a-date"},{"front":20261203},{"front":"20261203"}):
+        for data in ([],{"front":"not-a-date"},{"front":20261203},{"front":"20261203"},{"front":"2026-12-03T25:00"},{"front":"2026-12-03T05:30Z"}):
             self.scheduler.hold_store.async_load.return_value=data
             with self.assertLogs(level="ERROR"):
                 await self.scheduler.load_manual_holds()
@@ -1223,7 +1271,7 @@ class AutomaticStartupTests(unittest.IsolatedAsyncioTestCase):
         released.set()
         await asyncio.gather(first,second)
         self.assertEqual(snapshots[-1],{
-            self.key:"2026-12-03","light.twinkly_conservatory":"2026-12-03"})
+            self.key:"2026-12-04T05:30","light.twinkly_conservatory":"2026-12-04T05:30"})
         self.assertFalse(self.scheduler.manual_holds_dirty)
 
     async def test_startup_preflight_rechecks_manual_off_and_end_time(self):
@@ -1528,13 +1576,13 @@ class SchedulerUnloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.scheduler.task)
 
     async def test_flush_pending_manual_holds(self):
-        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.scheduler.manual_holds[self.key]="2026-12-04T05:30"
         await self.scheduler.flush_manual_holds()
-        self.scheduler.hold_store.async_save.assert_awaited_once_with({self.key:"2026-12-03"})
+        self.scheduler.hold_store.async_save.assert_awaited_once_with({self.key:"2026-12-04T05:30"})
         self.assertFalse(self.scheduler.manual_holds_dirty)
 
     async def test_flush_reports_failed_hold_save(self):
-        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.scheduler.manual_holds[self.key]="2026-12-04T05:30"
         self.scheduler.hold_store.async_save.side_effect=OSError("disk offline")
         with self.assertLogs(level="ERROR"),self.assertRaisesRegex(RuntimeError,"not been saved"):
             await self.scheduler.flush_manual_holds()
@@ -1555,7 +1603,7 @@ class SchedulerUnloadTests(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 await released.wait()
         self.scheduler.hold_store.async_save.side_effect=save
-        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.scheduler.manual_holds[self.key]="2026-12-04T05:30"
         first=asyncio.create_task(self.scheduler.save_manual_holds())
         await asyncio.wait_for(entered.wait(),1)
         self.scheduler.manual_holds.clear()
@@ -1564,7 +1612,7 @@ class SchedulerUnloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(flush.done())
         released.set()
         await asyncio.gather(first,flush)
-        self.assertEqual(writes,[{self.key:"2026-12-03"},{}])
+        self.assertEqual(writes,[{self.key:"2026-12-04T05:30"},{}])
         self.assertFalse(self.scheduler.manual_holds_dirty)
 
 class StartupDiagnosticTests(unittest.IsolatedAsyncioTestCase):
@@ -1605,7 +1653,7 @@ class StartupDiagnosticTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_diagnostic_distinguishes_policy_ownership_and_retry(self):
         self.state["startup_dark_since"]=-300
-        self.scheduler.manual_holds[self.key]="2026-12-03"
+        self.scheduler.manual_holds[self.key]="2026-12-04T05:30"
         self.assertEqual(self.diagnostic()["reason"],"manual_off")
         self.scheduler.manual_holds.clear()
         self.scheduler.hold_storage_status="save_failed"
@@ -2321,7 +2369,7 @@ class DaylightShutdownIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("daylight_resume", self.state)
 
     async def test_manual_off_hold_does_not_grant_daylight_resume(self):
-        self.scheduler.manual_holds[self.key] = "2026-12-03"
+        self.scheduler.manual_holds[self.key] = "2026-12-04T05:30"
         self.attempts = 1
         await self.tick_at(100)
         self.front.native_off.assert_awaited_once()

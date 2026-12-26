@@ -1,0 +1,27 @@
+name: Publish Twinkly Area Manager 0.4.4
+on:
+  push:
+    branches: [main]
+    paths: ['custom_components/twinkly_area_state/manifest.json']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.event.before == '4a13e795bbd71803518fa5807c59156c063c15be'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m compileall -q custom_components/twinkly_area_state
+          python -m unittest discover -s tests -p 'test_display*.py'
+          python -m unittest discover -s tests -p test_music_sync.py
+          test "$(jq -r .version custom_components/twinkly_area_state/manifest.json)" = 0.4.4
+          git archive -o twinkly-area-manager-0.4.4.zip HEAD custom_components/twinkly_area_state
+          unzip -tq twinkly-area-manager-0.4.4.zip
+          sha256sum twinkly-area-manager-0.4.4.zip > twinkly-area-manager-0.4.4.zip.sha256
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.4 twinkly-area-manager-0.4.4.zip{,.sha256} --target "$GITHUB_SHA" --title "Twinkly Area Manager v0.4.4" --notes "Manual Off now pauses a display only until its next morning or evening start. Existing daily holds migrate at upgrade. Display Status reports the local expiry in manual_off_until. Daylight protection and show ownership still apply."
