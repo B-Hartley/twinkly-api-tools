@@ -153,6 +153,7 @@ class DisplayStatus(SensorEntity):
                 "active_schedule": asdict(scheduler.profile(key).schedule_for(now)),
                 "within_display_hours": scheduler.profile(key).permits_display(now),
                 "manual_off_today": scheduler.manual_hold_active(key, now),
+                "manual_off_until": scheduler.manual_holds.get(key) if scheduler.manual_hold_active(key, now) else None,
                 "startup_storage_status": scheduler.hold_storage_status,
                 "startup": scheduler.startup_diagnostics(key, group, now, clock),
                 "playback": scheduler.playback_diagnostics(key, group, clock),
