@@ -1,0 +1,27 @@
+name: Publish Twinkly Area Manager 0.4.5
+on:
+  push:
+    branches: [main]
+    paths: ['custom_components/twinkly_area_state/manifest.json']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.event.before == '2510c091bf11d0da6d91ff21c2d718882ac7ba88'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m compileall -q custom_components/twinkly_area_state
+          python -m unittest discover -s tests -p 'test_stream_shutdown.py'
+          python -m unittest discover -s tests -p test_music_sync.py
+          test "$(jq -r .version custom_components/twinkly_area_state/manifest.json)" = 0.4.5
+          git archive -o twinkly-area-manager-0.4.5.zip HEAD custom_components/twinkly_area_state
+          unzip -tq twinkly-area-manager-0.4.5.zip
+          sha256sum twinkly-area-manager-0.4.5.zip > twinkly-area-manager-0.4.5.zip.sha256
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.5 twinkly-area-manager-0.4.5.zip{,.sha256} --target "$GITHUB_SHA" --title "Twinkly Area Manager v0.4.5" --notes "Whole-group music selections stop movies on all controllers and verify realtime mode, including repeated equaliser selections."
