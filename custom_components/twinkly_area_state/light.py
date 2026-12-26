@@ -1433,15 +1433,29 @@ async def update_together(targets,on,kwargs,combined=False):
             for result in results:
                 if isinstance(result,BaseException):
                     raise result
-            # Clear stale follower movies before a fresh whole-front music start.
-            # Existing streams and other groups are left alone.
-            for g, values in changes:
-                if (g in starting and len(values) == len(g.members)
-                        and any(m["name"].casefold() == "light tree" for m in g.members)
-                        and all(effect == "Music spectrum" for _, effect in values.values())):
+            # An active UDP worker does not prove that followers left movie mode.
+            # Explicit whole-group selections reclaim playback under the wire lock.
+            music=[g for g,values in changes if on and len(values)==len(g.members)
+                   and kwargs.get("effect") in ("Music spectrum","Music gold pulse")]
+            async def take_over(g):
+                if g not in starting:
+                    await g.validate()
+                try:
                     await g.mode("off")
                     await asyncio.sleep(.35)
-            results=await asyncio.gather(*(g.mode("rt") for g in starting),return_exceptions=True)
+                    await g.mode("rt")
+                    async def verify(member):
+                        result=await g.authenticated_read(member,MODE)
+                        if not isinstance(result,dict) or result.get("mode")!="rt":
+                            raise HomeAssistantError(f"{member['name']}: failed to enter realtime mode")
+                    await g.all_members(verify)
+                except BaseException:
+                    if g not in starting:
+                        g.abandon_stream("Music takeover failed")
+                    raise
+            transitions=[g.mode("rt") for g in starting if g not in music]
+            transitions.extend(take_over(g) for g in music)
+            results=await asyncio.gather(*transitions,return_exceptions=True)
             for result in results:
                 if isinstance(result,BaseException):
                     raise result

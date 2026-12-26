@@ -185,6 +185,35 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
         await g.update_pane(g.master,1,False,{})
         self.assertFalse(g.active)
 
+    async def test_music_reclaims_conservatory_and_checks_followers(self):
+        for active in (False,True):
+            g=group(True)
+            g.active=active
+            g.prepare_start=AsyncMock(return_value="movie")
+            g.activate_start=AsyncMock()
+            g.start_stream_worker=Mock()
+            g.validate=AsyncMock()
+            g.authenticated_read=AsyncMock(return_value={"mode":"rt"})
+            for key in g.patterns:
+                g.patterns[key]["Music spectrum"]=True
+            await update([(g,g.members)],True,{"effect":"Music spectrum"})
+            self.assertEqual([c.args[0] for c in g.mode.await_args_list],["off","rt"])
+            self.assertEqual(g.authenticated_read.await_count,2)
+            g.active=True
+            await update([(g,g.members)],True,{"brightness":64})
+            self.assertEqual(g.mode.await_count,2)
+
+    async def test_music_rejects_follower_still_playing_movie(self):
+        g=group(True)
+        g.validate=AsyncMock()
+        g.authenticated_read=AsyncMock(side_effect=[{"mode":"rt"},{"mode":"movie"}])
+        for key in g.patterns:
+            g.patterns[key]["Music spectrum"]=True
+        with self.assertRaisesRegex(RuntimeError,"failed to enter realtime"):
+            await update([(g,g.members)],True,{"effect":"Music spectrum"})
+        self.assertFalse(g.active)
+        g.send.assert_not_awaited()
+
     async def test_window_chase_group_start_and_off(self):
         g=group(True)
         g.chase_zones=[("a",(0,)),("b",(0,))]
