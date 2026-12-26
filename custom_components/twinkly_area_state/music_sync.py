@@ -2,6 +2,7 @@
 import asyncio
 import colorsys
 import math
+import random
 import socket
 import struct
 import time
@@ -17,6 +18,32 @@ PALETTE = tuple(colorsys.hsv_to_rgb(i / 20, .88, 1) for i in range(16))
 
 ICICLES = "conservatory icicles"
 BASS_LIGHTS = {"conservatory tree", "presents"}
+
+
+AUTO = "Shuffle each track"
+ZONES = ("conservatory tree", "presents", ICICLES, "front")
+# Sample each gradient once. The frame loop only indexes a lookup table.
+def _gradient(*stops):
+    ramp = []
+    for step in range(256):
+        position = step * (len(stops) - 1) / 255
+        index = min(int(position), len(stops) - 2)
+        mix = position - index
+        rgb = tuple(a + mix * (b - a) for a, b in zip(stops[index], stops[index+1]))
+        peak = max(rgb)
+        ramp.append(tuple(channel / peak for channel in rgb))
+    return tuple(ramp)
+
+
+RAMPS = {
+    "Rainbow": tuple(colorsys.hsv_to_rgb(i / 300, .96, 1) for i in range(256)),
+    "Aurora ombré": _gradient((0,1,.28), (0,.8,1), (.62,.02,1)),
+    "Sunset ombré": _gradient((.4,0,1), (1,.02,.32), (1,.62,.03)),
+    "Ice ombré": _gradient((.02,.08,1), (0,.86,1), (.79,.95,1)),
+    "Ember ombré": _gradient((1,.01,0), (1,.28,0), (1,.85,.28)),
+    "Candy cane": _gradient((1,0,.02), (1,.84,.69), (.01,1,.14)),
+    "Neon": _gradient((0,1,.94), (.36,0,1), (1,0,.62)),
+}
 
 
 # Order follows the installed house chase, returning across the upper floor.
@@ -101,11 +128,28 @@ class MusicSync:
     front_points = staticmethod(front_points)
 
     def __init__(self):
+        self.track = None
+        self.palette = "Classic"
+        self.options = dict.fromkeys(ZONES, AUTO)
         self.sock = None
         self.last = self.hit = -math.inf
         self.bands = bytes(16)
         self.volume = 0
         self.received = 0
+
+    def change_track(self, title, artist):
+        title = (title or "").strip().casefold()
+        artist = (artist or "").strip().casefold()
+        if not title or title in ("unknown", "unavailable"):
+            return False
+        if self.track and self.track[0] == title:
+            if not artist or not self.track[1] or artist == self.track[1]:
+                if artist:
+                    self.track = (title, artist)
+                return False
+        self.track = (title, artist)
+        self.palette = random.choice([key for key in RAMPS if key != self.palette])
+        return True
 
     def start(self, interface="0.0.0.0"):
         if self.sock is not None:
@@ -244,6 +288,9 @@ class MusicSync:
             return bytes(((0,) if width == 4 else ()) + base) * len(points)
         name = name.strip().casefold()
         spectrum = effect == SPECTRUM
+        zone = name if name in self.options else "front"
+        option = self.options[zone]
+        ramp = RAMPS.get(self.palette if option == AUTO else option) if spectrum else None
         window = (spectrum and name in WINDOWS and panes
                   and len(panes) == WINDOWS[name][1] and all(panes))
         bush = spectrum and name in BUSHES
@@ -355,6 +402,19 @@ class MusicSync:
             else:
                 strength = level * (.7 + .3 * (1 - height))
                 colour = (1, .48 + .22 * accent, .09 + .24 * accent)
+            if ramp and colour != (1, 1, 1):
+                # Match upstairs and downstairs bars along the same vertical axis.
+                if window:
+                    position = y
+                elif gifts:
+                    position = (.92, .5, .08)[role]
+                elif bush:
+                    position = stop / 5
+                elif roof or bars:
+                    position = band / 15
+                else:
+                    position = height
+                colour = ramp[max(0, min(255, round(position * 255)))]
             if width == 4:
                 result.append(0)
             for channel, floor in zip(colour, base):

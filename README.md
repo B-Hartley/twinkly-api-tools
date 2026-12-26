@@ -608,3 +608,13 @@ already have changed cloud/local state; never blindly rerun it.
 Playback must be checked manually in the Twinkly app.
 
 [Experimental Music Assistant input and effects](docs/MUSIC_SYNC.md)
+
+### Equaliser colours
+
+In Home Assistant, open the Twinkly Area Manager device. Choose **Equaliser track source** to select the player reporting the title and artist. The default is `media_player.kitchen_sonos`. This setting only reads metadata. The existing Music input still supplies the beat and frequency data.
+
+The **Conservatory tree**, **Presents**, **Conservatory icicles** and **Front** equaliser colour selectors default to **Shuffle each track**. All shuffling zones share one palette, with no consecutive repeats when a different track is detected. The front tree and windows follow the same vertical gradient. The presents take three distinct shades while keeping their percussion, midrange and bass roles. White peak markers remain white.
+
+Choose Rainbow, Aurora ombré, Sunset ombré, Ice ombré, Ember ombré, Candy cane or Neon to lock a zone. Classic restores the original colours. Choices survive restarts. The active_palette attribute shows the current selection. These settings apply only to Music spectrum.
+
+Without a playing title, automatic colours stay on Classic or the last palette. Consecutive tracks with identical title and artist appear as one track. If the player changes, select the new source. No audio analysis is used to guess track boundaries.

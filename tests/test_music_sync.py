@@ -271,3 +271,37 @@ class TestFrontMusic(unittest.TestCase):
         self.assertGreater(burst[0], .95)
         self.assertTrue(.85 < burst[-1] < .95)
         self.assertLess(max(sample(20.25, 0)), .06)
+
+
+class TrackColours(unittest.TestCase):
+    def test_track_changes_only(self):
+        feed = music.MusicSync()
+        self.assertTrue(feed.change_track("First", None))
+        initial = feed.palette
+        for title, artist in [("First", "A"), (" FIRST ", "a"), (None,None), ("First",None)]:
+            self.assertFalse(feed.change_track(title, artist))
+            self.assertEqual(feed.palette, initial)
+        for title, artist in [("First","B"), ("Second","B"), ("First","A")]:
+            self.assertTrue(feed.change_track(title,artist))
+            self.assertNotEqual(feed.palette,initial)
+            initial = feed.palette
+
+    def test_shared_gradient_and_fixed_override(self):
+        feed = music.MusicSync()
+        feed.accept(music.PACKET.pack(b"00002", 0., 255., 1, bytes([255])*16, 0., 0.), 1.)
+        points = [(0,0.), (0,.45), (0,1.)]
+        def frame(name, panes=None):
+            return feed.render(music.SPECTRUM, points, 3, 1., 255, name, panes)
+        original = frame("Light Tree")
+        feed.options["presents"] = "Neon"
+        gifts = frame("Presents", [[0],[1],[2]])
+        self.assertEqual(len({gifts[i:i+3] for i in range(0,9,3)}), 3)
+        for palette in music.RAMPS:
+            feed.palette = palette
+            tree = frame("Conservatory Tree")
+            self.assertEqual(tree, frame("Light Tree"))
+            self.assertNotEqual(tree[:3],tree[3:6])
+            self.assertEqual(tree[-3:],bytes([255]*3))
+            self.assertEqual(gifts,frame("Presents", [[0],[1],[2]]))
+        feed.options["front"] = "Classic"
+        self.assertEqual(original, frame("Light Tree"))
