@@ -564,6 +564,8 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     websocket_api.async_register_command(hass, websocket_orchestra_seasons)
     websocket_api.async_register_command(hass, websocket_symphony_preflight)
     from .dashboard_assets import register_dashboard_assets
+    from .effect_cache import register as register_effects
+    await register_effects(hass)
     await register_dashboard_assets(hass)
     return True
 
