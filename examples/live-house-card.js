@@ -247,16 +247,28 @@ class LiveHouseCard extends HTMLElement{
   const caption=this.previewEl('caption');if(caption)caption.textContent='';
   if(redraw&&this.isConnected&&this._previewMode){this.last='';this.render();}
  }
+ async previewAsset(file){
+  const custom=this.config?.preview_effect_base;
+  if(custom){
+   const base=new URL(custom,location.href);
+   if(base.origin!==location.origin)throw Error('Effect cache must be same-origin');
+   if(!base.pathname.endsWith('/'))base.pathname+='/';
+   if(base.pathname!=='/local/twinkly-preview-cache/'){
+    const response=await fetch(new URL(file,base),{cache:'no-cache'});
+    if(!response.ok)throw Error('Custom preview asset missing');
+    return response.json();
+   }
+  }
+  return this._hass.callWS({type:'twinkly_area_state/preview_asset',file});
+ }
  async loadLibrary(){
   if(!this._previewMode)return [];
   const status=this.previewEl('library-status'),generation=this._previewGeneration;
   try{
-   const base=new URL(this.config?.preview_effect_base||'/local/twinkly-preview-cache/',location.href);if(base.origin!==location.origin)throw Error('Effect cache must be same-origin');
-   if(!base.pathname.endsWith('/'))base.pathname+='/';
-   const res=await fetch(new URL('index.json',base),{cache:'no-cache'});if(!res.ok)throw Error('Cache index not installed');const index=await res.json();
+   const index=await this.previewAsset('index.json');
    if(index.version!==1||!Array.isArray(index.effects)||index.effects.length>500)throw Error('Invalid effect index');
    if(!this._previewMode||generation!==this._previewGeneration)return [];
-   this._effectBase=base;this._effectEntries=index.effects.filter(e=>typeof e.name==='string'&&typeof e.id==='string'&&/^[0-9a-f-]{36}\.json$/.test(e.file)&&e.file===e.id+'.json'&&typeof e.method==='string');
+   this._effectEntries=index.effects.filter(e=>typeof e.name==='string'&&typeof e.id==='string'&&/^[0-9a-f-]{36}\.json$/.test(e.file)&&e.file===e.id+'.json'&&typeof e.method==='string');
    this._effectAssets=new Map();this._assetsById=new Map();
    const select=this.previewEl('effect');select.replaceChildren(...this._effectEntries.map(e=>{const o=document.createElement('option');o.value=e.id;o.textContent=e.name+' · '+e.method+' · '+e.id.slice(0,8);return o;}));
    status.textContent=`${this._effectEntries.length} cached effects. Original controller frames not available.`;return this._effectEntries;
@@ -264,8 +276,7 @@ class LiveHouseCard extends HTMLElement{
  }
  async getEffect(entry){
   if(this._assetsById?.has(entry.id))return this._assetsById.get(entry.id);
-  const res=await fetch(new URL(entry.file,this._effectBase));if(!res.ok)throw Error('Effect frame cache missing');
-  const asset={...decodeAsset(await res.json()),geometry:entry.geometry,method:entry.method};this._assetsById.set(entry.id,asset);return asset;
+  const asset={...decodeAsset(await this.previewAsset(entry.file)),geometry:entry.geometry,method:entry.method};this._assetsById.set(entry.id,asset);return asset;
  }
  async prepareMovieAssets(plan,generation){
   const entries=await this.loadLibrary();if(generation!==this._previewGeneration)return;
@@ -643,10 +654,9 @@ class LiveHouseCard extends HTMLElement{
    for(const [key,map] of Object.entries(plan.maps)){map.key=key;const decode=o=>Object.fromEntries(Object.entries(o||{}).map(([k,v])=>[k,Uint8Array.from(atob(v),c=>c.charCodeAt(0))]));map.decoded=decode(map.patterns);map.parentDecoded=decode(map.parent_patterns);}
    this._livePlan=plan;this._liveAssets=new Map();this._liveError='';this.last='';if(this.isConnected&&!this._previewMode)this.render();
    try{
-    const base=new URL(this.config?.preview_effect_base||'/local/twinkly-preview-cache/',location.href);if(base.origin!==location.origin)throw Error('Cache must be same-origin');if(!base.pathname.endsWith('/'))base.pathname+='/';
-    const res=await fetch(new URL('index.json',base));if(!res.ok)throw Error('No cache index');const index=await res.json();if(index.version!==1||!Array.isArray(index.effects)||index.effects.length>500)throw Error('Invalid cache');
+    const index=await this.previewAsset('index.json');if(index.version!==1||!Array.isArray(index.effects)||index.effects.length>500)throw Error('Invalid cache');
     const names=new Set(Object.values(plan.movies||{}).flat().map(n=>movieKey(String(n).replace(/^Movie: /,''))));
-    for(const name of names){let matches=index.effects.filter(e=>typeof e.name==='string'&&movieKey(e.name)===name&&/^[0-9a-f-]{36}\.json$/.test(e.file)&&e.file===e.id+'.json');const selected=this.config?.preview_effect_ids?.[name];if(selected)matches=matches.filter(e=>e.id===selected);if(matches.length>1){const flat=matches.filter(e=>e.geometry==='2d');if(flat.length===1)matches=flat;}if(matches.length!==1)continue;try{const e=matches[0],r=await fetch(new URL(e.file,base));if(r.ok)this._liveAssets.set(name,{...decodeAsset(await r.json()),geometry:e.geometry,method:e.method});}catch{}}
+    for(const name of names){let matches=index.effects.filter(e=>typeof e.name==='string'&&movieKey(e.name)===name&&/^[0-9a-f-]{36}\.json$/.test(e.file)&&e.file===e.id+'.json');const selected=this.config?.preview_effect_ids?.[name];if(selected)matches=matches.filter(e=>e.id===selected);if(matches.length>1){const flat=matches.filter(e=>e.geometry==='2d');if(flat.length===1)matches=flat;}if(matches.length!==1)continue;try{const e=matches[0];this._liveAssets.set(name,{...decodeAsset(await this.previewAsset(e.file)),geometry:e.geometry,method:e.method});}catch{}}
    }catch(e){this._liveError='Cached movies unavailable; illustrative effects only';}
   }catch(e){this._liveError=String(e.message||e);this._liveRetryVariant=variant;this._liveRetry=Date.now()+30000;}
   finally{this._liveLoading=false;this.last='';if(this.isConnected&&!this._previewMode)this.render();}

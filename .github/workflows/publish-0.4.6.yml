@@ -1,0 +1,30 @@
+name: Publish Twinkly Area Manager 0.4.6
+on:
+  push:
+    branches: [main]
+    paths: ['custom_components/twinkly_area_state/manifest.json']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and package
+        id: archive
+        run: |
+          set -eu
+          component=custom_components/twinkly_area_state
+          if [ "$(jq -r .version "$component/manifest.json")" != "0.4.6" ]; then exit 0; fi
+          python -m compileall -q "$component"
+          git archive -o twinkly-area-manager-0.4.6.zip HEAD "$component"
+          unzip -tq twinkly-area-manager-0.4.6.zip
+          sha256sum twinkly-area-manager-0.4.6.zip > twinkly-area-manager-0.4.6.zip.sha256
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.archive.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.6 twinkly-area-manager-0.4.6.zip{,.sha256} --target "$GITHUB_SHA" --title "Twinkly Area Manager v0.4.6" --notes "Read effects over the authenticated Home Assistant connection. Complete legacy caches move outside www on startup. Refresh dashboard tabs after upgrading."

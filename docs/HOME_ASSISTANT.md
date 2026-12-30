@@ -435,3 +435,14 @@ A dedicated, permissioned cloud executor with a HA-supported account-authenticat
 - 3D captures must come from real, independent 3D mappings or separately verified saved references.
 - Group capture is **local-only** in HA; cloud validation belongs to the companion CLI.
 - Capture and verify actions are safe to repeat; actual grouping changes always require deliberate confirmation.
+
+### Private effect previews (0.4.6)
+
+Install the contents of the preview builder's public output in
+`/config/twinkly-preview-cache/`, outside www. Keep the source downloads separate.
+On startup the integration moves a complete legacy www/twinkly-preview-cache
+directory there if the destination is absent and every file belongs to the
+index. If there is a conflict it logs a warning and leaves the original intact.
+Refresh the dashboard after the upgrade. Live Show and Simulation both use
+the authenticated Home Assistant WebSocket. Explicit custom same-origin
+locations remain the responsibility of their operator.
