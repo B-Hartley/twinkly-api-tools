@@ -1,0 +1,31 @@
+name: Publish Twinkly Area Manager 0.4.8
+on:
+  push:
+    branches: [main]
+    paths: ['custom_components/twinkly_area_state/manifest.json']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and package
+        id: archive
+        run: |
+          set -eu
+          component=custom_components/twinkly_area_state
+          if [ "$(jq -r .version "$component/manifest.json")" != "0.4.8" ]; then exit 0; fi
+          python -m compileall -q "$component"
+          python -m unittest discover -s tests -p test_landing_digits.py
+          git archive -o twinkly-area-manager-0.4.8.zip HEAD "$component"
+          unzip -tq twinkly-area-manager-0.4.8.zip
+          sha256sum twinkly-area-manager-0.4.8.zip > twinkly-area-manager-0.4.8.zip.sha256
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.archive.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.8 twinkly-area-manager-0.4.8.zip{,.sha256} --target "$GITHUB_SHA" --title "Twinkly Area Manager v0.4.8" --notes "Add gold Landing window effects from Countdown 30 through Countdown 1. Existing spoken countdown and final five frames are unchanged."
