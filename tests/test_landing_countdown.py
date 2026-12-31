@@ -15,8 +15,8 @@ class CountdownTests(unittest.TestCase):
 
     def test_distinct_frames_and_wire_order(self):
         frames=module.countdown_patterns(self.layout(),210,4)
-        self.assertEqual(set(frames),{f"Countdown {d}" for d in range(1,6)})
-        self.assertEqual(len(set(frames.values())),5)
+        self.assertEqual(set(frames),{f"Countdown {d}" for d in range(1,31)})
+        self.assertEqual(len(set(frames.values())),30)
         for frame in frames.values():
             self.assertEqual(len(frame),840)
             self.assertEqual(set(frame[0::4]),{0})
