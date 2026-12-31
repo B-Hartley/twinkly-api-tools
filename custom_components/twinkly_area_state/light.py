@@ -1624,7 +1624,7 @@ class VirtualLight(LightEntity):
     _attr_has_entity_name=True
     _attr_supported_features=LightEntityFeature.EFFECT
     def __init__(self,group,m):
-        self.group=group
+        self.twinkly_group=group
         self.member=m
         self._attr_name=None
         self._attr_unique_id=m["mac"]+"_virtual"
@@ -1641,44 +1641,44 @@ class VirtualLight(LightEntity):
             name=m["name"],manufacturer="Twinkly")
     @property
     def effect_list(self):
-        return ["Solid", *self.group.patterns[self.member["mac"]], *(self.group.movies if self.member["role"]=="none" else {})]
+        return ["Solid", *self.twinkly_group.patterns[self.member["mac"]], *(self.twinkly_group.movies if self.member["role"]=="none" else {})]
     @property
     def effect(self):
-        return self.group.native_effect if self.member["role"]=="none" and self.group.native_effect else self.group.effects[self.member["mac"]]
+        return self.twinkly_group.native_effect if self.member["role"]=="none" and self.twinkly_group.native_effect else self.twinkly_group.effects[self.member["mac"]]
     @property
     def available(self):
-        return not self.group.error and not getattr(self.group,"_stream_topology_changed",None)
+        return not self.twinkly_group.error and not getattr(self.twinkly_group,"_stream_topology_changed",None)
     @property
     def is_on(self):
         mac=self.member["mac"]
-        if self.member["role"]=="none" and self.group.native_effect:
+        if self.member["role"]=="none" and self.twinkly_group.native_effect:
             return True
-        if mac in self.group.pane_overrides:
-            return self.group.active and any(self.group.pane_states[(mac,i)][0] for i in range(len(self.group.pane_maps.get(mac,[]))))
-        return self.group.active and self.group.state[mac][0]
+        if mac in self.twinkly_group.pane_overrides:
+            return self.twinkly_group.active and any(self.twinkly_group.pane_states[(mac,i)][0] for i in range(len(self.twinkly_group.pane_maps.get(mac,[]))))
+        return self.twinkly_group.active and self.twinkly_group.state[mac][0]
     @property
     def brightness(self):
-        return self.group.native_brightness if self.member["role"]=="none" and self.group.native_effect else self.group.state[self.member["mac"]][1]
+        return self.twinkly_group.native_brightness if self.member["role"]=="none" and self.twinkly_group.native_effect else self.twinkly_group.state[self.member["mac"]][1]
     @property
     def rgbw_color(self):
-        return self.group.state[self.member["mac"]][2]
+        return self.twinkly_group.state[self.member["mac"]][2]
     @property
     def rgb_color(self):
         return self.rgbw_color[:3]
     async def async_turn_on(self,**kwargs):
         if self.member["role"]=="none":
-            effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) and not self.group.active else None)
+            effect=kwargs.get("effect",(self.twinkly_group.native_effect or getattr(self.twinkly_group,"last_movie",None)) if not ("rgb_color" in kwargs or "rgbw_color" in kwargs) and not self.twinkly_group.active else None)
             if effect and effect.startswith("Movie: "):
-                await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
+                await self.twinkly_group.play_movie(effect,kwargs.get("brightness",self.twinkly_group.native_brightness))
                 return
-        await self.group.update(self.member,True,kwargs)
+        await self.twinkly_group.update(self.member,True,kwargs)
         if self.member["role"]=="none" and any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
-            self.group.last_movie=None
+            self.twinkly_group.last_movie=None
     async def async_turn_off(self,**kwargs):
         if self.member["role"]=="none":
-            await self.group.turn_off()
-        elif self.group.active or self.group.error:
-            await self.group.update(self.member,False,{})
+            await self.twinkly_group.turn_off()
+        elif self.twinkly_group.active or self.twinkly_group.error:
+            await self.twinkly_group.update(self.member,False,{})
 
 class UnavailableController(LightEntity):
     """Keep verified entity identities visible without allowing any device writes."""
@@ -1781,17 +1781,17 @@ class PaneLight(VirtualLight):
 
     @property
     def available(self):
-        return super().available and self.member["mac"] in self.group.pane_maps
+        return super().available and self.member["mac"] in self.twinkly_group.pane_maps
 
     def pane_state(self):
         mac=self.member["mac"]
-        if mac in self.group.pane_overrides:
-            return self.group.pane_states[(mac,self.index)]
-        return self.group.state[mac]
+        if mac in self.twinkly_group.pane_overrides:
+            return self.twinkly_group.pane_states[(mac,self.index)]
+        return self.twinkly_group.state[mac]
 
     @property
     def is_on(self):
-        return self.group.active and self.pane_state()[0]
+        return self.twinkly_group.active and self.pane_state()[0]
 
     @property
     def brightness(self):
@@ -1805,25 +1805,25 @@ class PaneLight(VirtualLight):
     def effect_list(self):
         if not self._attr_supported_features:
             return None
-        return ["Solid",*self.group.pane_patterns.get((self.member["mac"],self.index),{})]
+        return ["Solid",*self.twinkly_group.pane_patterns.get((self.member["mac"],self.index),{})]
 
     @property
     def effect(self):
         if not self._attr_supported_features:
             return None
         key=(self.member["mac"],self.index)
-        return self.group.pane_effects.get(key,"Solid") if key[0] in self.group.pane_overrides else self.group.effects[key[0]]
+        return self.twinkly_group.pane_effects.get(key,"Solid") if key[0] in self.twinkly_group.pane_overrides else self.twinkly_group.effects[key[0]]
 
     @property
     def extra_state_attributes(self):
-        maps=self.group.pane_maps.get(self.member["mac"])
+        maps=self.twinkly_group.pane_maps.get(self.member["mac"])
         return {"pane_led_count":len(maps[self.index]) if maps else 0}
 
     async def async_turn_on(self,**kwargs):
-        await self.group.update_pane(self.member,self.index,True,kwargs)
+        await self.twinkly_group.update_pane(self.member,self.index,True,kwargs)
 
     async def async_turn_off(self,**kwargs):
-        await self.group.update_pane(self.member,self.index,False,{})
+        await self.twinkly_group.update_pane(self.member,self.index,False,{})
 
 class PhysicalGroupLight(LightEntity):
     _attr_has_entity_name=True
@@ -1834,7 +1834,7 @@ class PhysicalGroupLight(LightEntity):
     _attr_supported_color_modes={ColorMode.RGB}
 
     def __init__(self,group,name):
-        self.group=group
+        self.twinkly_group=group
         self.display_scheduler=None
         self._attr_unique_id="physical_group_"+group.master["uid"]
         self.entity_id="light.twinkly_"+slugify(name)
@@ -1843,27 +1843,27 @@ class PhysicalGroupLight(LightEntity):
 
     @property
     def is_on(self):
-        return bool(self.group.native_effect or (self.group.active and self.group.any_on()))
+        return bool(self.twinkly_group.native_effect or (self.twinkly_group.active and self.twinkly_group.any_on()))
 
     @property
     def available(self):
-        return not self.group.error and not getattr(self.group,"_stream_topology_changed",None)
+        return not self.twinkly_group.error and not getattr(self.twinkly_group,"_stream_topology_changed",None)
 
     @property
     def effect_list(self):
-        common=set.intersection(*(set(self.group.patterns[m["mac"]]) for m in self.group.members))
-        return ["Solid",*sorted(common),*([WINDOW_CHASE] if self.group.chase_zones else []),*([HOUSE_CHASE] if self.group.house_zones else []),*([SLIDE_CHASE] if getattr(self.group,"slide_zones",[]) else []),*self.group.movies]
+        common=set.intersection(*(set(self.twinkly_group.patterns[m["mac"]]) for m in self.twinkly_group.members))
+        return ["Solid",*sorted(common),*([WINDOW_CHASE] if self.twinkly_group.chase_zones else []),*([HOUSE_CHASE] if self.twinkly_group.house_zones else []),*([SLIDE_CHASE] if getattr(self.twinkly_group,"slide_zones",[]) else []),*self.twinkly_group.movies]
 
     @property
     def effect(self):
-        if self.group.native_effect:
-            return self.group.native_effect
-        effects=set(self.group.effects.values())
+        if self.twinkly_group.native_effect:
+            return self.twinkly_group.native_effect
+        effects=set(self.twinkly_group.effects.values())
         return next(iter(effects)) if len(effects)==1 else None
 
     @property
     def brightness(self):
-        return self.group.native_brightness if self.group.native_effect else round(sum(s[1] for s in self.group.state.values())/len(self.group.members))
+        return self.twinkly_group.native_brightness if self.twinkly_group.native_effect else round(sum(s[1] for s in self.twinkly_group.state.values())/len(self.twinkly_group.members))
 
     @property
     def color_mode(self):
@@ -1871,9 +1871,9 @@ class PhysicalGroupLight(LightEntity):
 
     @property
     def rgb_color(self):
-        if self.group.native_effect:
+        if self.twinkly_group.native_effect:
             return None
-        return self.group.state[self.group.master["mac"]][2][:3]
+        return self.twinkly_group.state[self.twinkly_group.master["mac"]][2][:3]
 
     async def async_turn_on(self,**kwargs):
         _LOGGER.info("Twinkly command entity=%s context=%s turn_on=%s", self.entity_id, getattr(getattr(self,"_context",None),"id",None), kwargs)
@@ -1883,19 +1883,19 @@ class PhysicalGroupLight(LightEntity):
                 and not scheduler.profile(self.entity_id).allow_manual_daylight):
             raise HomeAssistantError("Display blocked by outdoor daylight; adjust Display Settings to override")
         revision = scheduler.manual(self.entity_id,brightness="brightness" in kwargs) if scheduler else None
-        effect=kwargs.get("effect",(self.group.native_effect or getattr(self.group,"last_movie",None)) if not self.group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)
-        if not effect and not kwargs and not self.group.active and self.group.movies and scheduler and scheduler.profile(self.entity_id).enabled:
-            effect=scheduler.profile(self.entity_id).next_movie(self.group.movies,None)
-        if scheduler and effect and effect.startswith("Movie: ") and not self.group.native_effect and "brightness" not in kwargs and scheduler.profile(self.entity_id).enabled:
+        effect=kwargs.get("effect",(self.twinkly_group.native_effect or getattr(self.twinkly_group,"last_movie",None)) if not self.twinkly_group.active and not any(k in kwargs for k in ("rgb_color","rgbw_color")) else None)
+        if not effect and not kwargs and not self.twinkly_group.active and self.twinkly_group.movies and scheduler and scheduler.profile(self.entity_id).enabled:
+            effect=scheduler.profile(self.entity_id).next_movie(self.twinkly_group.movies,None)
+        if scheduler and effect and effect.startswith("Movie: ") and not self.twinkly_group.native_effect and "brightness" not in kwargs and scheduler.profile(self.entity_id).enabled:
             kwargs["brightness"]=round(scheduler.profile(self.entity_id).brightness(scheduler.now())*255/100)
         if effect and effect.startswith("Movie: "):
-            await self.group.play_movie(effect,kwargs.get("brightness",self.group.native_brightness))
+            await self.twinkly_group.play_movie(effect,kwargs.get("brightness",self.twinkly_group.native_brightness))
         else:
-            if effect in CHASE_EFFECTS and not self.group.chase_geometry(effect):
+            if effect in CHASE_EFFECTS and not self.twinkly_group.chase_geometry(effect):
                 raise HomeAssistantError("Window Chase requires all six mapped windows")
-            await update_together([(self.group,self.group.members)],True,kwargs)
+            await update_together([(self.twinkly_group,self.twinkly_group.members)],True,kwargs)
             if any(k in kwargs for k in ("effect","rgb_color","rgbw_color")):
-                self.group.last_movie=None
+                self.twinkly_group.last_movie=None
         if scheduler and not await scheduler.manual_on_completed(self.entity_id,revision):
             raise HomeAssistantError("Lights switched on, but automatic startup hold could not be saved")
 
@@ -1905,7 +1905,7 @@ class PhysicalGroupLight(LightEntity):
         if scheduler:
             scheduler.manual(self.entity_id,off=True)
         try:
-            await self.group.turn_off()
+            await self.twinkly_group.turn_off()
         finally:
             saved = await scheduler.save_manual_holds() if scheduler else True
         if not saved:

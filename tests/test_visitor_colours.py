@@ -228,7 +228,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             validate=AsyncMock(), refresh_movies=AsyncMock(),
             movies={"Movie: A": {}, "Movie: B": {}}, native_effect="Movie: A",
             active=True, effects={"one": "Window Chase"}, play_movie=AsyncMock())
-        entity = SimpleNamespace(group=group, entity_id="light.front",
+        entity = SimpleNamespace(twinkly_group=group, entity_id="light.front",
                                  effect_list=["Window Chase"])
         show = visitor.ctx["show"]
         show._lifecycle_lock = asyncio.Lock()

@@ -63,7 +63,7 @@ class HouseSimulation(Simulation):
         self.digit_patterns = digits.countdown_patterns(layout, 210, 3)
         self.group.patterns[member["mac"]].update(self.digit_patterns)
         entity = self.light.VirtualLight.__new__(self.light.VirtualLight)
-        entity.group, entity.member = self.group, member
+        entity.twinkly_group, entity.member = self.group, member
         entity.show_key = entity.entity_id = "light.twinkly_landing"
         self.entities[entity.entity_id] = entity
         self.group.entities.append(entity)

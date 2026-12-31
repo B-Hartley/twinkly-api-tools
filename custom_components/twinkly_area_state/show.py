@@ -300,7 +300,7 @@ class Show:
             targets = []
             for group in groups:
                 candidates = [entity.show_key for entity in group.entities
-                              if getattr(entity,"group",None) is group
+                              if getattr(entity,"twinkly_group",None) is group
                               and getattr(entity,"member",None) is None
                               and getattr(entity,"show_key",None)
                               and getattr(entity,"entity_id",None)]

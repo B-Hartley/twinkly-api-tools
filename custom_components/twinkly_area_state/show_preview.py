@@ -102,7 +102,7 @@ def preview_geometry(ctx, archive):
             member = getattr(entity, "member", None)
             if member is not None and getattr(entity, "index", None) is None:
                 aliases[entity.show_key] = by_member.get(member["mac"], [])
-            elif member is None and getattr(entity, "group", None) is group:
+            elif member is None and getattr(entity, "twinkly_group", None) is group:
                 aliases[entity.show_key] = leaves
                 movies[entity.show_key] = sorted(group.movies)
         for entity in ctx.get("combined_bushes", []):

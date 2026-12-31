@@ -87,10 +87,10 @@ def make_group(names=("window", "bush"), lock=None):
 
 def entities(group):
     return {
-        "light.front": SimpleNamespace(group=group, effect_list=["Solid", *group.movies]),
-        "light.pane_left": SimpleNamespace(group=group, member=group.members[0], index=0, effect_list=["Solid", "Static rainbow"]),
-        "light.pane_right": SimpleNamespace(group=group, member=group.members[0], index=1, effect_list=["Solid", "Static rainbow"]),
-        "light.bush": SimpleNamespace(group=group, member=group.members[-1], effect_list=["Solid"]),
+        "light.front": SimpleNamespace(twinkly_group=group, effect_list=["Solid", *group.movies]),
+        "light.pane_left": SimpleNamespace(twinkly_group=group, member=group.members[0], index=0, effect_list=["Solid", "Static rainbow"]),
+        "light.pane_right": SimpleNamespace(twinkly_group=group, member=group.members[0], index=1, effect_list=["Solid", "Static rainbow"]),
+        "light.bush": SimpleNamespace(twinkly_group=group, member=group.members[-1], effect_list=["Solid"]),
     }
 
 
@@ -452,7 +452,7 @@ class ShowSceneTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_combined_change_retains_both_show_groups_for_cleanup(self):
         other = make_group(names=("other",), lock=self.group.lock)
-        self.entities["light.other"] = SimpleNamespace(group=other, effect_list=["Solid"])
+        self.entities["light.other"] = SimpleNamespace(twinkly_group=other, effect_list=["Solid"])
         await self.prepare()
         await self.player.apply([{"targets": ["light.front", "light.other"],
                                  "rgb": [255, 0, 0]}], 100)
