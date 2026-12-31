@@ -226,7 +226,7 @@ class Simulation:
                 stem = "front_right" if name == "front right bush" else name.replace(" ", "_")
                 key = f"light.twinkly_{stem}_{label}"
                 entity = self.light.PaneLight.__new__(self.light.PaneLight)
-                entity.group, entity.member, entity.index = self.group, member, index
+                entity.twinkly_group, entity.member, entity.index = self.group, member, index
                 entity._attr_supported_features = Features.EFFECT
                 entity.show_key = entity.entity_id = key
                 entities[key] = entity
@@ -240,11 +240,11 @@ class Simulation:
             entities[entity.entity_id] = entity
         for name in ("back left bush", "mid right", "light tree", "icicles"):
             entity = self.light.VirtualLight.__new__(self.light.VirtualLight)
-            entity.group, entity.member = self.group, by_name[name]
+            entity.twinkly_group, entity.member = self.group, by_name[name]
             entity.show_key = entity.entity_id = "light.twinkly_" + name.replace(" ", "_")
             entities[entity.entity_id] = entity
         entity = self.light.PhysicalGroupLight.__new__(self.light.PhysicalGroupLight)
-        entity.group = self.group
+        entity.twinkly_group = self.group
         entity.show_key = entity.entity_id = "light.twinkly_front"
         entities[entity.entity_id] = entity
         return entities
@@ -275,7 +275,7 @@ class FullShowIntegrationTests(unittest.IsolatedAsyncioTestCase):
         patterns=digits.countdown_patterns(layout,210,3)
         sim.group.patterns[member["mac"]].update(patterns)
         entity=sim.light.VirtualLight.__new__(sim.light.VirtualLight)
-        entity.group,entity.member=sim.group,member
+        entity.twinkly_group,entity.member=sim.group,member
         entity.show_key=entity.entity_id="light.twinkly_landing"
         sim.group.entities.append(entity)
         sim.states[entity.entity_id]=SimpleNamespace(state="off",attributes={})

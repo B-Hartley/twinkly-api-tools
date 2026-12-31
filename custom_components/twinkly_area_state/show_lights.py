@@ -47,7 +47,7 @@ class ShowLights:
     def _bindings(entity):
         if hasattr(entity, "targets"):
             return [(group, members, None, True) for group, members in entity.targets]
-        group = entity.group
+        group = entity.twinkly_group
         if hasattr(entity, "member"):
             return [(group, [entity.member], getattr(entity, "index", None), False)]
         return [(group, group.members, None, False)]

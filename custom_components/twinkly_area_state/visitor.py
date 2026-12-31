@@ -431,7 +431,7 @@ class VisitorColours:
                 plan = {"targets": [FRONT], "sections": []}
                 entities = show.resolve(plan)
                 entity = entities[plan["targets"][0]]
-                group = entity.group
+                group = entity.twinkly_group
                 target = entity.entity_id
                 # Preflight the actual shared movie catalogue before changing lights.
                 async with group.lock:

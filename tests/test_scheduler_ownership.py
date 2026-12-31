@@ -79,7 +79,7 @@ class SchedulerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         namespace={}
         exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),"exec"),namespace)
         controller=self.make_group(two=False)
-        entity=SimpleNamespace(group=controller,member=controller.master)
+        entity=SimpleNamespace(twinkly_group=controller,member=controller.master)
         entered,released=asyncio.Event(),asyncio.Event()
         async def preflight():
             entered.set()

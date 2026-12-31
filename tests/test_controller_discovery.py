@@ -237,7 +237,7 @@ class PhysicalGroupPlaceholderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entity._attr_unique_id, "physical_group_" + uid)
         self.assertEqual(entity.entity_id, "light.twinkly_front")
         self.assertFalse(entity._attr_available)
-        self.assertFalse(hasattr(entity, "group"))
+        self.assertFalse(hasattr(entity, "twinkly_group"))
         self.assertEqual(entity._attr_extra_state_attributes["expected_controllers"], 2)
         with self.assertRaisesRegex(RuntimeError, "Physical group unavailable"):
             await entity.async_turn_on()
