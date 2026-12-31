@@ -8,7 +8,10 @@ SEGMENTS = {
     "e": (.18,.56,.18,.82), "f": (.18,.19,.18,.44),
     "g": (.20,.50,.80,.50),
 }
-DIGITS = {5:"afgcd",4:"fgbc",3:"abgcd",2:"abged",1:"bc"}
+DIGITS = {
+    0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc",
+    5: "afgcd", 6: "afgecd", 7: "abc", 8: "abcdefg", 9: "abcdfg",
+}
 
 def _distance(x,y,line):
     x1,y1,x2,y2=line
@@ -17,7 +20,7 @@ def _distance(x,y,line):
     return math.hypot(x-x1-t*dx,y-y1-t*dy)
 
 def countdown_patterns(layout,count,width):
-    """Build five fixed gold RGB(W) frames; preserve exact wire order."""
+    """Build thirty fixed gold RGB(W) frames; preserve exact wire order."""
     if layout.get("source")!="2d" or count!=210 or width not in (3,4):
         raise ValueError("Countdown needs the captured 210-LED Landing 2D map")
     points=layout.get("coordinates",[])
@@ -33,12 +36,39 @@ def countdown_patterns(layout,count,width):
     xy=[((x-left)/(right-left),(top-y)/(top-bottom)) for x,y in xy]
     gold=bytes((0,255,190,65) if width==4 else (255,190,65))
     black=bytes(width)
-    frames={}
-    for digit,segments in DIGITS.items():
-        mask=[any(_distance(x,y,SEGMENTS[seg])<=.105 for seg in segments) for x,y in xy]
-        if not any(mask) or all(mask):
+    # Two narrow digits, each centred in its own half of the window.
+    # Keep the original full-window geometry for the final nine seconds.
+    def masks(points, radius):
+        return {
+            segment: {i for i, x, y in points if _distance(x, y, line) <= radius}
+            for segment, line in SEGMENTS.items()
+        }
+
+    full = masks([(i, x, y) for i, (x, y) in enumerate(xy)], .105)
+    halves = []
+    for side in (0, 1):
+        pane = [(i, x, y) for i, (x, y) in enumerate(xy) if (x >= .5) == side]
+        lo = min(x for _, x, _ in pane)
+        span = max(x for _, x, _ in pane) - lo
+        if not span:
+            raise ValueError("Degenerate Landing pane")
+        # Inset the outermost LED columns to meet the vertical strokes.
+        halves.append(masks([(i, .10 + .80 * (x - lo) / span, y)
+                             for i, x, y in pane], .115))
+
+    def lit(mask, digit):
+        return set().union(*(mask[seg] for seg in DIGITS[digit]))
+
+    frames = {}
+    for number in range(30, 0, -1):
+        tens, units = divmod(number, 10)
+        on = (lit(halves[0], tens) | lit(halves[1], units)
+              if tens else lit(full, units))
+        if not on or len(on) == count:
             raise ValueError("Degenerate countdown digit mask")
-        frames[f"Countdown {digit}"]=b"".join(gold if on else black for on in mask)
-    if len(set(frames.values()))!=5:
+        frames[f"Countdown {number}"] = b"".join(
+            gold if i in on else black for i in range(count)
+        )
+    if len(set(frames.values())) != len(frames):
         raise ValueError("Countdown digit masks are not distinct")
     return frames
