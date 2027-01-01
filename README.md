@@ -8,6 +8,8 @@ Christmas show controls: [V1 / V2 / V3 and Countdown](docs/CHRISTMAS_SHOW_V3.md)
 provides the separate elf-and-fairy-lights chase, shared programme selection,
 audio-only rehearsal and preparation at the current Sonos volume.
 
+For the [New Year landing countdown and Sonos equaliser](docs/new-year/2026-12-31/README.md), see the 2026–27 setup notes, rehearsal script and Home Assistant automations.
+
 For **The Great Christmas Symphony**, see the [season and rehearsal guide](docs/SYMPHONY_STATUS.md).
 The dashboard can compare two saved layouts, play the matching bundled soundtrack
 in the browser and lock low-power rehearsal settings to a reviewed season.

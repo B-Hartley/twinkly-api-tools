@@ -1,0 +1,251 @@
+# Archive from 31 December 2026. Review the accompanying README before use.
+# Home Assistant automation editor YAML. The original date guard is retained.
+alias: New Year 2027 landing countdown and Sonos Move
+description: 31 December 2026 only. A separate dark warm-up runs at 23:58:45. Count from 30 to 1 at 23:59:30.
+  Allow 5.5 seconds for the measured AirPlay buffer. Switch to Music spectrum at midnight. Disable autoplay
+  for one track and restore settings afterwards. Save the Move volume at countdown start, set it to 50% for
+  playback and restore it afterwards.
+triggers:
+- trigger: time
+  at: '23:59:30'
+conditions:
+- condition: template
+  value_template: '{{ now().date() | string == ''2026-12-31'' }}'
+actions:
+- variables:
+    finish: '{{ as_timestamp(today_at(''23:59:30'')) + 30 }}'
+    previous_source: '{{ states(''select.twinkly_area_manager_equaliser_track_source'') }}'
+    previous_input: '{{ is_state(''switch.twinkly_area_manager_music_input'', ''on'') }}'
+    previous_autoplay: '{{ is_state(''switch.landing_sonos_move_autoplay'', ''on'') }}'
+    previous_move_volume: |-
+      {{
+        state_attr('media_player.sonos_move', 'volume_level')
+          | float(
+            state_attr('media_player.landing_sonos_move', 'volume_level') | float(-1)
+          )
+      }}
+- parallel:
+  - sequence:
+    - repeat:
+        count: 30
+        sequence:
+        - delay:
+            milliseconds: |-
+              {{
+                [
+                  0,
+                  ((finish - 31 + repeat.index - as_timestamp(now())) * 1000) | round(0) | int
+                ]
+                  | max
+              }}
+        - if:
+          - condition: template
+            value_template: '{{ as_timestamp(now()) < finish - 30 + repeat.index }}'
+          then:
+          - action: light.turn_on
+            target:
+              entity_id: light.twinkly_landing
+            data:
+              effect: '{{ ''Countdown '' ~ (31 - repeat.index) }}'
+              brightness_pct: 75
+            continue_on_error: true
+    - delay:
+        milliseconds: '{{ [0, ((finish - as_timestamp(now())) * 1000) | round(0) | int] | max }}'
+    - action: light.turn_on
+      target:
+        entity_id: light.twinkly_landing
+      data:
+        effect: Music spectrum
+        brightness_pct: 75
+      continue_on_error: true
+  - sequence:
+    - if:
+      - condition: template
+        value_template: |-
+          {{
+            'media_player.sonos_move' in (
+              state_attr('select.twinkly_area_manager_equaliser_track_source', 'options')
+              or []
+            )
+          }}
+      then:
+      - action: select.select_option
+        target:
+          entity_id: select.twinkly_area_manager_equaliser_track_source
+        data:
+          option: media_player.sonos_move
+        continue_on_error: true
+    - action: switch.turn_on
+      target:
+        entity_id: switch.twinkly_area_manager_music_input
+      data: {}
+      continue_on_error: true
+  - sequence:
+    - delay:
+        milliseconds: '{{ [0, ((finish - 5.5 - as_timestamp(now())) * 1000) | round(0) | int] | max }}'
+    - action: music_assistant.play_media
+      target:
+        entity_id: media_player.landing_sonos_move
+      data:
+        media_id: apple_music://track/1452321219
+        enqueue: replace
+        radio_mode: false
+      continue_on_error: true
+  - sequence:
+    - action: switch.turn_off
+      target:
+        entity_id: switch.landing_sonos_move_autoplay
+      continue_on_error: true
+  - sequence:
+    - if:
+      - condition: template
+        value_template: '{{ 0 <= previous_move_volume <= 1 }}'
+      then:
+      - action: media_player.volume_set
+        target:
+          entity_id: media_player.landing_sonos_move
+        data:
+          volume_level: 0.5
+        continue_on_error: true
+- wait_template: |-
+    {{
+      is_state('media_player.landing_sonos_move', 'playing')
+      and state_attr('media_player.landing_sonos_move', 'media_content_id')
+      == 'apple_music://track/1452321219'
+    }}
+  timeout: 00:00:15
+  continue_on_timeout: true
+- wait_template: |-
+    {{
+      is_state_attr(
+        'switch.twinkly_area_manager_music_input',
+        'music_signal',
+        'receiving'
+      )
+    }}
+  timeout: 00:00:10
+  continue_on_timeout: true
+- if:
+  - condition: state
+    entity_id: light.twinkly_landing
+    state: Music spectrum
+    attribute: effect
+  - condition: not
+    conditions:
+    - condition: state
+      entity_id: switch.twinkly_area_manager_music_input
+      state: receiving
+      attribute: music_signal
+  then:
+  - action: light.turn_on
+    target:
+      entity_id: light.twinkly_landing
+    data:
+      effect: Rainbow spiral
+      brightness_pct: 75
+    continue_on_error: true
+  - wait_template: |-
+      {{
+        is_state_attr(
+          'switch.twinkly_area_manager_music_input',
+          'music_signal',
+          'receiving'
+        )
+      }}
+    timeout: 00:00:25
+    continue_on_timeout: true
+  - if:
+    - condition: state
+      entity_id: switch.twinkly_area_manager_music_input
+      state: receiving
+      attribute: music_signal
+    - condition: state
+      entity_id: light.twinkly_landing
+      state: Rainbow spiral
+      attribute: effect
+    then:
+    - action: light.turn_on
+      target:
+        entity_id: light.twinkly_landing
+      data:
+        effect: Music spectrum
+        brightness_pct: 75
+      continue_on_error: true
+- wait_template: |-
+    {{
+      not is_state('media_player.landing_sonos_move', 'playing')
+      or state_attr('media_player.landing_sonos_move', 'media_content_id')
+      != 'apple_music://track/1452321219'
+    }}
+  timeout: 00:04:05
+  continue_on_timeout: true
+- if:
+  - condition: template
+    value_template: |-
+      {{
+        is_state('media_player.landing_sonos_move', 'playing')
+        and state_attr('media_player.landing_sonos_move', 'media_content_id')
+        == 'apple_music://track/1452321219'
+        and as_timestamp(now()) > finish + 240
+      }}
+  then:
+  - action: media_player.media_stop
+    target:
+      entity_id: media_player.landing_sonos_move
+    continue_on_error: true
+- if:
+  - condition: template
+    value_template: '{{ 0 <= previous_move_volume <= 1 }}'
+  then:
+  - action: media_player.volume_set
+    target:
+      entity_id: media_player.landing_sonos_move
+    data:
+      volume_level: '{{ previous_move_volume }}'
+    continue_on_error: true
+- if:
+  - condition: template
+    value_template: |-
+      {{
+        (
+          state_attr('light.twinkly_landing', 'effect') or ''
+        ) in ['Music spectrum', 'Rainbow spiral', 'Solid']
+        or (
+          state_attr('light.twinkly_landing', 'effect') or ''
+        ).startswith('Countdown ')
+      }}
+  then:
+  - action: light.turn_off
+    target:
+      entity_id: light.twinkly_landing
+    data: {}
+    continue_on_error: true
+- if:
+  - condition: state
+    entity_id: select.twinkly_area_manager_equaliser_track_source
+    state: media_player.sonos_move
+  then:
+  - action: select.select_option
+    target:
+      entity_id: select.twinkly_area_manager_equaliser_track_source
+    data:
+      option: '{{ previous_source }}'
+    continue_on_error: true
+- if:
+  - condition: template
+    value_template: '{{ not previous_input }}'
+  then:
+  - action: switch.turn_off
+    target:
+      entity_id: switch.twinkly_area_manager_music_input
+    data: {}
+    continue_on_error: true
+- if:
+  - condition: template
+    value_template: '{{ previous_autoplay }}'
+  then:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.landing_sonos_move_autoplay
+    continue_on_error: true
+mode: single

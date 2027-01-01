@@ -1,0 +1,266 @@
+# Archive from 31 December 2026. Review the accompanying README before use.
+# Home Assistant script editor YAML. Manual only. This controls real devices.
+alias: Twinkly Landing rehearsal at 1 percent
+description: Manual rehearsal only. Requires an idle, standalone Move. Snapshots the Sonos, checks 1% before
+  playback, restores the front movie and restores Sonos only once playback has stopped.
+mode: single
+sequence:
+- condition: template
+  value_template: |-
+    {{
+      states('media_player.sonos_move') in ['paused', 'idle']
+      and states('media_player.landing_sonos_move') in ['paused', 'idle']
+    }}
+- condition: state
+  entity_id: sensor.twinkly_christmas_show_status
+  state: idle
+- condition: state
+  entity_id: light.twinkly_landing
+  state: 'off'
+- action: sonos.snapshot
+  target:
+    entity_id: media_player.sonos_move
+  data:
+    with_group: false
+- action: media_player.volume_set
+  target:
+    entity_id: media_player.sonos_move
+  data:
+    volume_level: 0.01
+- wait_template: |-
+    {{
+      state_attr('media_player.sonos_move', 'volume_level') == 0.01
+      and state_attr('media_player.landing_sonos_move', 'volume_level') == 0.01
+      and not is_state('media_player.sonos_move', 'playing')
+      and state_attr(
+        'media_player.sonos_move',
+        'group_members'
+      ) == ['media_player.sonos_move']
+    }}
+  timeout: 00:00:12
+  continue_on_timeout: true
+- if:
+  - condition: template
+    value_template: |-
+      {{
+        state_attr('media_player.sonos_move', 'volume_level') == 0.01
+        and state_attr('media_player.landing_sonos_move', 'volume_level') == 0.01
+        and not is_state('media_player.sonos_move', 'playing')
+        and state_attr(
+          'media_player.sonos_move',
+          'group_members'
+        ) == ['media_player.sonos_move']
+      }}
+  then:
+  - variables:
+      previous_source: '{{ states(''select.twinkly_area_manager_equaliser_track_source'') }}'
+      previous_input: '{{ is_state(''switch.twinkly_area_manager_music_input'', ''on'') }}'
+      front_movie: '{{ state_attr(''light.twinkly_front'', ''effect'') }}'
+      front_brightness: '{{ state_attr(''light.twinkly_front'', ''brightness'') }}'
+  - action: light.turn_on
+    target:
+      entity_id: light.twinkly_landing
+    data:
+      rgbw_color:
+      - 0
+      - 0
+      - 0
+      - 0
+      brightness_pct: 75
+    continue_on_error: true
+  - if:
+    - condition: state
+      entity_id: light.twinkly_landing
+      state: 'off'
+    then:
+    - action: light.turn_on
+      target:
+        entity_id: light.twinkly_landing
+      data:
+        rgbw_color:
+        - 0
+        - 0
+        - 0
+        - 0
+        brightness_pct: 75
+      continue_on_error: true
+  - variables:
+      finish: '{{ as_timestamp(now()) + 30 }}'
+  - parallel:
+    - sequence:
+      - repeat:
+          count: 30
+          sequence:
+          - delay:
+              milliseconds: |-
+                {{
+                  [
+                    0,
+                    ((finish - 31 + repeat.index - as_timestamp(now())) * 1000) | round(0) | int
+                  ]
+                    | max
+                }}
+          - if:
+            - condition: template
+              value_template: '{{ as_timestamp(now()) < finish }}'
+            then:
+            - action: light.turn_on
+              target:
+                entity_id: light.twinkly_landing
+              data:
+                effect: '{{ ''Countdown '' ~ (31 - repeat.index) }}'
+                brightness_pct: 75
+              continue_on_error: true
+      - delay:
+          milliseconds: '{{ [0, ((finish - as_timestamp(now())) * 1000) | round(0) | int] | max }}'
+      - action: light.turn_on
+        target:
+          entity_id: light.twinkly_landing
+        data:
+          effect: Music spectrum
+          brightness_pct: 75
+        continue_on_error: true
+    - sequence:
+      - action: select.select_option
+        target:
+          entity_id: select.twinkly_area_manager_equaliser_track_source
+        data:
+          option: media_player.sonos_move
+        continue_on_error: true
+      - action: switch.turn_on
+        target:
+          entity_id: switch.twinkly_area_manager_music_input
+        data: {}
+        continue_on_error: true
+    - sequence:
+      - delay:
+          milliseconds: '{{ [0, ((finish - as_timestamp(now())) * 1000) | round(0) | int] | max }}'
+      - if:
+        - condition: template
+          value_template: |-
+            {{
+              state_attr('media_player.sonos_move', 'volume_level') == 0.01
+              and state_attr('media_player.landing_sonos_move', 'volume_level') == 0.01
+              and not is_state('media_player.sonos_move', 'playing')
+              and state_attr(
+                'media_player.sonos_move',
+                'group_members'
+              ) == ['media_player.sonos_move']
+            }}
+        then:
+        - action: music_assistant.play_media
+          target:
+            entity_id: media_player.landing_sonos_move
+          data:
+            media_id: apple_music://track/1452321219
+            enqueue: replace
+            radio_mode: false
+          continue_on_error: true
+  - wait_template: '{{ is_state(''media_player.landing_sonos_move'', ''playing'') }}'
+    timeout: 00:00:15
+    continue_on_timeout: true
+  - delay: 00:00:05
+  - if:
+    - condition: state
+      entity_id: light.twinkly_landing
+      state: Music spectrum
+      attribute: effect
+    - condition: not
+      conditions:
+      - condition: state
+        entity_id: switch.twinkly_area_manager_music_input
+        state: receiving
+        attribute: music_signal
+    then:
+    - action: light.turn_on
+      target:
+        entity_id: light.twinkly_landing
+      data:
+        effect: Rainbow spiral
+        brightness_pct: 75
+      continue_on_error: true
+    - wait_for_trigger:
+      - trigger: state
+        entity_id: switch.twinkly_area_manager_music_input
+        attribute: music_signal
+        to: receiving
+      timeout: 00:00:15
+      continue_on_timeout: true
+    - if:
+      - condition: state
+        entity_id: switch.twinkly_area_manager_music_input
+        state: receiving
+        attribute: music_signal
+      - condition: state
+        entity_id: light.twinkly_landing
+        state: Rainbow spiral
+        attribute: effect
+      then:
+      - action: light.turn_on
+        target:
+          entity_id: light.twinkly_landing
+        data:
+          effect: Music spectrum
+          brightness_pct: 75
+        continue_on_error: true
+  - wait_template: '{{ not is_state(''media_player.landing_sonos_move'', ''playing'') }}'
+    timeout: 00:04:15
+    continue_on_timeout: true
+  - if:
+    - condition: state
+      entity_id: light.twinkly_landing
+      state:
+      - Music spectrum
+      - Rainbow spiral
+      - Countdown 1
+      attribute: effect
+    then:
+    - action: light.turn_off
+      target:
+        entity_id: light.twinkly_landing
+      data: {}
+      continue_on_error: true
+  - if:
+    - condition: state
+      entity_id: select.twinkly_area_manager_equaliser_track_source
+      state: media_player.sonos_move
+    then:
+    - action: select.select_option
+      target:
+        entity_id: select.twinkly_area_manager_equaliser_track_source
+      data:
+        option: '{{ previous_source }}'
+      continue_on_error: true
+    - if:
+      - condition: template
+        value_template: '{{ not previous_input }}'
+      then:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.twinkly_area_manager_music_input
+        data: {}
+        continue_on_error: true
+  - if:
+    - condition: template
+      value_template: '{{ front_movie is string and front_movie.startswith(''Movie: '') }}'
+    then:
+    - action: light.turn_on
+      target:
+        entity_id: light.twinkly_front
+      data:
+        effect: '{{ front_movie }}'
+        brightness: '{{ front_brightness }}'
+      continue_on_error: true
+- if:
+  - condition: template
+    value_template: |-
+      {{
+        states('media_player.sonos_move') in ['paused', 'idle']
+        and states('media_player.landing_sonos_move') in ['paused', 'idle']
+      }}
+  then:
+  - action: sonos.restore
+    target:
+      entity_id: media_player.sonos_move
+    data:
+      with_group: false
